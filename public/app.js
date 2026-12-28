@@ -1,0 +1,88 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = n => n === null || n === undefined ? '-' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 6 });
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { 'content-type': 'application/json' }, ...opts });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+function badge(dir) {
+  const cls = dir === 'BUY' ? 'buy' : dir === 'SELL' ? 'sell' : 'notrade';
+  return `<span class="badge ${cls}">${esc(dir.replace('_', ' '))}</span>`;
+}
+
+async function loadStats() {
+  const s = await api('/api/stats');
+  $('stats').innerHTML = [
+    ['Win rate', s.winRate === null ? '—' : s.winRate + '%'],
+    ['Resolved', s.resolved], ['Wins', s.wins], ['Losses', s.losses],
+    ['Total R', s.totalR], ['Active', s.active],
+  ].map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)} (losses included)</span></div>`).join('');
+}
+
+async function loadHistory() {
+  const { signals } = await api('/api/history');
+  $('history').innerHTML = signals.length ? signals.map(s => `<tr>
+    <td>${esc(s.symbol)}</td><td>${badge(s.direction)}</td><td>${fmt(s.entry)}</td>
+    <td>${fmt(s.takeProfit1)}</td><td>${fmt(s.stopLoss)}</td>
+    <td class="${s.status === 'sl_hit' ? 'loss' : s.status.includes('tp') ? 'win' : ''}">${esc(s.status.replace('_', ' '))}</td>
+    <td>${s.resultR === undefined || s.resultR === null ? '-' : esc(s.resultR) + 'R'}</td>
+    <td>${esc(new Date(s.createdAt).toLocaleString())}</td></tr>`).join('')
+    : '<tr><td colspan="8" class="muted">No signals yet. The first scan will appear here — wins and losses.</td></tr>';
+}
+
+async function loadSignals() {
+  const data = await api('/api/signals');
+  $('signalsSection').classList.remove('hidden');
+  $('loginSection').classList.add('hidden');
+  $('signalsMeta').textContent = data.latest.length
+    ? 'Latest algorithm scan per pair. NO TRADE means indicators do not agree enough — that is honest, not broken.'
+    : 'No scan has run yet. Admin: POST /api/scan, or set SCAN_INTERVAL_MINUTES=15 on the host.';
+  $('signals').innerHTML = data.latest.map(s => `<article class="signal">
+    <h3>${esc(s.symbol)} ${badge(s.direction)}</h3>
+    <div class="muted">Confluence score ${esc(s.score)}/7 · ${esc(s.confidence)}% (estimate, not a guarantee)</div>
+    <div class="meter"><i style="width:${esc(s.confidence)}%"></i></div>
+    <div class="kv">
+      <span>Entry</span><b>${fmt(s.entry)}</b>
+      <span>TP1</span><b>${fmt(s.takeProfit1)}${s.riskReward1 ? ' (' + esc(s.riskReward1) + 'R)' : ''}</b>
+      <span>TP2</span><b>${fmt(s.takeProfit2)}${s.riskReward2 ? ' (' + esc(s.riskReward2) + 'R)' : ''}</b>
+      <span>Stop Loss</span><b>${fmt(s.stopLoss)}</b>
+      <span>RSI</span><b>${esc(s.indicators?.rsi ?? '-')}</b>
+      <span>Support / Resistance</span><b>${fmt(s.indicators?.support)} / ${fmt(s.indicators?.resistance)}</b>
+      <span>Time</span><b>${esc(new Date(s.createdAt).toLocaleString())}</b>
+    </div>
+    <ul class="reasons">${(s.reasons || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+  </article>`).join('');
+}
+
+async function refreshAuth() {
+  const { user } = await api('/api/me');
+  if (user) {
+    $('authArea').innerHTML = `<span class="muted">${esc(user.email)}</span> <button id="logoutBtn" class="secondary">Logout</button>`;
+    $('logoutBtn').onclick = async () => { await api('/api/auth/logout', { method: 'POST', body: '{}' }); location.reload(); };
+    await loadSignals().catch(e => { $('signalsMeta').textContent = e.message; });
+  } else {
+    $('authArea').innerHTML = '';
+    $('loginSection').classList.remove('hidden');
+    $('signalsSection').classList.add('hidden');
+  }
+}
+
+async function auth(path) {
+  $('authMsg').textContent = '';
+  try {
+    await api(path, { method: 'POST', body: JSON.stringify({ email: $('email').value, password: $('password').value }) });
+    await refreshAuth();
+  } catch (e) { $('authMsg').textContent = e.message; }
+}
+$('authForm').addEventListener('submit', e => { e.preventDefault(); auth('/api/auth/login'); });
+$('signupBtn').addEventListener('click', () => auth('/api/auth/signup'));
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+loadStats().catch(() => {});
+loadHistory().catch(() => {});
+refreshAuth().catch(() => {});
