@@ -1,0 +1,692 @@
+{
+  "_comment": "Instrument registry (Phase 2a). Edit enabled/spread/cost here or override via env (INSTRUMENTS_ENABLED, INSTRUMENTS_DISABLED, INSTRUMENTS_JSON, INSTRUMENTS_CONFIG) \u2014 no code change needed. Wave 1 enabled: 7 majors + XAU/USD + BTC/ETH/SOL. Crosses + XAG/USD are defined but disabled until the Twelve Data free-key test confirms coverage (XAG on Basic unverified) and Phase 4 backtests validate them. validated=false means paper/unvalidated: the v2 engine was backtested on crypto only. Pip convention: JPY pairs 0.01, other forex 0.0001, XAU/USD 0.10 USD (some brokers quote 0.01 \u2014 ours is documented here), XAG/USD 0.01 USD, crypto n/a. Spread/slippage are typical-cost ASSUMPTIONS for cost modelling, not live quotes (Twelve Data free tier has no bid/ask).",
+  "instruments": [
+    {
+      "symbol": "EUR/USD",
+      "assetClass": "forex",
+      "base": "EUR",
+      "quote": "USD",
+      "providers": {
+        "binance": null,
+        "twelvedata": "EUR/USD"
+      },
+      "pipSize": 0.0001,
+      "tickSize": 1e-05,
+      "contractSize": 100000,
+      "precision": 5,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 1.0,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": true,
+      "validated": false
+    },
+    {
+      "symbol": "GBP/USD",
+      "assetClass": "forex",
+      "base": "GBP",
+      "quote": "USD",
+      "providers": {
+        "binance": null,
+        "twelvedata": "GBP/USD"
+      },
+      "pipSize": 0.0001,
+      "tickSize": 1e-05,
+      "contractSize": 100000,
+      "precision": 5,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 1.2,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": true,
+      "validated": false
+    },
+    {
+      "symbol": "USD/JPY",
+      "assetClass": "forex",
+      "base": "USD",
+      "quote": "JPY",
+      "providers": {
+        "binance": null,
+        "twelvedata": "USD/JPY"
+      },
+      "pipSize": 0.01,
+      "tickSize": 0.001,
+      "contractSize": 100000,
+      "precision": 3,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 1.0,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": true,
+      "validated": false
+    },
+    {
+      "symbol": "USD/CHF",
+      "assetClass": "forex",
+      "base": "USD",
+      "quote": "CHF",
+      "providers": {
+        "binance": null,
+        "twelvedata": "USD/CHF"
+      },
+      "pipSize": 0.0001,
+      "tickSize": 1e-05,
+      "contractSize": 100000,
+      "precision": 5,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 1.2,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": true,
+      "validated": false
+    },
+    {
+      "symbol": "USD/CAD",
+      "assetClass": "forex",
+      "base": "USD",
+      "quote": "CAD",
+      "providers": {
+        "binance": null,
+        "twelvedata": "USD/CAD"
+      },
+      "pipSize": 0.0001,
+      "tickSize": 1e-05,
+      "contractSize": 100000,
+      "precision": 5,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 1.5,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": true,
+      "validated": false
+    },
+    {
+      "symbol": "AUD/USD",
+      "assetClass": "forex",
+      "base": "AUD",
+      "quote": "USD",
+      "providers": {
+        "binance": null,
+        "twelvedata": "AUD/USD"
+      },
+      "pipSize": 0.0001,
+      "tickSize": 1e-05,
+      "contractSize": 100000,
+      "precision": 5,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 1.2,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": true,
+      "validated": false
+    },
+    {
+      "symbol": "NZD/USD",
+      "assetClass": "forex",
+      "base": "NZD",
+      "quote": "USD",
+      "providers": {
+        "binance": null,
+        "twelvedata": "NZD/USD"
+      },
+      "pipSize": 0.0001,
+      "tickSize": 1e-05,
+      "contractSize": 100000,
+      "precision": 5,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 1.8,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": true,
+      "validated": false
+    },
+    {
+      "symbol": "EUR/GBP",
+      "assetClass": "forex",
+      "base": "EUR",
+      "quote": "GBP",
+      "providers": {
+        "binance": null,
+        "twelvedata": "EUR/GBP"
+      },
+      "pipSize": 0.0001,
+      "tickSize": 1e-05,
+      "contractSize": 100000,
+      "precision": 5,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 1.5,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": false,
+      "validated": false
+    },
+    {
+      "symbol": "EUR/JPY",
+      "assetClass": "forex",
+      "base": "EUR",
+      "quote": "JPY",
+      "providers": {
+        "binance": null,
+        "twelvedata": "EUR/JPY"
+      },
+      "pipSize": 0.01,
+      "tickSize": 0.001,
+      "contractSize": 100000,
+      "precision": 3,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 1.8,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": false,
+      "validated": false
+    },
+    {
+      "symbol": "GBP/JPY",
+      "assetClass": "forex",
+      "base": "GBP",
+      "quote": "JPY",
+      "providers": {
+        "binance": null,
+        "twelvedata": "GBP/JPY"
+      },
+      "pipSize": 0.01,
+      "tickSize": 0.001,
+      "contractSize": 100000,
+      "precision": 3,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 2.5,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": false,
+      "validated": false
+    },
+    {
+      "symbol": "EUR/AUD",
+      "assetClass": "forex",
+      "base": "EUR",
+      "quote": "AUD",
+      "providers": {
+        "binance": null,
+        "twelvedata": "EUR/AUD"
+      },
+      "pipSize": 0.0001,
+      "tickSize": 1e-05,
+      "contractSize": 100000,
+      "precision": 5,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 2.5,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": false,
+      "validated": false
+    },
+    {
+      "symbol": "GBP/AUD",
+      "assetClass": "forex",
+      "base": "GBP",
+      "quote": "AUD",
+      "providers": {
+        "binance": null,
+        "twelvedata": "GBP/AUD"
+      },
+      "pipSize": 0.0001,
+      "tickSize": 1e-05,
+      "contractSize": 100000,
+      "precision": 5,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 3.5,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": false,
+      "validated": false
+    },
+    {
+      "symbol": "AUD/JPY",
+      "assetClass": "forex",
+      "base": "AUD",
+      "quote": "JPY",
+      "providers": {
+        "binance": null,
+        "twelvedata": "AUD/JPY"
+      },
+      "pipSize": 0.01,
+      "tickSize": 0.001,
+      "contractSize": 100000,
+      "precision": 3,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 1.8,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": false,
+      "validated": false
+    },
+    {
+      "symbol": "EUR/CHF",
+      "assetClass": "forex",
+      "base": "EUR",
+      "quote": "CHF",
+      "providers": {
+        "binance": null,
+        "twelvedata": "EUR/CHF"
+      },
+      "pipSize": 0.0001,
+      "tickSize": 1e-05,
+      "contractSize": 100000,
+      "precision": 5,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 1.8,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": false,
+      "validated": false
+    },
+    {
+      "symbol": "GBP/CHF",
+      "assetClass": "forex",
+      "base": "GBP",
+      "quote": "CHF",
+      "providers": {
+        "binance": null,
+        "twelvedata": "GBP/CHF"
+      },
+      "pipSize": 0.0001,
+      "tickSize": 1e-05,
+      "contractSize": 100000,
+      "precision": 5,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 2.5,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": false,
+      "validated": false
+    },
+    {
+      "symbol": "CAD/JPY",
+      "assetClass": "forex",
+      "base": "CAD",
+      "quote": "JPY",
+      "providers": {
+        "binance": null,
+        "twelvedata": "CAD/JPY"
+      },
+      "pipSize": 0.01,
+      "tickSize": 0.001,
+      "contractSize": 100000,
+      "precision": 3,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 2.0,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": false,
+      "validated": false
+    },
+    {
+      "symbol": "AUD/NZD",
+      "assetClass": "forex",
+      "base": "AUD",
+      "quote": "NZD",
+      "providers": {
+        "binance": null,
+        "twelvedata": "AUD/NZD"
+      },
+      "pipSize": 0.0001,
+      "tickSize": 1e-05,
+      "contractSize": 100000,
+      "precision": 5,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 2.5,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": false,
+      "validated": false
+    },
+    {
+      "symbol": "NZD/JPY",
+      "assetClass": "forex",
+      "base": "NZD",
+      "quote": "JPY",
+      "providers": {
+        "binance": null,
+        "twelvedata": "NZD/JPY"
+      },
+      "pipSize": 0.01,
+      "tickSize": 0.001,
+      "contractSize": 100000,
+      "precision": 3,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 2.5,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": false,
+      "validated": false
+    },
+    {
+      "symbol": "GBP/CAD",
+      "assetClass": "forex",
+      "base": "GBP",
+      "quote": "CAD",
+      "providers": {
+        "binance": null,
+        "twelvedata": "GBP/CAD"
+      },
+      "pipSize": 0.0001,
+      "tickSize": 1e-05,
+      "contractSize": 100000,
+      "precision": 5,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 3.0,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": false,
+      "validated": false
+    },
+    {
+      "symbol": "EUR/CAD",
+      "assetClass": "forex",
+      "base": "EUR",
+      "quote": "CAD",
+      "providers": {
+        "binance": null,
+        "twelvedata": "EUR/CAD"
+      },
+      "pipSize": 0.0001,
+      "tickSize": 1e-05,
+      "contractSize": 100000,
+      "precision": 5,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 2.5,
+        "slippagePips": 0.5,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "Sydney",
+        "Tokyo",
+        "London",
+        "New York"
+      ],
+      "enabled": false,
+      "validated": false
+    },
+    {
+      "symbol": "XAU/USD",
+      "assetClass": "metal",
+      "base": "XAU",
+      "quote": "USD",
+      "providers": {
+        "binance": null,
+        "twelvedata": "XAU/USD"
+      },
+      "pipSize": 0.1,
+      "tickSize": 0.01,
+      "contractSize": 100,
+      "precision": 2,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 2.5,
+        "slippagePips": 1.0,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "London",
+        "New York"
+      ],
+      "enabled": true,
+      "validated": false
+    },
+    {
+      "symbol": "XAG/USD",
+      "assetClass": "metal",
+      "base": "XAG",
+      "quote": "USD",
+      "providers": {
+        "binance": null,
+        "twelvedata": "XAG/USD"
+      },
+      "pipSize": 0.01,
+      "tickSize": 0.001,
+      "contractSize": 5000,
+      "precision": 3,
+      "tradingHours": "forex_24_5",
+      "costModel": {
+        "typicalSpreadPips": 2.5,
+        "slippagePips": 1.0,
+        "commissionRoundTripPct": 0
+      },
+      "sessions": [
+        "London",
+        "New York"
+      ],
+      "enabled": false,
+      "validated": false
+    },
+    {
+      "symbol": "BTC/USD",
+      "assetClass": "crypto",
+      "base": "BTC",
+      "quote": "USDT",
+      "providers": {
+        "binance": "BTCUSDT",
+        "twelvedata": "BTC/USD"
+      },
+      "pipSize": null,
+      "tickSize": 0.01,
+      "contractSize": 1,
+      "precision": 6,
+      "tradingHours": "24_7",
+      "costModel": {
+        "typicalSpreadPips": null,
+        "slippagePips": null,
+        "commissionRoundTripPct": 0.15
+      },
+      "sessions": [
+        "24/7"
+      ],
+      "enabled": true,
+      "validated": true
+    },
+    {
+      "symbol": "ETH/USD",
+      "assetClass": "crypto",
+      "base": "ETH",
+      "quote": "USDT",
+      "providers": {
+        "binance": "ETHUSDT",
+        "twelvedata": "ETH/USD"
+      },
+      "pipSize": null,
+      "tickSize": 0.01,
+      "contractSize": 1,
+      "precision": 6,
+      "tradingHours": "24_7",
+      "costModel": {
+        "typicalSpreadPips": null,
+        "slippagePips": null,
+        "commissionRoundTripPct": 0.15
+      },
+      "sessions": [
+        "24/7"
+      ],
+      "enabled": true,
+      "validated": true
+    },
+    {
+      "symbol": "SOL/USD",
+      "assetClass": "crypto",
+      "base": "SOL",
+      "quote": "USDT",
+      "providers": {
+        "binance": "SOLUSDT",
+        "twelvedata": "SOL/USD"
+      },
+      "pipSize": null,
+      "tickSize": 0.01,
+      "contractSize": 1,
+      "precision": 6,
+      "tradingHours": "24_7",
+      "costModel": {
+        "typicalSpreadPips": null,
+        "slippagePips": null,
+        "commissionRoundTripPct": 0.15
+      },
+      "sessions": [
+        "24/7"
+      ],
+      "enabled": true,
+      "validated": true
+    }
+  ]
+}

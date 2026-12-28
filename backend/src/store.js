@@ -1,0 +1,424 @@
+'use strict';
+/**
+ * Storage abstraction (Phase 2b).
+ *
+ * Two backends behind one async interface:
+ *  - Postgres (src/postgres-store.js) when DATABASE_URL is set. Production
+ *    path: users/sessions/signals/events survive redeploys. The `pg`
+ *    driver is an OPTIONAL dependency, dynamically imported only when
+ *    DATABASE_URL is set, so the app runs with zero installed dependencies
+ *    for local dev / $0 testing. If DATABASE_URL is set but `pg` is missing
+ *    or the DB is unreachable, startup FAILS CLOSED with a clear error —
+ *    never a silent fallback to the ephemeral JSON file in production,
+ *    because that would silently lose the audit record.
+ *  - JSON file when DATABASE_URL is not set. Local dev only: on Render's
+ *    free plan the disk is EPHEMERAL and everything is lost on
+ *    redeploy/restart. A warning is logged and reported in /api/health.
+ *
+ * Audit rules enforced by the shared core (both backends):
+ *  - Session tokens stored HASHED (sha256), never plaintext. Legacy JSON
+ *    sessions with a plaintext `token` are hashed on load, plaintext dropped.
+ *  - A signal's creation record is immutable. Lifecycle changes append a
+ *    signal_event (append-only; no update/delete API exists) plus update
+ *    only whitelisted cache fields. Events are the truth; cache is a view.
+ *  - Scan decisions (incl. NO_TRADE/blocked/provider errors) are scan_runs.
+ *  - Telegram goes through an outbox: unique dedupe key, attempts, retry.
+ *
+ * Writes apply to the in-memory read cache, then persist (SQL / file);
+ * if persistence throws, the cache change is rolled back and the error
+ * propagates. Single-instance app; Postgres is truth across restarts.
+ */
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { hashSessionToken } = require('./auth');
+
+const IMMUTABLE_SIGNAL_FIELDS = [
+  'id', 'symbol', 'instrument', 'assetClass', 'direction', 'score',
+  'confidence', 'reasons', 'entry', 'stopLoss', 'takeProfit1', 'takeProfit2',
+  'trailDistance', 'maxHoldHours', 'riskReward1', 'riskReward2', 'indicators',
+  'timeframe', 'createdAt', 'validated', 'validationLabel', 'provider',
+  'sourceCandle', 'sourceCandleOpenTime', 'sourceCandleCloseTime',
+  'costAssumptions', 'estimatedRoundTripCost', 'stopLossPips',
+  'takeProfit1Pips', 'takeProfit2Pips', 'trailPips', 'stopLossPct',
+  'takeProfit1Pct', 'takeProfit2Pct', 'creation',
+];
+const CACHE_SIGNAL_FIELDS = [
+  'status', 'bestPrice', 'trailingStop', 'tp1HitAt', 'tp2HitAt', 'outcome',
+  'resultR', 'grossResultR', 'costR', 'resolvedPrice', 'resolvedAt',
+  'lastResolutionCandleCloseTime',
+];
+
+function emptyData() {
+  return {
+    users: [], sessions: [], signals: [], signalEvents: [], scanRuns: [],
+    telegramOutbox: [], instrumentOverrides: {}, latest: {},
+  };
+}
+function clone(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
+function assertCachePatch(patch) {
+  for (const key of Object.keys(patch || {})) {
+    if (!CACHE_SIGNAL_FIELDS.includes(key)) {
+      throw new Error(`signal cache patch may not change '${key}': creation record is immutable, append a signal_event instead`);
+    }
+  }
+}
+
+function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) {
+  let data = emptyData();
+  let initialized = !requireInit;
+  let connected = mode === 'json';
+  let seq = 0;
+
+  function assertReady() {
+    if (!initialized) {
+      throw new Error(`storage (${mode}) is not initialized yet — call store.init() at startup (fail-closed: no silent fallback)`);
+    }
+  }
+  async function persist(name, rollback, ...args) {
+    if (!hooks[name]) return undefined;
+    try { return await hooks[name](...args); }
+    catch (e) { rollback(); throw e; }
+  }
+
+  const store = {
+    mode,
+    get data() { return data; },
+    status() {
+      return {
+        mode, persistent, connected, initialized,
+        warning: mode === 'json'
+          ? 'JSON file storage: EPHEMERAL on Render free (lost on redeploy). Set DATABASE_URL (Supabase/Render env only) for Postgres persistence.'
+          : null,
+      };
+    },
+    async init() {
+      if (hooks.init) {
+        const loaded = await hooks.init();
+        if (loaded) store._load(loaded);
+      }
+      initialized = true;
+      connected = true;
+      return store.status();
+    },
+    async close() { if (hooks.close) await hooks.close(); connected = false; },
+    _load(loaded) {
+      data = { ...emptyData(), ...clone(loaded) };
+      seq = data.signalEvents.reduce((m, e) => Math.max(m, e.seq || 0), 0);
+    },
+    _setConnected(v) { connected = Boolean(v); },
+
+    async findUserByEmail(email) {
+      assertReady();
+      return data.users.find(u => u.email === email) || null;
+    },
+    async findUserById(id) {
+      assertReady();
+      return data.users.find(u => u.id === id) || null;
+    },
+    async addUser(user) {
+      assertReady();
+      if (data.users.some(u => u.email === user.email)) throw new Error('user email already exists');
+      const record = clone(user);
+      data.users.push(record);
+      await persist('onAddUser', () => { data.users = data.users.filter(u => u !== record); }, record);
+      return record;
+    },
+    async addSession({ token, tokenHash, userId, expiresAt }) {
+      assertReady();
+      const record = {
+        tokenHash: tokenHash || hashSessionToken(token),
+        userId, expiresAt, createdAt: Date.now(),
+      };
+      const previous = data.sessions;
+      data.sessions = [...data.sessions.filter(s => s.tokenHash !== record.tokenHash), record];
+      await persist('onAddSession', () => { data.sessions = previous; }, record);
+      return record;
+    },
+    async findSession(token, now = Date.now()) {
+      assertReady();
+      if (!token) return null;
+      const hash = hashSessionToken(token);
+      return data.sessions.find(s => s.tokenHash === hash && s.expiresAt > now) || null;
+    },
+    async removeSession(token) {
+      assertReady();
+      const hash = hashSessionToken(token);
+      const previous = data.sessions;
+      data.sessions = data.sessions.filter(s => s.tokenHash !== hash);
+      await persist('onRemoveSession', () => { data.sessions = previous; }, hash);
+    },
+
+    async setLatest(symbol, result) {
+      assertReady();
+      const record = clone(result);
+      const previous = data.latest[symbol];
+      data.latest[symbol] = record;
+      await persist('onSetLatest', () => {
+        if (previous === undefined) delete data.latest[symbol];
+        else data.latest[symbol] = previous;
+      }, symbol, record);
+      return record;
+    },
+
+    async createSignal(input) {
+      assertReady();
+      const creation = clone(input);
+      delete creation.status; delete creation.bestPrice;
+      delete creation.trailingStop; delete creation.creation;
+      const signal = {
+        ...clone(creation),
+        creation: Object.freeze(clone(creation)),
+        status: 'active',
+        bestPrice: creation.entry,
+        trailingStop: input.trailingStop ?? creation.stopLoss,
+        tp1HitAt: null, tp2HitAt: null, outcome: null,
+        resultR: null, grossResultR: null, costR: null,
+        resolvedPrice: null, resolvedAt: null,
+        lastResolutionCandleCloseTime: creation.sourceCandleCloseTime ?? null,
+      };
+      const event = {
+        id: crypto.randomUUID(), seq: seq + 1, signalId: signal.id,
+        type: 'created', at: signal.createdAt || new Date().toISOString(),
+        price: signal.entry, priceSource: 'source_candle_close',
+        details: {
+          direction: signal.direction, score: signal.score,
+          validated: signal.validated,
+          sourceCandleCloseTime: signal.sourceCandleCloseTime ?? null,
+          costAssumptions: signal.costAssumptions ?? signal.estimatedRoundTripCost ?? null,
+        },
+      };
+      const prevSeq = seq;
+      seq = event.seq;
+      data.signals.push(signal);
+      data.signalEvents.push(event);
+      await persist('onCreateSignal', () => {
+        seq = prevSeq;
+        data.signals = data.signals.filter(s => s !== signal);
+        data.signalEvents = data.signalEvents.filter(e => e !== event);
+      }, signal, event);
+      return signal;
+    },
+    async addSignal(sig) { return store.createSignal(sig); },
+    async getSignal(id) {
+      assertReady();
+      return data.signals.find(s => s.id === id) || null;
+    },
+    async listSignals() { assertReady(); return [...data.signals]; },
+    async listActiveSignals() {
+      assertReady();
+      return data.signals.filter(s => s.status === 'active');
+    },
+    /** Append one audit event + whitelisted cache patch. No update/delete exists. */
+    async appendSignalEvent(signalId, eventInput, cachePatch = {}) {
+      assertReady();
+      assertCachePatch(cachePatch);
+      if (!eventInput || !eventInput.type) throw new Error('appendSignalEvent: event type is required');
+      const signal = data.signals.find(s => s.id === signalId);
+      if (!signal) throw new Error(`appendSignalEvent: unknown signal ${signalId}`);
+      const event = {
+        id: crypto.randomUUID(), seq: seq + 1, signalId,
+        type: eventInput.type,
+        at: eventInput.at || new Date().toISOString(),
+        price: eventInput.price ?? null,
+        priceSource: eventInput.priceSource ?? null,
+        details: clone(eventInput.details || {}),
+      };
+      const prevSeq = seq;
+      const prevCache = {};
+      for (const k of Object.keys(cachePatch)) prevCache[k] = signal[k];
+      seq = event.seq;
+      data.signalEvents.push(event);
+      Object.assign(signal, clone(cachePatch));
+      await persist('onAppendSignalEvent', () => {
+        seq = prevSeq;
+        data.signalEvents = data.signalEvents.filter(e => e !== event);
+        Object.assign(signal, prevCache);
+      }, signal, event, clone(cachePatch));
+      return { event, signal };
+    },
+    async listSignalEvents(signalId) {
+      assertReady();
+      return data.signalEvents
+        .filter(e => !signalId || e.signalId === signalId)
+        .sort((a, b) => a.seq - b.seq)
+        .map(clone);
+    },
+
+    async recordScanRun(run) {
+      assertReady();
+      const record = { id: crypto.randomUUID(), ...clone(run) };
+      data.scanRuns.push(record);
+      await persist('onRecordScanRun', () => {
+        data.scanRuns = data.scanRuns.filter(r => r !== record);
+      }, record);
+      return record;
+    },
+    async listScanRuns(limit = 200) {
+      assertReady();
+      return [...data.scanRuns].reverse().slice(0, limit).map(clone);
+    },
+
+    async enqueueTelegram({ dedupeKey, kind, signalId = null, text, now = Date.now() }) {
+      assertReady();
+      const existing = data.telegramOutbox.find(o => o.dedupeKey === dedupeKey);
+      if (existing) return { created: false, entry: clone(existing) };
+      const entry = {
+        id: crypto.randomUUID(), dedupeKey, kind, signalId, text,
+        status: 'pending', attempts: 0, nextAttemptAt: now,
+        lastError: null, createdAt: new Date(now).toISOString(),
+        updatedAt: new Date(now).toISOString(), sentAt: null,
+      };
+      data.telegramOutbox.push(entry);
+      let inserted;
+      try {
+        inserted = hooks.onEnqueueTelegram ? await hooks.onEnqueueTelegram(clone(entry)) : undefined;
+      } catch (e) {
+        data.telegramOutbox = data.telegramOutbox.filter(o => o !== entry);
+        throw e;
+      }
+      if (inserted === false) { // DB unique dedupe_key race (other instance)
+        data.telegramOutbox = data.telegramOutbox.filter(o => o !== entry);
+        return { created: false, entry: clone(entry) };
+      }
+      return { created: true, entry: clone(entry) };
+    },
+    async listPendingTelegram(now = Date.now()) {
+      assertReady();
+      return data.telegramOutbox
+        .filter(o => o.status === 'pending' && (o.nextAttemptAt ?? 0) <= now)
+        .map(clone);
+    },
+    async _updateTelegram(id, next) {
+      const entry = data.telegramOutbox.find(o => o.id === id);
+      if (!entry) throw new Error(`telegram outbox: unknown entry ${id}`);
+      const previous = clone(entry);
+      Object.assign(entry, next);
+      await persist('onUpdateTelegram', () => { Object.assign(entry, previous); }, clone(entry));
+      return clone(entry);
+    },
+    async markTelegramSent(id, now = Date.now()) {
+      assertReady();
+      const entry = data.telegramOutbox.find(o => o.id === id);
+      if (!entry) throw new Error(`markTelegramSent: unknown outbox entry ${id}`);
+      return store._updateTelegram(id, {
+        status: 'sent', attempts: entry.attempts + 1,
+        sentAt: new Date(now).toISOString(), updatedAt: new Date(now).toISOString(),
+        lastError: null, nextAttemptAt: null,
+      });
+    },
+    async markTelegramFailed(id, errorMessage, { now = Date.now(), maxAttempts = 5, retryDelayMs = null } = {}) {
+      assertReady();
+      const entry = data.telegramOutbox.find(o => o.id === id);
+      if (!entry) throw new Error(`markTelegramFailed: unknown outbox entry ${id}`);
+      const attempts = entry.attempts + 1;
+      const exhausted = attempts >= maxAttempts;
+      const delay = retryDelayMs ?? Math.min(60 * 60000, 60000 * 2 ** (attempts - 1));
+      return store._updateTelegram(id, {
+        attempts,
+        status: exhausted ? 'failed' : 'pending',
+        nextAttemptAt: exhausted ? null : now + delay,
+        lastError: String(errorMessage || 'send failed').slice(0, 500),
+        updatedAt: new Date(now).toISOString(),
+      });
+    },
+    async telegramOutboxCounts() {
+      assertReady();
+      const counts = { pending: 0, sent: 0, failed: 0 };
+      for (const o of data.telegramOutbox) if (counts[o.status] !== undefined) counts[o.status] += 1;
+      return counts;
+    },
+
+    async getInstrumentOverrides() {
+      assertReady();
+      return { ...data.instrumentOverrides };
+    },
+    async setInstrumentOverride(symbol, enabled) {
+      assertReady();
+      const previous = data.instrumentOverrides[symbol];
+      data.instrumentOverrides[symbol] = Boolean(enabled);
+      await persist('onSetInstrumentOverride', () => {
+        if (previous === undefined) delete data.instrumentOverrides[symbol];
+        else data.instrumentOverrides[symbol] = previous;
+      }, symbol, Boolean(enabled));
+      return { symbol, enabled: Boolean(enabled) };
+    },
+  };
+  return store;
+}
+
+/** Legacy JSON migration: hash plaintext session tokens; freeze legacy signals. */
+function migrateLegacyData(raw) {
+  const data = { ...emptyData(), ...(raw || {}) };
+  data.sessions = (data.sessions || []).map(s => {
+    if (s.tokenHash) return s;
+    if (s.token) {
+      const { token, ...rest } = s;
+      return { ...rest, tokenHash: hashSessionToken(token) };
+    }
+    return s;
+  }).filter(s => s.tokenHash);
+  data.signals = (data.signals || []).map(s => (s.creation ? s : {
+    ...s,
+    creation: Object.freeze(clone(s)),
+    lastResolutionCandleCloseTime: s.lastResolutionCandleCloseTime ?? s.sourceCandleCloseTime ?? null,
+  }));
+  return data;
+}
+
+/**
+ * JSON file store (local dev / no DATABASE_URL). `:memory:` for tests.
+ * Corrupt file FAILS CLOSED (Phase 1 audit: silently resetting to empty
+ * destroyed the record without a trace); the file is left untouched.
+ */
+function createStore(file = process.env.DATA_FILE || path.join(__dirname, '..', 'data', 'store.json')) {
+  let initial = emptyData();
+  if (file !== ':memory:' && fs.existsSync(file)) {
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (e) {
+      throw new Error(`store: ${file} exists but is not valid JSON (${e.message}). Refusing to silently reset it to empty — inspect/fix or move the file, then restart.`);
+    }
+    initial = migrateLegacyData(parsed);
+  }
+  if (file !== ':memory:') {
+    console.warn('storage: JSON file mode (no DATABASE_URL) — EPHEMERAL on Render free, data lost on redeploy. Set DATABASE_URL in host env for Postgres.');
+  }
+  let storeRef = null;
+  function save() {
+    if (file === ':memory:') return;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(storeRef.data, null, 2));
+    fs.renameSync(tmp, file);
+  }
+  const persistHook = async () => { save(); };
+  const hooks = {
+    onAddUser: persistHook, onAddSession: persistHook, onRemoveSession: persistHook,
+    onSetLatest: persistHook, onCreateSignal: persistHook,
+    onAppendSignalEvent: persistHook, onRecordScanRun: persistHook,
+    onEnqueueTelegram: persistHook, onUpdateTelegram: persistHook,
+    onSetInstrumentOverride: persistHook,
+  };
+  // persistent=false: JSON file does not survive a Render redeploy.
+  storeRef = createCoreStore({ mode: 'json', persistent: false, hooks });
+  storeRef._load(initial);
+  storeRef.save = save;
+  storeRef.file = file;
+  return storeRef;
+}
+
+/** DATABASE_URL set -> Postgres (fail-closed). Not set -> JSON + warning. */
+function createStoreFromEnv(env = process.env, opts = {}) {
+  if (env.DATABASE_URL) {
+    const { createPostgresStore } = require('./postgres-store');
+    return createPostgresStore({ databaseUrl: env.DATABASE_URL, env, ...opts });
+  }
+  return createStore(opts.file || env.DATA_FILE || undefined);
+}
+
+module.exports = {
+  createStore, createStoreFromEnv, createCoreStore, migrateLegacyData,
+  IMMUTABLE_SIGNAL_FIELDS, CACHE_SIGNAL_FIELDS, emptyData,
+};

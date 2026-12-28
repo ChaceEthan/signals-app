@@ -58,7 +58,7 @@ trailing-stop exits, Wilder indicators, completed candles only.
 > and the app. Do not trade real money on them. Crypto behaviour and the
 > backtest below are unchanged.
 
-**Instrument registry** — `config/instruments.json`, no code change to
+**Instrument registry** — `backend/config/instruments.json`, no code change to
 enable/disable/add instruments (env overrides: `INSTRUMENTS_ENABLED`,
 `INSTRUMENTS_DISABLED`, `INSTRUMENTS_JSON`, `INSTRUMENTS_CONFIG`; legacy
 `SYMBOLS` still restricts crypto). 25 instruments defined, each with
@@ -253,6 +253,7 @@ results — not a backtest — show the edge survives real execution.
 ## Run locally
 
 ```bash
+cd backend
 npm test          # no dependencies needed for tests/JSON mode (Node >= 18)
 npm install       # installs optional pg driver, needed only with DATABASE_URL
 npm start         # http://localhost:3000
@@ -261,7 +262,7 @@ npm run backtest  # 3-year tuning vs out-of-sample report (network, ~1 min)
 
 ## Environment variables (checklist)
 
-Set these in **Render → your service → Environment**. See `.env.example`.
+Set these in **Render → your service → Environment**. See `backend/.env.example`.
 **Real tokens live ONLY in Render env — never in chat, never in GitHub.**
 
 | Name | Value |
@@ -282,7 +283,7 @@ Set these in **Render → your service → Environment**. See `.env.example`.
 
 ## Deploy on Render (free)
 
-1. Render → **New → Web Service** → connect `ChaceEthan/signals-app`.
+1. Render → **New → Blueprint** → connect `ChaceEthan/signals-app` (it reads `render.yaml`: one Free web service, **Root Directory `backend`**, and the backend also serves the `frontend/` PWA — no second service). Or create it by hand: **New → Web Service**, Root Directory `backend`.
 2. Runtime **Node**, Build command `npm install` (installs the optional `pg` driver — do not use `--omit=optional`), Start command `npm start`, plan **Free**.
 3. Add the env vars above (one at a time; tokens only there).
 4. Deploy, open the URL, check `/api/health` and `/api/status`
@@ -337,28 +338,34 @@ Set these in **Render → your service → Environment**. See `.env.example`.
   only reported late. Estimated round-trip costs are deducted from live
   `resultR` using the recorded assumption (spread/slippage estimate, no
   live bid/ask on free tiers).
-- The old Flutter placeholder (`frontend/lib/main.dart`) is kept untouched;
-  the product is this PWA. A Play Store app can come later when revenue exists.
+- The old Flutter placeholder moved to `mobile-flutter/lib/main.dart`
+  (kept, untouched); the product is the `frontend/` PWA. A Play Store app can come later when revenue exists.
 
 ## Project layout
 
 ```
-server.js            entry + scheduler
-src/engine.js        v2 confluence + ADX gate, TP/SL/trailing stop (pure, tested)
-src/indicators.js    EMA, Wilder RSI/ATR/ADX, MACD, swing levels
-config/instruments.json  instrument registry (25 instruments, wave-1 enabled)
-src/instruments.js   registry loading/env overrides, pip math, hours/sessions, cost model
-src/marketdata.js    normalized candles, validation/stale/H4 derivation, budget+cache, provider layer
-src/twelvedata.js    Twelve Data adapter (key from env only, never logged)
-src/binance.js       public market data, paginated history (no key)
-src/app.js           HTTP API, auth gate, scan/trailing-stop lifecycle
-src/store.js         storage abstraction: JSON fallback + shared audit core
-src/postgres-store.js Postgres backend (optional pg driver, fail-closed)
-src/schema.js        idempotent Postgres migration + append-only triggers
-src/resolution.js    conservative candle-based resolution + cost deduction
-src/auth.js          scrypt passwords, sessions, admin token compare
-src/telegram.js      message formatting + Bot API send
-scripts/backtest.js  3-year tuning vs out-of-sample backtest of the same engine
-public/              PWA (landing, login, signals, public history)
-test/                node --test suite
+backend/             Node API + algorithm + Telegram (Render rootDir)
+  server.js          entry + scheduler
+  package.json       npm test / npm start / npm run backtest (run inside backend/)
+  .env.example       env checklist (real values only in Render env)
+  config/instruments.json  instrument registry (25 instruments, wave-1 enabled)
+  src/engine.js      v2 confluence + ADX gate, TP/SL/trailing stop (pure, tested)
+  src/indicators.js  EMA, Wilder RSI/ATR/ADX, MACD, swing levels
+  src/instruments.js registry loading/env overrides, pip math, hours/sessions, cost model
+  src/marketdata.js  normalized candles, validation/stale/H4 derivation, budget+cache, provider layer
+  src/twelvedata.js  Twelve Data adapter (key from env only, never logged)
+  src/binance.js     public market data, paginated history (no key)
+  src/app.js         HTTP API, auth gate, scan/trailing-stop lifecycle, serves ../frontend
+  src/store.js       storage abstraction: JSON fallback + shared audit core
+  src/postgres-store.js Postgres backend (optional pg driver, fail-closed)
+  src/schema.js      idempotent Postgres migration + append-only triggers
+  src/resolution.js  conservative candle-based resolution + cost deduction
+  src/auth.js        scrypt passwords, sessions, admin token compare
+  src/telegram.js    message formatting + Bot API send
+  scripts/backtest.js 3-year tuning vs out-of-sample backtest of the same engine
+  test/              node --test suite
+frontend/            PWA (landing, login, signals, public history) — served by backend
+mobile-flutter/      old Flutter placeholder (kept, not the product)
+render.yaml          Render Blueprint (one service, rootDir: backend)
+README.md / LICENSE
 ```

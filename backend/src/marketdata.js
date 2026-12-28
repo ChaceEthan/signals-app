@@ -1,0 +1,308 @@
+'use strict';
+/**
+ * Provider-independent market data layer (Phase 2a).
+ *
+ * Normalized candle shape everywhere downstream:
+ *   { openTime, open, high, low, close, volume, closeTime }  (ms epoch, UTC)
+ *
+ * Rules enforced here, for every provider:
+ *   - completed candles only (a still-forming candle never reaches the engine)
+ *   - validation (finite positive OHLC, high >= max(open,close) >= min >= low)
+ *   - de-duplication by openTime, sorted oldest first
+ *   - stale detection (last completed candle too old while the market is open)
+ *   - H4 derived locally from H1 for Twelve Data (fetch H1 only — see budget
+ *     math in README); Binance keeps its native 1h+4h fetches so crypto
+ *     behaviour and backtest compatibility are unchanged.
+ *   - fetch timeouts, a same-hour candle cache (a 15-minute scan interval
+ *     must not refetch the same completed hour), and a request budget for
+ *     Twelve Data (daily cap + per-minute pacing + 429 cooldown).
+ */
+const binance = require('./binance');
+const { createTwelveDataProvider } = require('./twelvedata');
+const { providerFor, isMarketOpen, hoursSinceWeeklyOpen } = require('./instruments');
+const { MarketDataError, fetchWithTimeout } = require('./fetchutil');
+
+const HOUR_MS = 3600000;
+
+function normalizeCandles(raw, { now = Date.now(), intervalMs = HOUR_MS } = {}) {
+  if (!Array.isArray(raw)) return [];
+  const byTime = new Map();
+  for (const c of raw) {
+    if (!c || !Number.isFinite(c.openTime)) continue;
+    const open = Number(c.open), high = Number(c.high), low = Number(c.low), close = Number(c.close);
+    if (![open, high, low, close].every(v => Number.isFinite(v) && v > 0)) continue;
+    if (high < Math.max(open, close) || low > Math.min(open, close) || high < low) continue;
+    const closeTime = Number.isFinite(c.closeTime) ? c.closeTime : c.openTime + intervalMs - 1;
+    if (closeTime > now) continue; // still forming — never signal on it
+    byTime.set(c.openTime, {
+      openTime: c.openTime, open, high, low, close,
+      volume: Number.isFinite(Number(c.volume)) ? Number(c.volume) : 0,
+      closeTime,
+    });
+  }
+  return [...byTime.values()].sort((a, b) => a.openTime - b.openTime);
+}
+
+/**
+ * Derive H4 candles from H1 by resampling into UTC-aligned 4h buckets
+ * (00/04/08/12/16/20 UTC, same alignment Binance uses). A bucket is only
+ * emitted when all four hourly slots are present AND the bucket has fully
+ * closed — a partial bucket (weekend open/close, missing data) is dropped
+ * rather than fabricated.
+ */
+function deriveH4(hourly, { now = Date.now() } = {}) {
+  const buckets = new Map();
+  for (const c of hourly || []) {
+    const bucketStart = Math.floor(c.openTime / (4 * HOUR_MS)) * 4 * HOUR_MS;
+    if (!buckets.has(bucketStart)) buckets.set(bucketStart, []);
+    buckets.get(bucketStart).push(c);
+  }
+  const out = [];
+  for (const [start, candles] of [...buckets.entries()].sort((a, b) => a[0] - b[0])) {
+    const slots = new Set(candles.map(c => c.openTime));
+    const complete = [0, 1, 2, 3].every(i => slots.has(start + i * HOUR_MS));
+    const closeTime = start + 4 * HOUR_MS - 1;
+    if (!complete || closeTime > now) continue;
+    const sorted = [...candles].sort((a, b) => a.openTime - b.openTime);
+    out.push({
+      openTime: start,
+      open: sorted[0].open,
+      high: Math.max(...sorted.map(c => c.high)),
+      low: Math.min(...sorted.map(c => c.low)),
+      close: sorted[sorted.length - 1].close,
+      volume: sorted.reduce((s, c) => s + (c.volume || 0), 0),
+      closeTime,
+    });
+  }
+  return out;
+}
+
+/**
+ * Freshness of the last completed candle. Stale = the newest completed 1h
+ * candle closed more than `maxAgeMs` ago while the market has been open long
+ * enough that a newer completed candle should exist. Right after the Sunday
+ * open there is legitimately no new completed candle yet, so that window is
+ * not stale; a closed weekend market is never "stale" (scan skips it first).
+ */
+function assessFreshness(candles, instrument, { now = Date.now(), maxAgeMs = 2 * HOUR_MS } = {}) {
+  if (!candles || !candles.length) {
+    return { stale: true, lastCloseTime: null, ageMs: null, reason: 'no completed candles returned' };
+  }
+  const last = candles[candles.length - 1];
+  const ageMs = now - last.closeTime;
+  if (ageMs <= maxAgeMs) return { stale: false, lastCloseTime: last.closeTime, ageMs, reason: null };
+  if (instrument && !isMarketOpen(instrument, now)) {
+    return { stale: false, lastCloseTime: last.closeTime, ageMs, reason: 'market closed' };
+  }
+  if (instrument && hoursSinceWeeklyOpen(instrument, now) * HOUR_MS <= maxAgeMs) {
+    return { stale: false, lastCloseTime: last.closeTime, ageMs, reason: 'just after weekly open, no new completed candle yet' };
+  }
+  return {
+    stale: true, lastCloseTime: last.closeTime, ageMs,
+    reason: `last completed 1h candle closed ${Math.round(ageMs / 60000)} minutes ago while the market is open`,
+  };
+}
+
+/**
+ * Request budget for a metered provider (Twelve Data free tier: 800/day,
+ * 8/minute). Default cap 700/day keeps headroom under 800. The counter is
+ * in-memory: it resets on restart/redeploy (Render free sleeps), which is
+ * why the cap leaves headroom and the same-hour cache does the real work.
+ * Persisting the counter belongs with Phase 2b Postgres.
+ */
+class RequestBudget {
+  constructor({ dailyCap = 700, perMinute = 8, nowFn = Date.now, sleepFn = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+    this.dailyCap = dailyCap;
+    this.perMinute = perMinute;
+    this.nowFn = nowFn;
+    this.sleepFn = sleepFn;
+    this.dayKey = null;
+    this.usedToday = 0;
+    this.recent = []; // timestamps inside the last minute
+    this.cooldownUntil = 0;
+  }
+
+  _rollDay(now) {
+    const key = new Date(now).toISOString().slice(0, 10); // UTC day
+    if (key !== this.dayKey) { this.dayKey = key; this.usedToday = 0; }
+  }
+
+  status(now = this.nowFn()) {
+    this._rollDay(now);
+    return {
+      dailyCap: this.dailyCap, usedToday: this.usedToday,
+      remainingToday: Math.max(0, this.dailyCap - this.usedToday),
+      perMinute: this.perMinute,
+      cooldownUntil: this.cooldownUntil > now ? new Date(this.cooldownUntil).toISOString() : null,
+      note: 'in-memory counter; resets on restart (cap keeps headroom under the 800/day free limit)',
+    };
+  }
+
+  /** Provider said 429: stop asking for a while instead of hammering. */
+  noteRateLimited(retryAfterMs = 60000) {
+    this.cooldownUntil = Math.max(this.cooldownUntil, this.nowFn() + retryAfterMs);
+  }
+
+  async acquire() {
+    let now = this.nowFn();
+    this._rollDay(now);
+    if (this.cooldownUntil > now) {
+      throw new MarketDataError(
+        `provider rate-limit cooldown until ${new Date(this.cooldownUntil).toISOString()} — skipping fetch`,
+        'rate_limited');
+    }
+    if (this.usedToday >= this.dailyCap) {
+      throw new MarketDataError(
+        `daily request budget exhausted (${this.usedToday}/${this.dailyCap}) — skipping fetch until tomorrow (UTC)`,
+        'budget_exceeded');
+    }
+    // Per-minute pacing: wait for the oldest request in the window to age out.
+    this.recent = this.recent.filter(t => now - t < 60000);
+    if (this.recent.length >= this.perMinute) {
+      const waitMs = 60000 - (now - this.recent[0]) + 50;
+      await this.sleepFn(waitMs);
+      now = this.nowFn();
+      this._rollDay(now);
+      if (this.usedToday >= this.dailyCap) {
+        throw new MarketDataError(
+          `daily request budget exhausted (${this.usedToday}/${this.dailyCap}) — skipping fetch until tomorrow (UTC)`,
+          'budget_exceeded');
+      }
+      this.recent = this.recent.filter(t => now - t < 60000);
+    }
+    this.usedToday += 1;
+    this.recent.push(now);
+  }
+}
+
+/**
+ * Same-hour candle cache: completed 1h candles only change once an hour, so
+ * scans inside the same UTC hour reuse the previous fetch. This is what
+ * makes a 15-minute scan interval affordable on an 800-request/day budget.
+ */
+class CandleCache {
+  constructor() { this.entries = new Map(); }
+  get(key, now = Date.now()) {
+    const entry = this.entries.get(key);
+    if (!entry) return null;
+    if (Math.floor(entry.fetchedAt / HOUR_MS) !== Math.floor(now / HOUR_MS)) return null;
+    return entry.candles;
+  }
+  set(key, candles, now = Date.now()) {
+    this.entries.set(key, { candles, fetchedAt: now });
+  }
+  clear() { this.entries.clear(); }
+}
+
+/**
+ * The provider layer the app scans through. Options are injectable for tests
+ * (fake fetch, fake clock/sleep, pre-built providers, legacy candle/price
+ * functions from the pre-Phase-2a app tests).
+ */
+function createMarketData({
+  env = process.env,
+  fetchImpl = fetch,
+  nowFn = Date.now,
+  sleepFn,
+  twelvedataApiKey,
+  legacyFetchCandles = null, // pre-2a injection: (symbol, interval, limit) => candles
+  legacyFetchPrice = null,   // pre-2a injection: (symbol) => price
+  timeoutMs = Number(env.MARKET_DATA_TIMEOUT_MS || 10000),
+} = {}) {
+  const budget = new RequestBudget({
+    dailyCap: Number(env.TWELVEDATA_DAILY_BUDGET || 700),
+    perMinute: Number(env.TWELVEDATA_PER_MINUTE || 8),
+    nowFn, sleepFn,
+  });
+  const cache = new CandleCache();
+  const twelvedata = createTwelveDataProvider({
+    apiKey: twelvedataApiKey !== undefined ? twelvedataApiKey : env.TWELVEDATA_API_KEY,
+    fetchImpl, budget, cache, timeoutMs, nowFn,
+  });
+
+  function providerStatus() {
+    return {
+      binance: { configured: true, note: 'public API, no key needed (crypto)' },
+      twelvedata: {
+        configured: twelvedata.configured,
+        note: twelvedata.configured
+          ? 'TWELVEDATA_API_KEY is set (value never shown)'
+          : 'TWELVEDATA_API_KEY not set — forex/metals disabled, crypto still works. Set it in Render env only, never in chat/GitHub.',
+        budget: budget.status(nowFn()),
+      },
+    };
+  }
+
+  /**
+   * Candles for one instrument: { candles (1h), higherCandles (4h), provider,
+   * freshness }. Throws MarketDataError with a .code the scan can report
+   * (provider_not_configured / market_closed / budget_exceeded /
+   * rate_limited / timeout / provider_error). One instrument throwing must
+   * never abort the whole scan — the caller catches per instrument.
+   */
+  async function getCandles(instrument, { now = nowFn(), limit = 300 } = {}) {
+    const provider = providerFor(instrument);
+    if (instrument.tradingHours !== '24_7' && !isMarketOpen(instrument, now)) {
+      throw new MarketDataError(`${instrument.symbol}: market closed (weekend) — no fetch`, 'market_closed');
+    }
+    if (provider === 'twelvedata') {
+      const hourly = await twelvedata.fetchHourlyCandles(instrument, { limit, now });
+      const candles = normalizeCandles(hourly, { now });
+      return {
+        candles, higherCandles: deriveH4(candles, { now }), provider,
+        freshness: assessFreshness(candles, instrument, { now }),
+      };
+    }
+    // Binance (crypto): native 1h + 4h, exactly as before Phase 2a, so the
+    // live engine sees the same 4h series the backtest used.
+    const symbol = instrument.providers.binance;
+    let hourly, higher;
+    if (legacyFetchCandles) {
+      [hourly, higher] = await Promise.all([
+        legacyFetchCandles(symbol, '1h', limit),
+        legacyFetchCandles(symbol, '4h', 200),
+      ]);
+    } else {
+      const cached = cache.get(`binance:${symbol}`, now);
+      if (cached) {
+        ({ hourly, higher } = cached);
+      } else {
+        [hourly, higher] = await Promise.all([
+          binance.fetchCandles(symbol, '1h', limit, fetchImpl, timeoutMs),
+          binance.fetchCandles(symbol, '4h', 200, fetchImpl, timeoutMs),
+        ]);
+        cache.set(`binance:${symbol}`, { hourly, higher }, now);
+      }
+    }
+    const candles = normalizeCandles(hourly, { now });
+    const higherCandles = normalizeCandles(higher, { now, intervalMs: 4 * HOUR_MS });
+    return {
+      candles, higherCandles, provider,
+      freshness: assessFreshness(candles, instrument, { now }),
+    };
+  }
+
+  /**
+   * Latest price for resolving active signals. Crypto: Binance ticker (as
+   * before). Forex/metals: last completed 1h close from the cached candles —
+   * a separate quote request every scan would blow the free-tier budget, and
+   * live resolution is already sampled at scan time (documented limit).
+   */
+  async function getPrice(instrument, { now = nowFn() } = {}) {
+    const provider = providerFor(instrument);
+    if (provider === 'binance') {
+      if (legacyFetchPrice) return legacyFetchPrice(instrument.providers.binance);
+      return binance.fetchPrice(instrument.providers.binance, fetchImpl, timeoutMs);
+    }
+    const { candles } = await getCandles(instrument, { now });
+    if (!candles.length) throw new MarketDataError(`${instrument.symbol}: no completed candles for price`, 'no_data');
+    return candles[candles.length - 1].close;
+  }
+
+  return { getCandles, getPrice, providerStatus, budget, cache, twelvedata };
+}
+
+module.exports = {
+  normalizeCandles, deriveH4, assessFreshness, RequestBudget, CandleCache,
+  fetchWithTimeout, createMarketData, MarketDataError, HOUR_MS,
+};

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f17">
+<title>Signals App — honest algorithm signals</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">📈</span><div><strong>Signals App</strong><small>Algorithm signals · TP / SL · public history</small></div></div>
+  <div id="authArea"></div>
+</header>
+
+<main>
+  <section class="hero">
+    <h1>Isoko rigiye he? Algorithm irabigereranya — ntibeshya.</h1>
+    <p>The algorithm reads real market candles (EMA trend, RSI, MACD, ADX, ATR on completed 1h candles, confirmed by the 4h trend; crypto via Binance, forex/gold via Twelve Data — forex/metals are paper/unvalidated until backtested) and only gives BUY or SELL when indicators agree strongly. Otherwise it honestly says <strong>NO TRADE</strong>.</p>
+    <div class="warn">⚠️ <strong>Trading ifite risk.</strong> No algorithm knows the future and there is <strong>no guaranteed profit</strong>. Confidence is a confluence score, not a promise. Never risk money you cannot afford to lose. Past results do not guarantee future results.</div>
+    <div id="stats" class="stats"></div>
+  </section>
+
+  <section id="loginSection" class="card">
+    <h2>Login / Create account</h2>
+    <p class="muted">Live signals are for logged-in users. History and stats below are public for everyone — wins <em>and</em> losses.</p>
+    <form id="authForm">
+      <input id="email" type="email" placeholder="Email" autocomplete="email" required>
+      <input id="password" type="password" placeholder="Password (8+ characters)" autocomplete="current-password" required>
+      <div class="row">
+        <button type="submit" id="loginBtn">Login</button>
+        <button type="button" id="signupBtn" class="secondary">Create account</button>
+      </div>
+      <p id="authMsg" class="msg"></p>
+    </form>
+  </section>
+
+  <section id="signalsSection" class="hidden">
+    <h2>Live signals</h2>
+    <p class="muted" id="signalsMeta"></p>
+    <div id="signals" class="grid"></div>
+  </section>
+
+  <section>
+    <h2>Public history — wins and losses</h2>
+    <div class="tableWrap"><table>
+      <thead><tr><th>Pair</th><th>Direction</th><th>Entry</th><th>TP1</th><th>SL</th><th>Status</th><th>Result</th><th>Time</th></tr></thead>
+      <tbody id="history"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
+    </table></div>
+  </section>
+
+  <section class="card">
+    <h2>How it works</h2>
+    <ul>
+      <li><strong>Trend:</strong> EMA20 vs EMA50 on completed 1h candles, confirmed by the 4h trend, only when ADX ≥ 30 (real trend, not sideways chop).</li>
+      <li><strong>Momentum:</strong> MACD histogram + RSI zone (overbought/oversold = caution, not chasing).</li>
+      <li><strong>Stop Loss:</strong> initial stop 2×ATR, then it trails 4×ATR behind the best price so a winning trend can run. Time stop closes the trade after 144h.</li>
+      <li><strong>Take Profit milestones:</strong> TP1 ≈ 1.5R, TP2 ≈ 2.5R are reference levels recorded when reached; the trailing stop governs the actual close. Results are net of estimated trading costs, wins and losses public.</li>
+      <li><strong>NO TRADE</strong> most of the time is normal and honest.</li>
+    </ul>
+  </section>
+</main>
+<footer>Signals App · Educational tool, not financial advice · Data: Binance public API (crypto) · Twelve Data (forex/gold, paper/unvalidated)</footer>
+<script src="/app.js"></script>
+</body>
+</html>
