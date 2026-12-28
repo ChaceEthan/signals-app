@@ -18,9 +18,12 @@
 <main>
   <section class="hero">
     <h1>Isoko rigiye he? Algorithm irabigereranya — ntibeshya.</h1>
-    <p>The algorithm reads real market candles (EMA trend, RSI, MACD, ADX, ATR on completed 1h candles, confirmed by the 4h trend; crypto via Binance, forex/gold via Twelve Data — forex/metals are paper/unvalidated until backtested) and only gives BUY or SELL when indicators agree strongly. Otherwise it honestly says <strong>NO TRADE</strong>.</p>
+    <p>The algorithm reads real market candles (EMA trend, RSI, MACD, ADX, ATR on completed 1h candles, confirmed by the 4h trend; crypto via Binance, gold/forex via Twelve Data — Phase 4/4b backtests found no edge on forex majors) and only gives BUY or SELL when indicators agree strongly. Otherwise it honestly says <strong>NO TRADE</strong>.</p>
     <div class="warn">⚠️ <strong>Trading ifite risk.</strong> No algorithm knows the future and there is <strong>no guaranteed profit</strong>. Confidence is a confluence score, not a promise. Never risk money you cannot afford to lose. Past results do not guarantee future results.</div>
+    <div class="warn">🧪 <strong>Paper trading focus: Gold + Crypto.</strong> Forex majors: research only, no edge found in Phase 4/4b, not sent to Telegram.</div>
+    <p class="muted" id="paperClock">Paper trading clock loading…</p>
     <div id="stats" class="stats"></div>
+    <div id="groupStats" class="muted"></div>
   </section>
 
   <section id="loginSection" class="card">
@@ -113,7 +116,7 @@
     <pre id="backtestReport" class="report hidden"></pre>
   </section>
 </main>
-<footer>Signals App · Educational tool, not financial advice · Data: Binance public API (crypto) · Twelve Data (forex/gold, paper/unvalidated)</footer>
+<footer>Signals App · Educational tool, not financial advice · Data: Binance public API (crypto) · Twelve Data (gold paper focus; forex majors research-only)</footer>
 <script src="/app.js"></script>
 </body>
 </html>

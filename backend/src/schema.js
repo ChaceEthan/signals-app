@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS telegram_outbox (
   kind TEXT NOT NULL,
   signal_id TEXT REFERENCES signals(id),
   text TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','failed')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','failed','suppressed')),
   attempts INTEGER NOT NULL DEFAULT 0,
   next_attempt_at TIMESTAMPTZ,
   last_error TEXT,
@@ -114,6 +114,15 @@ CREATE TABLE IF NOT EXISTS telegram_outbox (
   sent_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS telegram_outbox_status_idx ON telegram_outbox(status, next_attempt_at);
+-- Paper-focus allowlist: existing deployments have the old 3-status CHECK.
+-- Widen it idempotently so suppressed (research-only majors) rows persist.
+DO $$
+BEGIN
+  ALTER TABLE telegram_outbox DROP CONSTRAINT IF EXISTS telegram_outbox_status_check;
+  ALTER TABLE telegram_outbox ADD CONSTRAINT telegram_outbox_status_check
+    CHECK (status IN ('pending','sent','failed','suppressed'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 CREATE TABLE IF NOT EXISTS instrument_overrides (
   symbol TEXT PRIMARY KEY,

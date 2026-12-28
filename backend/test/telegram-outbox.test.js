@@ -36,7 +36,7 @@ test('pending parked as telegram_not_configured flushes once configured, no dupl
   const app = makeApp(store, sent, nowRef);
   await app.flushTelegramOutbox();
   assert.deepEqual(sent, ['EUR/USD SELL']);
-  assert.deepEqual(await store.telegramOutboxCounts(), { pending: 0, sent: 1, failed: 0 });
+  assert.deepEqual(await store.telegramOutboxCounts(), { pending: 0, sent: 1, failed: 0, suppressed: 0 });
 
   await app.flushTelegramOutbox();
   assert.equal(sent.length, 1, 'second flush must not resend');
@@ -53,7 +53,7 @@ test('stale signal is expired, not sent late as a fresh entry', async () => {
   const app = makeApp(store, sent, nowRef);
   await app.flushTelegramOutbox();
   assert.equal(sent.length, 0, 'stale entry must not be posted');
-  assert.deepEqual(await store.telegramOutboxCounts(), { pending: 0, sent: 0, failed: 1 });
+  assert.deepEqual(await store.telegramOutboxCounts(), { pending: 0, sent: 0, failed: 1, suppressed: 0 });
   const [entry] = store.data.telegramOutbox;
   assert.match(entry.lastError, /stale_signal_not_sent/);
   app.server.close();

@@ -348,9 +348,33 @@ first run ≈40 credits, repeat runs within
 `POST /api/admin/backtest-phase4b` with `x-admin-token` header, body
 `{"years":3}` (optional `instruments`, `variants:["V1-h4-d1"]` single
 variant, `"forceRefresh":true` bypasses the cache), then
-poll `GET /api/admin/backtest-phase4b/<JOB_ID>`. If no variant passes the
-gate, live stays paper/unvalidated and majors should be considered for
-disabling from the Telegram channel.
+poll `GET /api/admin/backtest-phase4b/<JOB_ID>`. **Result (2026-12-28):
+all 7 variants were REJECTED by the promotion gate** (V1 H4/D1 test
++0.001R breakeven; V7 gold-session train+validation +0.517R but test
+-0.008R; the rest negative). No variant was promoted; live config is
+unchanged and the same test period must not be re-tuned against.
+
+## Paper-trading focus: gold + crypto (majors research-only)
+
+Isaac's decision after Phase 4/4b: **Paper trading focus: Gold + Crypto.
+Forex majors: research only, no edge found in Phase 4/4b, not sent to
+Telegram.**
+
+- Telegram allowlist `TELEGRAM_INSTRUMENTS` defaults to
+  `XAU/USD,BTCUSDT,ETHUSDT,SOLUSDT` (`BTC/USD`-style aliases accepted;
+  set it in Render env to change). Only allowlisted signal/resolution
+  messages are sent, always labelled PAPER / UNVALIDATED.
+- Majors still scan and are recorded in the app/history as research
+  (honest forward record, losses included), but their Telegram messages
+  are suppressed and recorded in the outbox with status `suppressed`,
+  reason `telegram_allowlist` — never silently dropped. Existing active
+  majors signals stay in history and resolve honestly in-app.
+- Paper-trading clock: `PAPER_TRADING_START_DATE` (default 2026-12-28);
+  `/api/status` + `/api/stats` + the app show days elapsed, the 60-90 day
+  review window, gold+crypto resolved count, and stats split
+  gold / crypto / majors-research. Review after 60-90 days AND a
+  meaningful resolved sample. No selling signals before forward
+  evidence + data licence + legal review.
 
 **Test Telegram:** in the same Admin card, tap **Test Telegram** to send
 one clearly-labelled test message (`🧪 TEST — Signals App connected.

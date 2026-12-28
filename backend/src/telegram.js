@@ -19,9 +19,9 @@ function formatSignal(sig) {
     `<b>${esc(sig.symbol)} — ${arrow}</b> (1h, ADX ${esc(sig.indicators?.adx ?? '-')})`,
     `Confluence score: ${esc(sig.score)}/7 (${esc(sig.confidence)}%) — estimate, not a guarantee`,
   ];
-  if (sig.validated === false) {
-    lines.push('🧪 <b>PAPER / UNVALIDATED</b> — forex/metals strategy not backtested yet (Phase 4 pending). Do not trade real money on this.');
-  }
+  // Every Telegram message is paper trading until forward evidence +
+  // licensing exist — label always, even for crypto (small-sample edge).
+  lines.push('🧪 <b>PAPER / UNVALIDATED</b> — paper-trading focus gold+crypto only (Phase 4/4b: no edge on forex majors). Do not trade real money on this.');
   if (sig.direction !== 'NO_TRADE') {
     lines.push(
       `Entry: <b>${fmt(sig.entry)}</b>`,
@@ -49,7 +49,7 @@ function formatResolution(sig) {
   const cost = sig.costR !== null && sig.costR !== undefined
     ? `\nNet ${esc(sig.resultR)}R after estimated round-trip cost ${esc(sig.costR)}R (gross ${esc(sig.grossResultR)}R).`
     : '';
-  return `<b>${esc(sig.symbol)} ${esc(sig.direction)} — ${label}</b>\nEntry ${fmt(sig.entry)} → closed ${fmt(sig.resolvedPrice)} (${esc(sig.resultR)}R)${cost}${milestones ? `\n${milestones}.` : ''}\nResult recorded in public history (wins and losses).`;
+  return `🧪 <b>PAPER / UNVALIDATED</b>\n<b>${esc(sig.symbol)} ${esc(sig.direction)} — ${label}</b>\nEntry ${fmt(sig.entry)} → closed ${fmt(sig.resolvedPrice)} (${esc(sig.resultR)}R)${cost}${milestones ? `\n${milestones}.` : ''}\nResult recorded in public history (wins and losses).`;
 }
 
 async function sendTelegram(text, { token = process.env.TELEGRAM_BOT_TOKEN, chatId = process.env.TELEGRAM_CHAT_ID, fetchImpl = fetch } = {}) {
