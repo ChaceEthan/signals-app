@@ -518,21 +518,31 @@ function createApp({
   // In-memory auth rate limiting (Phase 2b small audit fix). Single
   // instance; counters reset on restart — documented, not a lockout system.
   const authAttempts = new Map();
+  function authRateKey(req) {
+    const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    return forwarded || (req.socket && req.socket.remoteAddress) || 'unknown';
+  }
+  // Only FAILED attempts count: counting every tap (incl. successes and
+  // retries while free hosting wakes up) locked real users out and gave
+  // no feedback about why. Success clears the counter for that IP.
   function authRateLimited(req, now = Date.now()) {
     const max = Number(env.AUTH_RATE_LIMIT_MAX || 20);
     const windowMs = Number(env.AUTH_RATE_LIMIT_WINDOW_MINUTES || 15) * 60000;
-    const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-    const ip = forwarded || (req.socket && req.socket.remoteAddress) || 'unknown';
-    const key = ip;
+    const key = authRateKey(req);
     const recent = (authAttempts.get(key) || []).filter(t => now - t < windowMs);
+    authAttempts.set(key, recent);
     if (recent.length >= max) {
-      authAttempts.set(key, recent);
       return { limited: true, retryAfterSeconds: Math.max(1, Math.ceil((windowMs - (now - recent[0])) / 1000)) };
     }
-    recent.push(now);
-    authAttempts.set(key, recent);
     return { limited: false };
   }
+  function recordAuthFailure(req, now = Date.now()) {
+    const key = authRateKey(req);
+    const recent = authAttempts.get(key) || [];
+    recent.push(now);
+    authAttempts.set(key, recent);
+  }
+  function clearAuthFailures(req) { authAttempts.delete(authRateKey(req)); }
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -846,26 +856,61 @@ function createApp({
         const limit = authRateLimited(req);
         if (limit.limited) {
           return sendJson(res, 429,
-            { error: 'Too many login/signup attempts. Wait a few minutes and try again.' },
+            { error: 'Too many failed login/signup attempts. Wait a few minutes and try again.', code: 'rate_limited' },
             { 'retry-after': String(limit.retryAfterSeconds) });
         }
         const { email, password } = await readBody(req);
         const cleanEmail = String(email || '').trim().toLowerCase();
-        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)) return sendJson(res, 400, { error: 'Enter a valid email.' });
-        if (!password || String(password).length < 8) return sendJson(res, 400, { error: 'Password must be at least 8 characters.' });
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)) return sendJson(res, 400, { error: 'Enter a valid email address.', code: 'invalid_email' });
+        if (!password || String(password).length < 8) return sendJson(res, 400, { error: 'Password must be at least 8 characters.', code: 'password_too_short' });
         if (p.endsWith('signup')) {
-          if (await db.findUserByEmail(cleanEmail)) return sendJson(res, 409, { error: 'Account already exists. Login instead.' });
+          if (await db.findUserByEmail(cleanEmail)) {
+            recordAuthFailure(req);
+            return sendJson(res, 409, { error: 'This email already has an account. Tap Login and use your password.', code: 'account_exists' });
+          }
           const user = await db.addUser({ id: crypto.randomUUID(), email: cleanEmail, passwordHash: hashPassword(String(password)), createdAt: new Date().toISOString() });
-          return sendJson(res, 201, { user: { id: user.id, email: user.email } }, await startSession(user));
+          clearAuthFailures(req);
+          return sendJson(res, 201, { user: { id: user.id, email: user.email }, message: 'Account created. You are logged in.' }, await startSession(user));
         }
         const user = await db.findUserByEmail(cleanEmail);
-        if (!user || !verifyPassword(String(password), user.passwordHash)) return sendJson(res, 401, { error: 'Wrong email or password.' });
-        return sendJson(res, 200, { user: { id: user.id, email: user.email } }, await startSession(user));
+        if (!user) {
+          recordAuthFailure(req);
+          return sendJson(res, 401, { error: 'No account with this email yet. Tap Create account first.', code: 'no_account' });
+        }
+        if (!verifyPassword(String(password), user.passwordHash)) {
+          recordAuthFailure(req);
+          return sendJson(res, 401, { error: 'Wrong password for this account. Check it (tap Show password) and try again.', code: 'wrong_password' });
+        }
+        clearAuthFailures(req);
+        return sendJson(res, 200, { user: { id: user.id, email: user.email }, message: 'Logged in.' }, await startSession(user));
+      }
+      if (p === '/api/auth/change-password' && req.method === 'POST') {
+        const user = await sessionUser(req);
+        if (!user) return sendJson(res, 401, { error: 'Login required to change your password.', code: 'login_required' });
+        const { currentPassword, newPassword } = await readBody(req);
+        if (!newPassword || String(newPassword).length < 8) return sendJson(res, 400, { error: 'New password must be at least 8 characters.', code: 'password_too_short' });
+        if (!verifyPassword(String(currentPassword || ''), user.passwordHash)) return sendJson(res, 401, { error: 'Current password is wrong.', code: 'wrong_password' });
+        await db.updateUserPassword(user.id, hashPassword(String(newPassword)));
+        return sendJson(res, 200, { ok: true, message: 'Password changed.' });
+      }
+      // Owner-only password reset (no email service at $0): the founder
+      // holds ADMIN_TOKEN in host env, so a forgotten password is not a
+      // dead end. Resets the hash and invalidates all existing sessions.
+      if (p === '/api/admin/reset-password' && req.method === 'POST') {
+        if (!requireAdmin()) return;
+        const { email, newPassword } = await readBody(req);
+        const cleanEmail = String(email || '').trim().toLowerCase();
+        if (!newPassword || String(newPassword).length < 8) return sendJson(res, 400, { error: 'New password must be at least 8 characters.', code: 'password_too_short' });
+        const user = await db.findUserByEmail(cleanEmail);
+        if (!user) return sendJson(res, 404, { error: 'No account with this email. Create the account first.', code: 'no_account' });
+        await db.updateUserPassword(user.id, hashPassword(String(newPassword)));
+        await db.removeUserSessions(user.id);
+        return sendJson(res, 200, { ok: true, message: `Password reset for ${cleanEmail}. Login with the new password.` });
       }
       if (p === '/api/auth/logout' && req.method === 'POST') {
         const match = (req.headers.cookie || '').match(/(?:^|;\s*)session=([^;]+)/);
         if (match) await db.removeSession(decodeURIComponent(match[1]));
-        return sendJson(res, 200, { ok: true }, { 'set-cookie': 'session=; HttpOnly; Path=/; Max-Age=0' });
+        return sendJson(res, 200, { ok: true }, { 'set-cookie': `session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${env.NODE_ENV === 'production' ? '; Secure' : ''}` });
       }
       if (p.startsWith('/api/')) return sendJson(res, 404, { error: 'Not found' });
 

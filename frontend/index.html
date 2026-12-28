@@ -29,14 +29,16 @@
   <section id="loginSection" class="card">
     <h2>Login / Create account</h2>
     <p class="muted">Live signals are for logged-in users. History and stats below are public for everyone — wins <em>and</em> losses.</p>
+    <p class="muted"><strong>New here?</strong> Type your email + a password (8+ characters), then tap <strong>Create account</strong>. Already created one? Tap <strong>Login</strong> with the same password.</p>
     <form id="authForm">
       <input id="email" type="email" placeholder="Email" autocomplete="email" required>
       <input id="password" type="password" placeholder="Password (8+ characters)" autocomplete="current-password" required>
+      <label class="muted"><input type="checkbox" id="showPassword" style="width:auto"> Show password</label>
       <div class="row">
         <button type="submit" id="loginBtn">Login</button>
         <button type="button" id="signupBtn" class="secondary">Create account</button>
       </div>
-      <p id="authMsg" class="msg"></p>
+      <p id="authMsg" class="msg" role="status"></p>
     </form>
   </section>
 
@@ -197,6 +199,14 @@
       <button type="button" id="publishingBtn">Publishing controls</button>
     </div>
     <p class="muted">Phase 4b tests 8 pre-registered variants (H4/D1, ADX≥40, score≥6, London+NY, wider stop/trail, mean-reversion majors, gold-session) against the baseline, with a promotion gate defined before running. History is cached in Postgres after the first fetch, so repeat runs use ~0 credits. Each variant+instrument pair is checkpointed in Postgres as it finishes: if Render restarts mid-run, tapping <strong>Run / Resume Phase 4b</strong> continues where it stopped (resumed pairs are skipped and counted), and an interrupted run auto-resumes up to 3 times on startup. A single variant can be run alone to fit Render free comfortably. Live signals are <strong>not</strong> changed by a Phase 4b run.</p>
+    <h3>Reset a user password (owner only)</h3>
+    <p class="muted">Forgot your account password? Enter your ADMIN_TOKEN above, the account email and a new password, then tap Reset password. Then Login with the new password. No email service exists at $0, so this admin reset is the recovery path.</p>
+    <div class="row">
+      <input id="resetEmail" type="email" placeholder="Account email" autocomplete="off">
+      <input id="resetPassword" type="password" placeholder="New password (8+ characters)" autocomplete="new-password">
+      <button type="button" id="resetPasswordBtn" class="secondary">Reset password</button>
+    </div>
+    <p id="resetMsg" class="msg" role="status"></p>
     <p id="telegramTestMsg" class="msg"></p>
     <p id="backtestMsg" class="msg"></p>
     <div id="backtest4bTable"></div>
