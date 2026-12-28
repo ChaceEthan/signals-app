@@ -91,9 +91,22 @@ function createApp({
   }
 
   async function flushTelegramOutbox(now = nowFn()) {
-    const pending = await db.listPendingTelegram(now);
+    const telegramConfigured = Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID);
+    const pending = await db.listPendingTelegram(now, { includeNotConfigured: telegramConfigured });
+    const maxSignalAgeMs = Number(env.TELEGRAM_SIGNAL_MAX_AGE_MINUTES || 30) * 60000;
     const results = [];
     for (const entry of pending) {
+      // Honest delivery: a signal entry whose entry price is stale must not
+      // be posted to the channel as if it were fresh. Record it as expired
+      // (visible in outbox counts/history), never silently dropped or sent late.
+      const createdMs = Date.parse(entry.createdAt || '');
+      if (entry.kind === 'signal' && Number.isFinite(createdMs) && now - createdMs > maxSignalAgeMs) {
+        const ageMin = Math.round((now - createdMs) / 60000);
+        console.error(`telegram signal expired not sent: ${entry.dedupeKey} age ${ageMin}m > ${Math.round(maxSignalAgeMs / 60000)}m`);
+        results.push(await db.markTelegramExpired(entry.id,
+          `stale_signal_not_sent: age ${ageMin}m exceeds ${Math.round(maxSignalAgeMs / 60000)}m`, now));
+        continue;
+      }
       try {
         const sent = await sendTelegramImpl(entry.text);
         if (sent && sent.sent) {

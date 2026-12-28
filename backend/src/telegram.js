@@ -53,6 +53,8 @@ function formatResolution(sig) {
 }
 
 async function sendTelegram(text, { token = process.env.TELEGRAM_BOT_TOKEN, chatId = process.env.TELEGRAM_CHAT_ID, fetchImpl = fetch } = {}) {
+  token = typeof token === 'string' ? token.trim() : token;
+  chatId = typeof chatId === 'string' ? chatId.trim() : chatId;
   if (!token || !chatId) {
     console.log('telegram not configured (set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in host env) — skipping send');
     return { sent: false, reason: 'not_configured' };
@@ -62,7 +64,17 @@ async function sendTelegram(text, { token = process.env.TELEGRAM_BOT_TOKEN, chat
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true }),
   });
-  if (!res.ok) throw new Error(`Telegram sendMessage -> HTTP ${res.status}`);
+  if (!res.ok) {
+    // Surface Telegram's own description (e.g. "chat not found", "bot is not
+    // a member of the channel") so the outbox lastError is diagnosable.
+    // The token is never included.
+    let description = '';
+    try {
+      const body = typeof res.json === 'function' ? await res.json() : null;
+      if (body && body.description) description = `: ${String(body.description).slice(0, 200)}`;
+    } catch { /* non-JSON error body */ }
+    throw new Error(`Telegram sendMessage -> HTTP ${res.status}${description}`);
+  }
   return { sent: true };
 }
 
