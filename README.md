@@ -81,7 +81,7 @@ distances are reported in pips (forex/metals) and % (crypto, also shown for
 forex), with an estimated round-trip cost from the registry cost model
 (assumed spread + slippage; Twelve Data's free tier has no bid/ask, so
 there is no live spread yet — the estimate is labelled as an assumption
-and is not deducted from live stats).
+and since Phase 2b it is deducted from live `resultR` when a signal closes).
 
 **Market data layer** — provider-independent normalized UTC candles,
 completed candles only, validation/dedupe, stale detection (old candles
@@ -111,7 +111,7 @@ forex/metals are disabled with a clear status (`/api/status`,
   under 800), per-minute pacing (default 8/min, so a 22-instrument scan
   staggers over ~3 minutes), 429 cooldown/backoff, weekend skip. The
   budget counter is in-memory and resets on restart (Render free sleeps);
-  persisting it belongs with Phase 2b Postgres.
+  persisting it is still deferred (not in Phase 2b scope).
 
 **Licensing (important):** the Twelve Data free tier is for **Isaac's own
 paper trading / track-record building only** — it does not license showing
@@ -124,8 +124,78 @@ distribution rights.
 **What is NOT validated / not done in Phase 2a:** forex/metals strategy
 parameters (Phase 4 backtests), live spread/bid-ask, economic calendar /
 news protection (Phase 3), sessions as a decision gate (session windows
-are in the registry, not yet a filter), Postgres persistence (Phase 2b —
-storage is still the ephemeral JSON file), and XAG/USD free-tier coverage.
+are in the registry, not yet a filter), and XAG/USD free-tier coverage.
+Postgres persistence + audit ledger landed in Phase 2b (below).
+
+
+## Phase 2b — Postgres persistence + immutable audit ledger
+
+Storage has two modes behind one interface (`src/store.js`):
+
+| Mode | When | Behaviour |
+|---|---|---|
+| **Postgres** | `DATABASE_URL` set in host env | Users, hashed sessions, signals, audit events, scan runs and the Telegram outbox survive redeploys. Idempotent migration (`src/schema.js`) runs at startup. |
+| **JSON file** | `DATABASE_URL` not set | Local dev / $0 testing only. **Ephemeral on Render free** (lost on redeploy) — a warning is logged and shown in `/api/health` + `/api/status` (`storage.mode: "json"`). |
+
+**Why `pg` is an optional dependency:** zero-dependency local runs were a
+feature. `pg` is listed under `optionalDependencies` and dynamically
+imported only when `DATABASE_URL` is set, so `npm test` / local JSON mode
+need nothing installed. Plain `npm install` (Render build) installs it.
+If `DATABASE_URL` is set but `pg` is missing or the DB is unreachable,
+startup **fails closed** with a clear error — it never silently falls back
+to ephemeral JSON in production, because that would silently lose the
+audit record. `DATABASE_URL` lives **only in Render env** (from your free
+Supabase project) — never in chat, never in GitHub, never shown in API
+output. Supabase free tier is $0 (500 MB database; project pauses after
+~1 week of inactivity and can be resumed — check current limits in the
+Supabase dashboard).
+
+**Schema** (all `CREATE TABLE IF NOT EXISTS`, safe every startup):
+`users`, `sessions` (**hashed** token only — a DB leak leaks no usable
+sessions; legacy plaintext JSON sessions are hashed on load), `signals`
+(immutable creation record: instrument, direction, entry/SL/TP/trailing
+params, score/reasons, `validated` flag, source candle time, cost
+assumptions; a DB trigger rejects updates to creation columns, only
+cached lifecycle fields may change), `signal_events` (**append-only**
+audit ledger — DB triggers reject UPDATE/DELETE; every lifecycle change
+is an event with timestamp, price, price source and fill assumption),
+`scan_runs` (every scan decision incl. NO_TRADE, blocked and provider
+errors, with provider status), `telegram_outbox` (pending/sent/failed,
+attempts, unique dedupe key, retry with backoff — messages are no longer
+fire-and-forget), `instrument_overrides` (enabled-flag overrides read at
+startup), `latest_results`.
+
+**Conservative resolution** (`src/resolution.js`, fixes the Phase 1 audit
+finding that sampled-price resolution overstated `resultR`): active
+signals resolve from **completed candle high/low**, not just sampled
+price. Gap-through-stop exits at the candle **open** (worse than the
+stop); a candle touching both TP and stop is assumed **stop first** (TP
+not credited); the recorded round-trip cost assumption is **deducted**
+from `resultR` (net, with `grossResultR`/`costR` kept for audit); signals
+are **not created** from a stale entry candle
+(`SIGNAL_MAX_ENTRY_AGE_MINUTES`, default 90); contradictory BUY+SELL on
+one instrument can never both be active (new opposite signal is blocked
+and logged as an event on the existing signal). Crypto ticker price is
+only a supplement between candle closes, exiting at the worse of
+stop vs sampled price. Public audit endpoints: `GET /api/history/:id/events`,
+`GET /api/scan-runs`.
+
+**Small audit fixes included:** in-memory auth rate limiting
+(`AUTH_RATE_LIMIT_MAX`, default 20 attempts/IP/15 min; resets on restart),
+stale v1 (15m) frontend copy replaced with the real v2 description,
+corrupt JSON store now fails closed instead of silently resetting empty.
+
+**Honest limits of Phase 2b:** no live Postgres was available during
+development — the Postgres path is unit-tested with a fake client
+(migration SQL, parameterized writes, transactions) and must be verified
+once against a real Supabase project before relying on it. The in-memory
+read cache assumes a single app instance. Forex/metals remain
+**paper/unvalidated** (Phase 4 backtests + Phase 6 paper trading still
+pending), and the Twelve Data free-tier licensing note above still
+applies: own paper trading only, no redistribution/selling of signals
+until a paid display licence is in place. Deferred: persisting the
+Twelve Data request-budget counter, admin UI for instrument overrides
+(table + startup read exist; no endpoint yet), email verification/reset.
 
 ## Backtest — real numbers (crypto), tuning vs out-of-sample
 
@@ -176,13 +246,15 @@ results — not a backtest — show the edge survives real execution.
 | Telegram Bot API | $0 |
 | Domain | $0 now (use the Render URL); optional later ~$10–15/year |
 | Twelve Data Basic (forex/gold H1) | $0 (800 req/day free tier; own paper trading only — see licensing above) |
+| Supabase Postgres (free tier) | $0 (500 MB DB; pauses after ~1 week inactive, resumable — verify current limits) |
 | Paid data licence for public/paid signals | $0 now; ~$149/mo (Venture) required before selling/redistributing |
 | Google Play | Not needed — this is a PWA (installable from the browser) |
 
 ## Run locally
 
 ```bash
-npm test          # no dependencies to install (Node >= 18 built-ins only)
+npm test          # no dependencies needed for tests/JSON mode (Node >= 18)
+npm install       # installs optional pg driver, needed only with DATABASE_URL
 npm start         # http://localhost:3000
 npm run backtest  # 3-year tuning vs out-of-sample report (network, ~1 min)
 ```
@@ -203,13 +275,15 @@ Set these in **Render → your service → Environment**. See `.env.example`.
 | `ADMIN_TOKEN` | invent a long random value (typed by you, only in Render) |
 | `TELEGRAM_BOT_TOKEN` | from @BotFather (copied, only in Render) |
 | `TELEGRAM_CHAT_ID` | your channel/group id (copied, only in Render) |
+| `DATABASE_URL` | Supabase Postgres connection string (copied, **only in Render env, never in chat/GitHub**; without it storage is ephemeral JSON) |
+| `SIGNAL_MAX_ENTRY_AGE_MINUTES` / `AUTH_RATE_LIMIT_MAX` | optional guardrails, defaults `90` / `20` (typed) |
 
 `PORT` and `NODE_ENV=production` are handled by Render/`render.yaml`.
 
 ## Deploy on Render (free)
 
 1. Render → **New → Web Service** → connect `ChaceEthan/signals-app`.
-2. Runtime **Node**, Build command `npm install`, Start command `npm start`, plan **Free**.
+2. Runtime **Node**, Build command `npm install` (installs the optional `pg` driver — do not use `--omit=optional`), Start command `npm start`, plan **Free**.
 3. Add the env vars above (one at a time; tokens only there).
 4. Deploy, open the URL, check `/api/health` and `/api/status`
    (`telegramConfigured: true` once both Telegram vars are set).
@@ -233,30 +307,36 @@ Set these in **Render → your service → Environment**. See `.env.example`.
 |---|---|---|
 | `GET /api/health`, `GET /api/status` | public | liveness, providers configured or not, budget usage (no secrets) |
 | `GET /api/instruments` | public | registry: pip/tick/contract/hours/sessions, enabled + validated flags, market open now |
-| `GET /api/history`, `GET /api/stats` | public | all signals incl. losses, win rate, total R |
+| `GET /api/history`, `GET /api/stats` | public | all signals incl. losses, win rate, total R (net of cost assumption) |
+| `GET /api/history/:id/events`, `GET /api/scan-runs` | public | append-only audit ledger per signal; every scan decision incl. NO_TRADE |
 | `GET /api/signals` | login | latest scan per symbol + active signals |
 | `POST /api/auth/signup` / `login` / `logout`, `GET /api/me` | — | scrypt-hashed passwords, httpOnly session cookie |
 | `POST /api/scan` | `x-admin-token` header | run a scan now (scheduler does this automatically) |
 
 ## Honest limits / not done yet
 
-- **Storage is a JSON file.** On Render free the disk is **ephemeral**: users
-  and signal history are lost on redeploy/restart. Fine for $0 testing; before
-  charging users, move the store module to **Supabase Postgres** (free tier).
-  Persistence is not faked.
+- **Storage depends on `DATABASE_URL`.** With it set (Supabase Postgres,
+  Render env only) users/signals/audit ledger persist across redeploys.
+  Without it, storage is a JSON file and on Render free the disk is
+  **ephemeral**: everything is lost on redeploy/restart, and `/api/health`
+  says so. The Postgres path still needs its first verification against a
+  real Supabase project (unit-tested with a fake client only).
 - **Forex/metals are paper/unvalidated** (Phase 2a infrastructure only;
   Phase 4 backtests pending) and need `TWELVEDATA_API_KEY` in Render env.
   Free-tier data licences own paper trading only — no redistribution or
   selling signals until a paid display licence is in place.
-- Forex/metals live resolution uses the last completed 1h close (a quote
-  request per scan would blow the free-tier budget); crypto uses the live
-  ticker. Both are sampled at scan time, not tick-by-tick.
+- Live resolution uses completed 1h candle ranges (conservative gap/
+  ambiguity rules, cost deducted); crypto also samples the ticker between
+  candle closes. Still not tick-by-tick: intra-candle order is assumed
+  conservatively, and fills are modelled, not executed.
 - **No payments yet** (Mobile Money / Pro plan is a later phase), and the
   backtest does not justify charging yet (see conclusion above).
-- Live resolution checks the current price at scan time (default every
-  15 min), not tick-by-tick, so live fills will differ somewhat from the
-  candle-based backtest. Fees/slippage are modelled in the backtest, not
-  deducted in live stats.
+- Scans run at the configured interval (default every 15 min) and Render
+  free sleeps when idle, so resolution can lag; when it runs it replays
+  every completed candle since the last check, so breaches are not missed,
+  only reported late. Estimated round-trip costs are deducted from live
+  `resultR` using the recorded assumption (spread/slippage estimate, no
+  live bid/ask on free tiers).
 - The old Flutter placeholder (`frontend/lib/main.dart`) is kept untouched;
   the product is this PWA. A Play Store app can come later when revenue exists.
 
@@ -272,7 +352,10 @@ src/marketdata.js    normalized candles, validation/stale/H4 derivation, budget+
 src/twelvedata.js    Twelve Data adapter (key from env only, never logged)
 src/binance.js       public market data, paginated history (no key)
 src/app.js           HTTP API, auth gate, scan/trailing-stop lifecycle
-src/store.js         JSON store (swap for Postgres later)
+src/store.js         storage abstraction: JSON fallback + shared audit core
+src/postgres-store.js Postgres backend (optional pg driver, fail-closed)
+src/schema.js        idempotent Postgres migration + append-only triggers
+src/resolution.js    conservative candle-based resolution + cost deduction
 src/auth.js          scrypt passwords, sessions, admin token compare
 src/telegram.js      message formatting + Bot API send
 scripts/backtest.js  3-year tuning vs out-of-sample backtest of the same engine

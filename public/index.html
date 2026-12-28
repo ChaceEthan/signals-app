@@ -18,7 +18,7 @@
 <main>
   <section class="hero">
     <h1>Isoko rigiye he? Algorithm irabigereranya — ntibeshya.</h1>
-    <p>The algorithm reads real market candles (EMA trend, RSI, MACD, ATR, support/resistance, 1h trend filter) and only gives BUY or SELL when indicators agree strongly. Otherwise it honestly says <strong>NO TRADE</strong>.</p>
+    <p>The algorithm reads real market candles (EMA trend, RSI, MACD, ADX, ATR on completed 1h candles, confirmed by the 4h trend; crypto via Binance, forex/gold via Twelve Data — forex/metals are paper/unvalidated until backtested) and only gives BUY or SELL when indicators agree strongly. Otherwise it honestly says <strong>NO TRADE</strong>.</p>
     <div class="warn">⚠️ <strong>Trading ifite risk.</strong> No algorithm knows the future and there is <strong>no guaranteed profit</strong>. Confidence is a confluence score, not a promise. Never risk money you cannot afford to lose. Past results do not guarantee future results.</div>
     <div id="stats" class="stats"></div>
   </section>
@@ -54,15 +54,15 @@
   <section class="card">
     <h2>How it works</h2>
     <ul>
-      <li><strong>Trend:</strong> EMA20 vs EMA50 on 15m, confirmed by the 1h trend.</li>
+      <li><strong>Trend:</strong> EMA20 vs EMA50 on completed 1h candles, confirmed by the 4h trend, only when ADX ≥ 30 (real trend, not sideways chop).</li>
       <li><strong>Momentum:</strong> MACD histogram + RSI zone (overbought/oversold = caution, not chasing).</li>
-      <li><strong>Stop Loss:</strong> ATR volatility + swing support/resistance — where the idea is proven wrong.</li>
-      <li><strong>Take Profit:</strong> TP1 ≈ 1.5R, TP2 ≈ 2.5R, capped before real support/resistance.</li>
+      <li><strong>Stop Loss:</strong> initial stop 2×ATR, then it trails 4×ATR behind the best price so a winning trend can run. Time stop closes the trade after 144h.</li>
+      <li><strong>Take Profit milestones:</strong> TP1 ≈ 1.5R, TP2 ≈ 2.5R are reference levels recorded when reached; the trailing stop governs the actual close. Results are net of estimated trading costs, wins and losses public.</li>
       <li><strong>NO TRADE</strong> most of the time is normal and honest.</li>
     </ul>
   </section>
 </main>
-<footer>Signals App · Educational tool, not financial advice · Data: Binance public API</footer>
+<footer>Signals App · Educational tool, not financial advice · Data: Binance public API (crypto) · Twelve Data (forex/gold, paper/unvalidated)</footer>
 <script src="/app.js"></script>
 </body>
 </html>

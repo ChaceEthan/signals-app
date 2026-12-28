@@ -78,8 +78,21 @@ function analyze({ symbol, candles, higherCandles = [], config = {}, now = Date.
     stopLossPips: null, takeProfit1Pips: null, takeProfit2Pips: null, trailPips: null,
     stopLossPct: null, takeProfit1Pct: null, takeProfit2Pct: null,
     estimatedRoundTripCost: null,
+    // Phase 2b audit fields, filled from the source candle below.
+    sourceCandle: null, sourceCandleOpenTime: null, sourceCandleCloseTime: null,
+    costAssumptions: null,
   };
   const done = completed(candles, now);
+  if (done.length) {
+    const last = done[done.length - 1];
+    base.sourceCandle = {
+      openTime: last.openTime ?? null,
+      closeTime: last.closeTime ?? (last.openTime ? last.openTime + 3600000 - 1 : null),
+      open: last.open, high: last.high, low: last.low, close: last.close,
+    };
+    base.sourceCandleOpenTime = base.sourceCandle.openTime;
+    base.sourceCandleCloseTime = base.sourceCandle.closeTime;
+  }
   const higherDone = completed(higherCandles, now);
   if (done.length < 80) {
     return { ...base, reasons: ['Not enough completed 1h candle data yet (need at least 80) — no trade.',
@@ -156,6 +169,7 @@ function analyze({ symbol, candles, higherCandles = [], config = {}, now = Date.
     return {
       ...base, score, confidence, reasons, entry: roundPrice(entry), indicators,
       estimatedRoundTripCost: inst ? estimatedRoundTripCost(inst, entry) : null,
+      costAssumptions: inst ? estimatedRoundTripCost(inst, entry) : null,
     };
   }
 
@@ -170,7 +184,7 @@ function analyze({ symbol, candles, higherCandles = [], config = {}, now = Date.
     ? `Initial stop loss is ${slPips} pips away (2xATR, ${round(risk / entry * 100, 3)}% of price). It then trails ${cfg.trailAtrMultiplier}xATR (${toPips(inst, cfg.trailAtrMultiplier * a)} pips) behind the best price, so a winning trend can run past TP2; TP1/TP2 are reference milestones.`
     : `Initial stop loss is ${round(risk / entry * 100, 2)}% away (2xATR). It then trails ${cfg.trailAtrMultiplier}xATR behind the best price, so a winning trend can run past TP2; TP1/TP2 are reference milestones.`);
   if (cost) {
-    reasons.push(`Estimated round-trip cost: ${cost.pips !== null ? `${cost.pips} pips / ` : ''}${cost.pct}% (${cost.basis}). Not deducted from live stats yet.`);
+    reasons.push(`Estimated round-trip cost: ${cost.pips !== null ? `${cost.pips} pips / ` : ''}${cost.pct}% (${cost.basis}). Deducted from live resultR when the signal closes (Phase 2b).`);
   }
   reasons.push(`Time stop: if neither stop is hit within ${cfg.maxHoldHours}h the trade closes at market.`);
   if (!validated) reasons.push(`${base.validationLabel}.`);
@@ -188,6 +202,7 @@ function analyze({ symbol, candles, higherCandles = [], config = {}, now = Date.
     takeProfit1Pct: round(cfg.tp1R * risk / entry * 100, 3),
     takeProfit2Pct: round(cfg.tp2R * risk / entry * 100, 3),
     estimatedRoundTripCost: cost,
+    costAssumptions: cost,
     indicators,
   };
 }

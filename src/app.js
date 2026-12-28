@@ -4,9 +4,10 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { analyze } = require('./engine');
-const { loadInstruments, findInstrument, publicInstrument, providerFor } = require('./instruments');
+const { loadInstruments, findInstrument, publicInstrument, providerFor, estimatedRoundTripCost } = require('./instruments');
 const { createMarketData } = require('./marketdata');
-const { createStore } = require('./store');
+const { createStoreFromEnv } = require('./store');
+const { evaluateResolution } = require('./resolution');
 const { hashPassword, verifyPassword, newSessionToken, safeEqual } = require('./auth');
 const { formatSignal, formatResolution, sendTelegram } = require('./telegram');
 
@@ -27,7 +28,7 @@ function displaySymbol(instrument) {
 
 function statsFrom(signals) {
   // v2 trades close via trailing stop / time stop (status 'closed', resultR
-  // can be positive or negative). Legacy tp/sl statuses still count.
+  // is NET of the recorded round-trip cost assumption since Phase 2b).
   const resolved = signals.filter(s => ['closed', 'tp1_hit', 'tp2_hit', 'sl_hit'].includes(s.status));
   const wins = resolved.filter(s => (s.resultR || 0) > 0).length;
   const losses = resolved.length - wins;
@@ -39,12 +40,19 @@ function statsFrom(signals) {
     winRate: resolved.length ? Math.round(wins / resolved.length * 1000) / 10 : null,
     totalR: Math.round(totalR * 100) / 100,
     avgR: resolved.length ? Math.round(totalR / resolved.length * 1000) / 1000 : null,
-    note: 'Losses are included. Past results do not guarantee future results.',
+    note: 'Losses are included. resultR is net of the recorded round-trip cost assumption. Past results do not guarantee future results.',
   };
 }
 
+// API view: creation record is mirrored in top-level fields; don't send it twice.
+function publicSignal(signal) {
+  if (!signal) return signal;
+  const { creation, ...rest } = signal;
+  return rest;
+}
+
 function createApp({
-  store = createStore(),
+  store = null,
   fetchCandlesImpl = null, fetchPriceImpl = null, // legacy test injection
   sendTelegramImpl = sendTelegram,
   instruments = null, marketData = null, env = process.env, nowFn = Date.now,
@@ -54,52 +62,136 @@ function createApp({
     env, nowFn,
     legacyFetchCandles: fetchCandlesImpl, legacyFetchPrice: fetchPriceImpl,
   });
+  // Phase 2b: DATABASE_URL set -> Postgres (fail-closed at init);
+  // unset -> JSON file with an ephemeral-storage warning.
+  const db = store || createStoreFromEnv(env);
   const enabledInstruments = () => registry.filter(i => i.enabled);
-  async function resolveActive() {
-    const updates = [];
-    for (const sig of store.data.signals.filter(s => s.status === 'active')) {
-      let price;
-      const instrument = findInstrument(registry, sig.instrument || sig.symbol);
-      try {
-        if (!instrument) throw new Error(`unknown instrument ${sig.symbol}`);
-        price = await market.getPrice(instrument, { now: nowFn() });
-      } catch (e) { console.error('resolve price failed', sig.symbol, e.message); continue; }
-      const buy = sig.direction === 'BUY';
-      const dir = buy ? 1 : -1;
-      const risk = Math.abs(sig.entry - sig.stopLoss);
-      const patch = {};
-      // Track best price and ratchet the trailing stop (never loosens).
-      const best = buy ? Math.max(sig.bestPrice ?? sig.entry, price) : Math.min(sig.bestPrice ?? sig.entry, price);
-      patch.bestPrice = best;
-      if (sig.trailDistance) {
-        const trailed = best - dir * sig.trailDistance;
-        patch.trailingStop = buy
-          ? Math.max(sig.trailingStop ?? sig.stopLoss, trailed)
-          : Math.min(sig.trailingStop ?? sig.stopLoss, trailed);
+
+  function applyInstrumentOverrides() {
+    const overrides = (db.data && db.data.instrumentOverrides) || {};
+    for (const instrument of registry) {
+      if (Object.prototype.hasOwnProperty.call(overrides, instrument.symbol)) {
+        instrument.enabled = Boolean(overrides[instrument.symbol]);
       }
-      // TP1/TP2 are milestones, not exits (v2 lets trends run to the trail).
-      if (!sig.tp1HitAt && (buy ? price >= sig.takeProfit1 : price <= sig.takeProfit1)) patch.tp1HitAt = new Date().toISOString();
-      if (!sig.tp2HitAt && (buy ? price >= sig.takeProfit2 : price <= sig.takeProfit2)) patch.tp2HitAt = new Date().toISOString();
+    }
+    return overrides;
+  }
+  applyInstrumentOverrides(); // JSON store is loaded synchronously
 
-      const stop = patch.trailingStop ?? sig.stopLoss;
-      const ageHours = (Date.now() - new Date(sig.createdAt).getTime()) / 3600000;
-      let outcome = null, exitPrice = null;
-      if (buy ? price <= stop : price >= stop) { outcome = 'trailing_stop'; exitPrice = stop; }
-      else if (sig.maxHoldHours && ageHours >= sig.maxHoldHours) { outcome = 'timeout'; exitPrice = price; }
+  /** Startup: init storage (Postgres migration + load), apply DB overrides, retry Telegram outbox. Throws fail-closed. */
+  async function init() {
+    const status = await db.init();
+    applyInstrumentOverrides();
+    try { await flushTelegramOutbox(); } catch (e) { console.error('telegram outbox flush at startup failed:', e.message); }
+    return status;
+  }
 
-      if (outcome) {
-        const resultR = risk > 0 ? Math.round(dir * (exitPrice - sig.entry) / risk * 100) / 100 : 0;
-        const updated = store.updateSignal(sig.id, {
-          ...patch, status: 'closed', outcome, resultR,
-          resolvedPrice: exitPrice, resolvedAt: new Date().toISOString(),
-        });
+  async function flushTelegramOutbox(now = nowFn()) {
+    const pending = await db.listPendingTelegram(now);
+    const results = [];
+    for (const entry of pending) {
+      try {
+        const sent = await sendTelegramImpl(entry.text);
+        if (sent && sent.sent) {
+          results.push(await db.markTelegramSent(entry.id, now));
+        } else {
+          // Not configured: stay pending (auditable), retry in an hour,
+          // never counted as delivered and never silently dropped.
+          results.push(await db.markTelegramFailed(entry.id, 'telegram_not_configured', {
+            now, maxAttempts: Number.MAX_SAFE_INTEGER, retryDelayMs: 3600000,
+          }));
+        }
+      } catch (e) {
+        console.error('telegram send failed (outbox will retry):', e.message);
+        results.push(await db.markTelegramFailed(entry.id, e.message, { now }));
+      }
+    }
+    return results;
+  }
+
+  async function enqueueTelegram(kind, signal, text) {
+    const dedupeKey = `${kind}:${signal.id}`;
+    const { created, entry } = await db.enqueueTelegram({
+      dedupeKey, kind, signalId: signal.id, text, now: nowFn(),
+    });
+    if (created) await flushTelegramOutbox();
+    return entry;
+  }
+
+  /**
+   * Resolve active signals conservatively from completed candles
+   * (src/resolution.js), appending an audit event per step. `fetchedBySymbol`
+   * reuses candles already fetched by this scan (no extra provider requests).
+   */
+  async function resolveActive(fetchedBySymbol = null) {
+    const updates = [];
+    const now = nowFn();
+    for (const sig of db.data.signals.filter(s => s.status === 'active')) {
+      const instrument = findInstrument(registry, sig.instrument || sig.symbol);
+      let candles = [];
+      let sampledPrice = null;
+      let sampledPriceSource = null;
+      let sampledAt = null;
+      const fetched = fetchedBySymbol && (fetchedBySymbol.get
+        ? fetchedBySymbol.get(sig.symbol) : fetchedBySymbol[sig.symbol]);
+      if (fetched && fetched.candles) {
+        candles = fetched.candles;
+      } else if (instrument) {
+        try {
+          candles = (await market.getCandles(instrument, { now })).candles;
+        } catch (e) {
+          console.error('resolve candles failed', sig.symbol, e.message);
+        }
+      }
+      if (instrument && providerFor(instrument) === 'binance') {
+        try {
+          sampledPrice = await market.getPrice(instrument, { now });
+          sampledPriceSource = 'binance_ticker_sampled';
+          sampledAt = nowFn(); // when the ticker was actually sampled
+        } catch (e) {
+          console.error('resolve price failed', sig.symbol, e.message);
+        }
+      }
+      if (!candles.length && sampledPrice === null) continue;
+      const fallbackCost = instrument ? estimatedRoundTripCost(instrument, sig.entry) : null;
+      const evaluation = evaluateResolution(sig, candles, {
+        now, sampledPrice, sampledPriceSource, sampledAt,
+        costPct: fallbackCost ? fallbackCost.pct : undefined,
+      });
+      let updated = sig;
+      for (const step of evaluation.steps) {
+        ({ signal: updated } = await db.appendSignalEvent(sig.id, step.event, step.patch));
+      }
+      if (evaluation.closed) {
         updates.push(updated);
-        try { await sendTelegramImpl(formatResolution(updated)); } catch (e) { console.error('telegram resolution failed:', e.message); }
-      } else if (Object.keys(patch).length) {
-        store.updateSignal(sig.id, patch);
+        await enqueueTelegram('resolution', updated, formatResolution(updated));
       }
     }
     return updates;
+  }
+
+  async function recordScanRun({ now, symbol, instrument, result, decision, signalId = null, provider = null, details = {} }) {
+    try {
+      await db.recordScanRun({
+        scannedAt: new Date(now).toISOString(),
+        symbol,
+        instrument: instrument ? instrument.symbol : null,
+        assetClass: instrument ? instrument.assetClass : null,
+        direction: result ? result.direction : null,
+        decision,
+        score: result ? result.score : null,
+        provider: provider || (result && result.provider) || null,
+        sourceCandleCloseTime: result ? (result.sourceCandleCloseTime ?? null) : null,
+        signalId,
+        validated: instrument ? instrument.validated : null,
+        reasons: result ? (result.reasons || []) : [],
+        ...details,
+      });
+    } catch (e) {
+      // A scan-run write failure must be visible, not silent.
+      console.error('recordScanRun failed:', e.message);
+      throw e;
+    }
   }
 
   async function scan() {
@@ -107,6 +199,8 @@ function createApp({
     const results = [];
     const skipped = []; // disabled-by-configuration, not a market call
     const cooldownMs = Number(env.SIGNAL_COOLDOWN_HOURS || 4) * 3600 * 1000;
+    const maxEntryAgeMs = Number(env.SIGNAL_MAX_ENTRY_AGE_MINUTES || 90) * 60000;
+    await flushTelegramOutbox(now).catch(e => console.error('telegram outbox flush failed:', e.message));
     // Phase 1: fetch per enabled instrument. One instrument failing
     // (provider error, budget, stale data) must not abort the whole scan.
     const fetched = [];
@@ -117,7 +211,12 @@ function createApp({
         data = await market.getCandles(instrument, { now });
       } catch (e) {
         if (e.code === 'provider_not_configured' || e.code === 'market_closed') {
-          skipped.push({ symbol, instrument: instrument.symbol, assetClass: instrument.assetClass, status: e.code, reason: e.message });
+          const entry = { symbol, instrument: instrument.symbol, assetClass: instrument.assetClass, status: e.code, reason: e.message };
+          skipped.push(entry);
+          await recordScanRun({
+            now, symbol, instrument, result: null,
+            decision: `skipped_${e.code}`, details: { reason: e.message },
+          });
         } else {
           console.error('scan fetch failed', symbol, e.message);
           const failed = {
@@ -129,20 +228,25 @@ function createApp({
             validationLabel: instrument.validated ? null : 'paper/unvalidated — Phase 4 backtest not done yet',
             error: e.code || 'provider_error', signalCreated: false,
             createdAt: new Date(now).toISOString(), indicators: {},
+            sourceCandleCloseTime: null,
           };
-          store.setLatest(symbol, failed);
+          await db.setLatest(symbol, failed);
+          await recordScanRun({
+            now, symbol, instrument, result: failed,
+            decision: 'provider_error', details: { error: failed.error },
+          });
           results.push(failed);
         }
         continue;
       }
       fetched.push({ instrument, symbol, data });
     }
-    // Phase 2: resolve previously-active signals. Fetching first means
-    // forex/metals resolution reuses the cached candles (no extra provider
-    // requests); crypto still uses the live ticker. Signals created by
-    // this scan are not resolved until a later scan, as before Phase 2a.
-    const resolved = await resolveActive();
-    // Phase 3: analyse + create.
+    // Phase 2: resolve previously-active signals with the candles just
+    // fetched. Signals created by this scan resolve from a later scan.
+    const fetchedBySymbol = new Map(fetched.map(f => [f.symbol, f.data]));
+    const resolved = await resolveActive(fetchedBySymbol);
+    // Phase 3: analyse + create (with entry-freshness and
+    // contradictory-signal guards; every decision is a scan_run).
     for (const { instrument, symbol, data } of fetched) {
       let result;
       if (data.freshness.stale) {
@@ -155,19 +259,82 @@ function createApp({
         result = analyze({ symbol, instrument, candles: data.candles, higherCandles: data.higherCandles, now });
       }
       result = { ...result, provider: data.provider, stale: Boolean(data.freshness.stale) };
-      store.setLatest(symbol, result);
       let created = null;
+      let decision = result.direction === 'NO_TRADE' ? 'no_trade' : null;
+      let blockedReason = null;
+
       if (result.direction !== 'NO_TRADE') {
-        const recent = store.data.signals.find(s => s.symbol === symbol && s.direction === result.direction &&
-          (s.status === 'active' || now - new Date(s.createdAt).getTime() < cooldownMs));
-        if (!recent) {
-          created = store.addSignal({ id: crypto.randomUUID(), ...result, status: 'active', bestPrice: result.entry });
-          try { await sendTelegramImpl(formatSignal(created)); } catch (e) { console.error('telegram signal failed:', e.message); }
+        const sourceClose = result.sourceCandleCloseTime;
+        if (!sourceClose || now - sourceClose > maxEntryAgeMs) {
+          // Entry would be priced from an old candle close that is no
+          // longer available — do not create the signal.
+          blockedReason = 'entry_stale';
+          decision = 'blocked_entry_stale';
+          result = {
+            ...result,
+            originalDirection: result.direction,
+            direction: 'NO_TRADE',
+            reasons: [...result.reasons,
+              `Entry candle closed ${sourceClose ? Math.round((now - sourceClose) / 60000) : '?'} minutes ago (max ${Math.round(maxEntryAgeMs / 60000)}): entry price is stale — NO TRADE, no signal created.`],
+          };
         }
       }
-      results.push({ ...result, signalCreated: Boolean(created) });
+      if (result.direction !== 'NO_TRADE') {
+        const opposite = db.data.signals.find(s => s.symbol === symbol
+          && s.status === 'active' && s.direction !== result.direction);
+        const recent = db.data.signals.find(s => s.symbol === symbol && s.direction === result.direction &&
+          (s.status === 'active' || now - new Date(s.createdAt).getTime() < cooldownMs));
+        if (opposite) {
+          // Contradictory BUY+SELL on one instrument must never both be
+          // active. Choice (documented): BLOCK the new signal and log an
+          // audit event on the existing one, rather than force-closing the
+          // existing trade at a sampled price.
+          blockedReason = 'contradictory_active_signal';
+          decision = 'blocked_contradictory';
+          await db.appendSignalEvent(opposite.id, {
+            type: 'contradictory_signal_blocked',
+            at: new Date(now).toISOString(),
+            price: result.entry, priceSource: 'source_candle_close',
+            details: {
+              attemptedDirection: result.direction, attemptedScore: result.score,
+              sourceCandleCloseTime: result.sourceCandleCloseTime,
+              note: 'New opposite-direction signal blocked while this signal is active; existing signal left open.',
+            },
+          }, {});
+          result = {
+            ...result,
+            reasons: [...result.reasons,
+              `Blocked: an active ${opposite.direction} signal already exists for ${symbol}; contradictory signals are never both active. No new signal created.`],
+          };
+        } else if (recent) {
+          blockedReason = recent.status === 'active' ? 'active_signal_exists' : 'cooldown';
+          decision = `blocked_${blockedReason}`;
+        } else {
+          created = await db.createSignal({
+            id: crypto.randomUUID(), ...result, provider: data.provider,
+          });
+          decision = 'signal_created';
+          await enqueueTelegram('signal', created, formatSignal(created));
+        }
+      }
+      await db.setLatest(symbol, result);
+      await recordScanRun({
+        now, symbol, instrument, result, decision,
+        signalId: created ? created.id : null,
+        provider: data.provider,
+        details: {
+          blockedReason,
+          originalDirection: result.originalDirection || null,
+          stale: Boolean(data.freshness.stale),
+          freshness: data.freshness,
+          providerStatus: {
+            twelvedataConfigured: market.providerStatus().twelvedata.configured,
+          },
+        },
+      });
+      results.push({ ...result, signalCreated: Boolean(created), blockedReason });
     }
-    return { scannedAt: new Date(now).toISOString(), results, skipped, resolved };
+    return { scannedAt: new Date(now).toISOString(), results, skipped, resolved: resolved.map(publicSignal) };
   }
 
   function sendJson(res, code, obj, extraHeaders = {}) {
@@ -182,18 +349,37 @@ function createApp({
       req.on('error', reject);
     });
   }
-  function sessionUser(req) {
+  async function sessionUser(req) {
     const cookie = req.headers.cookie || '';
     const match = cookie.match(/(?:^|;\s*)session=([^;]+)/);
     if (!match) return null;
-    const session = store.findSession(decodeURIComponent(match[1]));
+    const session = await db.findSession(decodeURIComponent(match[1]));
     if (!session) return null;
-    return store.data.users.find(u => u.id === session.userId) || null;
+    return db.findUserById(session.userId);
   }
-  function startSession(res, user) {
+  async function startSession(user) {
     const token = newSessionToken();
-    store.addSession({ token, userId: user.id, expiresAt: Date.now() + 30 * 24 * 3600 * 1000 });
-    return { 'set-cookie': `session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${30 * 24 * 3600}${process.env.NODE_ENV === 'production' ? '; Secure' : ''}` };
+    await db.addSession({ token, userId: user.id, expiresAt: Date.now() + 30 * 24 * 3600 * 1000 });
+    return { 'set-cookie': `session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${30 * 24 * 3600}${env.NODE_ENV === 'production' ? '; Secure' : ''}` };
+  }
+
+  // In-memory auth rate limiting (Phase 2b small audit fix). Single
+  // instance; counters reset on restart — documented, not a lockout system.
+  const authAttempts = new Map();
+  function authRateLimited(req, now = Date.now()) {
+    const max = Number(env.AUTH_RATE_LIMIT_MAX || 20);
+    const windowMs = Number(env.AUTH_RATE_LIMIT_WINDOW_MINUTES || 15) * 60000;
+    const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    const ip = forwarded || (req.socket && req.socket.remoteAddress) || 'unknown';
+    const key = ip;
+    const recent = (authAttempts.get(key) || []).filter(t => now - t < windowMs);
+    if (recent.length >= max) {
+      authAttempts.set(key, recent);
+      return { limited: true, retryAfterSeconds: Math.max(1, Math.ceil((windowMs - (now - recent[0])) / 1000)) };
+    }
+    recent.push(now);
+    authAttempts.set(key, recent);
+    return { limited: false };
   }
 
   const server = http.createServer(async (req, res) => {
@@ -205,6 +391,7 @@ function createApp({
 
       if (p === '/api/health') return sendJson(res, 200, {
         ok: true, service: 'signals-app', time: new Date().toISOString(),
+        storage: db.status(),
         providers: {
           binance: { configured: true },
           twelvedata: { configured: market.providerStatus().twelvedata.configured },
@@ -213,6 +400,7 @@ function createApp({
       if (p === '/api/status') {
         const providers = market.providerStatus();
         const enabled = enabledInstruments();
+        const storage = db.status();
         return sendJson(res, 200, {
           ok: true,
           symbols: enabled.map(displaySymbol),
@@ -226,8 +414,12 @@ function createApp({
             ? 'enabled via Twelve Data (paper/unvalidated until Phase 4 backtests)'
             : 'disabled: TWELVEDATA_API_KEY not set in host env — crypto still works',
           telegramConfigured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
+          telegramOutbox: await db.telegramOutboxCounts().catch(() => null),
           schedulerMinutes: Number(env.SCAN_INTERVAL_MINUTES || 0),
-          storage: 'json-file (ephemeral on Render free — move to Supabase/Postgres before charging users)',
+          storage,
+          storageNote: storage.mode === 'postgres'
+            ? 'Postgres persistence via DATABASE_URL (value never shown); immutable signal ledger + append-only events.'
+            : 'JSON file (ephemeral on Render free — set DATABASE_URL in host env for Postgres before charging users)',
           licensing: 'Twelve Data free tier is for own paper trading only — no redistribution/selling of signals until a paid display licence (Venture $149/mo) is in place.',
           disclaimer: 'Algorithm estimates probability from indicators. It cannot know the future. No guaranteed profit.',
         });
@@ -244,41 +436,67 @@ function createApp({
         });
       }
       if (p === '/api/history' && req.method === 'GET') {
-        return sendJson(res, 200, { signals: [...store.data.signals].reverse().slice(0, 200) });
+        return sendJson(res, 200, { signals: [...db.data.signals].reverse().slice(0, 200).map(publicSignal) });
       }
-      if (p === '/api/stats' && req.method === 'GET') return sendJson(res, 200, statsFrom(store.data.signals));
+      const eventsMatch = p.match(/^\/api\/history\/([^/]+)\/events$/);
+      if (eventsMatch && req.method === 'GET') {
+        const signal = await db.getSignal(decodeURIComponent(eventsMatch[1]));
+        if (!signal) return sendJson(res, 404, { error: 'Signal not found' });
+        return sendJson(res, 200, {
+          signal: publicSignal(signal),
+          events: await db.listSignalEvents(signal.id),
+          note: 'Append-only audit ledger: creation record is immutable; every lifecycle change is an event with price source and fill assumption.',
+        });
+      }
+      if (p === '/api/scan-runs' && req.method === 'GET') {
+        return sendJson(res, 200, {
+          scanRuns: await db.listScanRuns(100),
+          note: 'Every scan decision incl. NO_TRADE, blocked and provider errors. Losses and no-trades are not hidden.',
+        });
+      }
+      if (p === '/api/stats' && req.method === 'GET') return sendJson(res, 200, statsFrom(db.data.signals));
       if (p === '/api/me' && req.method === 'GET') {
-        const user = sessionUser(req);
+        const user = await sessionUser(req);
         return sendJson(res, 200, { user: user ? { id: user.id, email: user.email } : null });
       }
       if (p === '/api/signals' && req.method === 'GET') {
-        const user = sessionUser(req);
+        const user = await sessionUser(req);
         if (!user) return sendJson(res, 401, { error: 'Login required to see live signals. History and stats are public.' });
-        return sendJson(res, 200, { latest: Object.values(store.data.latest), active: store.data.signals.filter(s => s.status === 'active') });
+        return sendJson(res, 200, {
+          latest: Object.values(db.data.latest),
+          active: db.data.signals.filter(s => s.status === 'active').map(publicSignal),
+        });
       }
       if (p === '/api/scan' && req.method === 'POST') {
-        if (!process.env.ADMIN_TOKEN) return sendJson(res, 503, { error: 'ADMIN_TOKEN is not set on the server. Set it in host env (never in chat/GitHub).' });
+        const adminToken = env.ADMIN_TOKEN || process.env.ADMIN_TOKEN;
+        if (!adminToken) return sendJson(res, 503, { error: 'ADMIN_TOKEN is not set on the server. Set it in host env (never in chat/GitHub).' });
         const provided = req.headers['x-admin-token'] || '';
-        if (!safeEqual(provided, process.env.ADMIN_TOKEN)) return sendJson(res, 401, { error: 'Invalid admin token.' });
+        if (!safeEqual(provided, adminToken)) return sendJson(res, 401, { error: 'Invalid admin token.' });
         return sendJson(res, 200, await scan());
       }
       if ((p === '/api/auth/signup' || p === '/api/auth/login') && req.method === 'POST') {
+        const limit = authRateLimited(req);
+        if (limit.limited) {
+          return sendJson(res, 429,
+            { error: 'Too many login/signup attempts. Wait a few minutes and try again.' },
+            { 'retry-after': String(limit.retryAfterSeconds) });
+        }
         const { email, password } = await readBody(req);
         const cleanEmail = String(email || '').trim().toLowerCase();
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)) return sendJson(res, 400, { error: 'Enter a valid email.' });
         if (!password || String(password).length < 8) return sendJson(res, 400, { error: 'Password must be at least 8 characters.' });
         if (p.endsWith('signup')) {
-          if (store.findUserByEmail(cleanEmail)) return sendJson(res, 409, { error: 'Account already exists. Login instead.' });
-          const user = store.addUser({ id: crypto.randomUUID(), email: cleanEmail, passwordHash: hashPassword(String(password)), createdAt: new Date().toISOString() });
-          return sendJson(res, 201, { user: { id: user.id, email: user.email } }, startSession(res, user));
+          if (await db.findUserByEmail(cleanEmail)) return sendJson(res, 409, { error: 'Account already exists. Login instead.' });
+          const user = await db.addUser({ id: crypto.randomUUID(), email: cleanEmail, passwordHash: hashPassword(String(password)), createdAt: new Date().toISOString() });
+          return sendJson(res, 201, { user: { id: user.id, email: user.email } }, await startSession(user));
         }
-        const user = store.findUserByEmail(cleanEmail);
+        const user = await db.findUserByEmail(cleanEmail);
         if (!user || !verifyPassword(String(password), user.passwordHash)) return sendJson(res, 401, { error: 'Wrong email or password.' });
-        return sendJson(res, 200, { user: { id: user.id, email: user.email } }, startSession(res, user));
+        return sendJson(res, 200, { user: { id: user.id, email: user.email } }, await startSession(user));
       }
       if (p === '/api/auth/logout' && req.method === 'POST') {
         const match = (req.headers.cookie || '').match(/(?:^|;\s*)session=([^;]+)/);
-        if (match) store.removeSession(decodeURIComponent(match[1]));
+        if (match) await db.removeSession(decodeURIComponent(match[1]));
         return sendJson(res, 200, { ok: true }, { 'set-cookie': 'session=; HttpOnly; Path=/; Max-Age=0' });
       }
       if (p.startsWith('/api/')) return sendJson(res, 404, { error: 'Not found' });
@@ -296,7 +514,10 @@ function createApp({
     }
   });
 
-  return { server, scan, resolveActive, store, instruments: registry, marketData: market };
+  return {
+    server, scan, resolveActive, init, flushTelegramOutbox,
+    store: db, instruments: registry, marketData: market,
+  };
 }
 
-module.exports = { createApp, statsFrom, symbolsFromEnv, displaySymbol };
+module.exports = { createApp, statsFrom, symbolsFromEnv, displaySymbol, publicSignal };
