@@ -83,6 +83,15 @@ function candleCacheFromRow(row, includeCandles = true) {
   }
   return entry;
 }
+
+function checkpointFromRow(row) {
+  return {
+    checkpointKey: row.checkpoint_key, kind: row.kind, variantId: row.variant_id,
+    symbol: row.symbol, years: row.years, dataFingerprint: row.data_fingerprint,
+    result: typeof row.result === 'string' ? JSON.parse(row.result) : row.result,
+    createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
+  };
+}
 function scanRunFromRow(row) {
   const details = typeof row.details === 'string' ? JSON.parse(row.details) : (row.details || {});
   return {
@@ -381,6 +390,35 @@ function createPostgresStore({
            range_start, range_end, fetched_at FROM candle_cache ORDER BY symbol`);
       return result.rows.map(row => candleCacheFromRow(row, false));
     },
+    // Phase 4b checkpoints: queried on demand, never bulk-loaded at init.
+    async onGetBacktestCheckpoint(checkpointKey) {
+      const p = await loadPool();
+      const result = await p.query(
+        'SELECT * FROM backtest_checkpoints WHERE checkpoint_key = $1', [checkpointKey]);
+      return result.rows.length ? checkpointFromRow(result.rows[0]) : null;
+    },
+    async onPutBacktestCheckpoint(entry) {
+      const p = await loadPool();
+      await p.query(
+        `INSERT INTO backtest_checkpoints (checkpoint_key, kind, variant_id, symbol,
+           years, data_fingerprint, result, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8)
+         ON CONFLICT (checkpoint_key) DO UPDATE SET
+           data_fingerprint = EXCLUDED.data_fingerprint,
+           result = EXCLUDED.result, updated_at = EXCLUDED.updated_at`,
+        [entry.checkpointKey, entry.kind, entry.variantId, entry.symbol,
+          entry.years, entry.dataFingerprint || null,
+          JSON.stringify(entry.result || {}),
+          entry.createdAt || new Date().toISOString()]);
+    },
+    async onListBacktestCheckpoints({ kind = 'phase4b', years = null } = {}) {
+      const p = await loadPool();
+      const result = years === null
+        ? await p.query('SELECT * FROM backtest_checkpoints WHERE kind = $1', [kind])
+        : await p.query(
+          'SELECT * FROM backtest_checkpoints WHERE kind = $1 AND years = $2', [kind, years]);
+      return result.rows.map(checkpointFromRow);
+    },
     async onSetInstrumentOverride(symbol, enabled) {
       const p = await loadPool();
       await p.query(
@@ -393,4 +431,4 @@ function createPostgresStore({
   return createCoreStore({ mode: 'postgres', persistent: true, hooks, requireInit: true });
 }
 
-module.exports = { createPostgresStore, signalFromRow, eventFromRow, outboxFromRow, backtestJobFromRow, candleCacheFromRow };
+module.exports = { createPostgresStore, signalFromRow, eventFromRow, outboxFromRow, backtestJobFromRow, candleCacheFromRow, checkpointFromRow };

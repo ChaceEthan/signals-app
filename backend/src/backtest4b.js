@@ -169,46 +169,90 @@ function signalCacheKeyFor(variant, symbol) {
 }
 
 /**
- * Evaluate one variant across its instruments. dataBySymbol holds H1
- * candles (from the candle cache / Twelve Data fetch in the job runner).
- * Returns pooled + per-instrument summaries; raw trades are not persisted
- * (summaries + breakdowns only, like Phase 4).
+ * Compact trade row kept in checkpoints: [atMs, netR, direction, session,
+ * period]. Pooled summaries/breakdowns/bootstrap need exactly these fields,
+ * so pooled results assembled from checkpoints are IDENTICAL to a single
+ * in-memory run, while a checkpoint stays a few KB instead of full trade
+ * objects. A capped sample (first 20) is kept for display/debug only.
  */
-async function evaluateVariant(variant, instruments, dataBySymbol, calendar, { signalCache = new Map(), onProgress = null } = {}) {
+const TRADE_SAMPLE_CAP = 20;
+function compactTrade(t) { return [t.atMs, t.netR, t.direction, t.session, t.period]; }
+function expandTrade(row) {
+  return { atMs: row[0], netR: row[1], direction: row[2], session: row[3], period: row[4] };
+}
+
+/**
+ * Evaluate ONE variant on ONE instrument — the checkpoint unit. The job
+ * runner persists this result to Postgres as soon as it returns, so a
+ * Render free restart/OOM loses at most the pair in flight and the next
+ * run resumes by skipping checkpointed pairs.
+ */
+async function evaluateVariantInstrument(variant, inst, candles, calendar, { signalCache = new Map(), onProgress = null } = {}) {
+  if (!candles || candles.length < 1000) {
+    return {
+      symbol: inst.symbol, bars: candles ? candles.length : 0,
+      data: candles ? `${candles.length} bars (too few)` : 'NO DATA',
+      verdict: 'insufficient data', tradeRows: [], sample: [],
+      blocked: { news: 0, session: 0, gate: 0 },
+    };
+  }
+  const { trades, newsBlocked, sessionBlocked, gateBlocked } = await B.simulateInstrumentAsync(
+    inst, candles, {
+      calendar,
+      config: variant.config || {},
+      timeframeHours: variant.timeframeHours || 1,
+      sessionGate: variant.sessionGate || null,
+      signalGate: signalGateFor(variant),
+      signalFn: variant.signalFn === 'meanReversion' ? meanReversionSignal : null,
+      signalCache,
+      signalCacheKey: signalCacheKeyFor(variant, inst.symbol),
+    },
+    { onChunk: onProgress ? (i) => onProgress({ variant: variant.id, instrument: inst.symbol, bar: i, bars: candles.length }) : null },
+  );
+  const byPeriod = {};
+  for (const period of PERIODS) {
+    byPeriod[period] = B.summarize(trades.filter(t => t.period === period));
+  }
+  return {
+    symbol: inst.symbol, bars: candles.length, ...byPeriod,
+    verdict: B.verdict(byPeriod.test),
+    tradeRows: trades.map(compactTrade),
+    sample: trades.slice(0, TRADE_SAMPLE_CAP).map(t => ({
+      at: t.at, direction: t.direction, period: t.period, netR: Math.round(t.netR * 1000) / 1000,
+    })),
+    blocked: { news: newsBlocked || 0, session: sessionBlocked || 0, gate: gateBlocked || 0 },
+  };
+}
+
+/**
+ * Assemble a variant result from per-instrument checkpoint results
+ * (freshly computed and/or resumed). Pure aggregation over compact rows —
+ * no candles, no simulation — so it is cheap and memory-light.
+ */
+function assembleVariant(variant, instruments, perInstrumentResults) {
   const scoped = variantInstruments(variant, instruments);
   const perInstrument = {};
   const pooled = { train: [], validation: [], test: [] };
   let newsBlocked = 0, sessionBlocked = 0, gateBlocked = 0;
   for (const inst of scoped) {
-    const candles = dataBySymbol[inst.symbol];
-    if (!candles || candles.length < 1000) {
-      perInstrument[inst.symbol] = { data: candles ? `${candles.length} bars (too few)` : 'NO DATA', verdict: 'insufficient data' };
+    const r = perInstrumentResults[inst.symbol];
+    if (!r) {
+      perInstrument[inst.symbol] = { data: 'NO DATA', verdict: 'insufficient data' };
       continue;
     }
-    const { trades, newsBlocked: nb, sessionBlocked: sb, gateBlocked: gb } = await B.simulateInstrumentAsync(
-      inst, candles, {
-        calendar,
-        config: variant.config || {},
-        timeframeHours: variant.timeframeHours || 1,
-        sessionGate: variant.sessionGate || null,
-        signalGate: signalGateFor(variant),
-        signalFn: variant.signalFn === 'meanReversion' ? meanReversionSignal : null,
-        signalCache,
-        signalCacheKey: signalCacheKeyFor(variant, inst.symbol),
-      },
-      { onChunk: onProgress ? (i) => onProgress({ variant: variant.id, instrument: inst.symbol, bar: i, bars: candles.length }) : null },
-    );
-    newsBlocked += nb || 0; sessionBlocked += sb || 0; gateBlocked += gb || 0;
-    const byPeriod = {};
-    for (const period of PERIODS) {
-      const periodTrades = trades.filter(t => t.period === period);
-      pooled[period].push(...periodTrades);
-      byPeriod[period] = B.summarize(periodTrades);
+    newsBlocked += r.blocked ? r.blocked.news || 0 : 0;
+    sessionBlocked += r.blocked ? r.blocked.session || 0 : 0;
+    gateBlocked += r.blocked ? r.blocked.gate || 0 : 0;
+    if (!r.tradeRows || (!r.bars || r.bars < 1000)) {
+      perInstrument[inst.symbol] = { data: r.data || 'NO DATA', verdict: 'insufficient data' };
+      continue;
     }
-    perInstrument[inst.symbol] = {
-      bars: candles.length, ...byPeriod, verdict: B.verdict(byPeriod.test),
-    };
-    if (onProgress) onProgress({ variant: variant.id, instrument: inst.symbol, done: true });
+    for (const row of r.tradeRows) {
+      const t = expandTrade(row);
+      if (pooled[t.period]) pooled[t.period].push(t);
+    }
+    const { tradeRows, sample, blocked, symbol, ...summary } = r;
+    perInstrument[inst.symbol] = summary;
   }
   const pooledSummary = Object.fromEntries(PERIODS.map(p => [p, B.summarize(pooled[p])]));
   const trainValidationTrades = [...pooled.train, ...pooled.validation];
@@ -225,6 +269,22 @@ async function evaluateVariant(variant, instruments, dataBySymbol, calendar, { s
     testBySession: B.breakdown(pooled.test, 'session'),
     blocked: { news: newsBlocked, session: sessionBlocked, gate: gateBlocked },
   };
+}
+
+/**
+ * Evaluate one variant across its instruments, one instrument at a time
+ * (candles for other instruments are never required simultaneously by
+ * this function; the job runner streams them from the candle cache).
+ */
+async function evaluateVariant(variant, instruments, dataBySymbol, calendar, { signalCache = new Map(), onProgress = null } = {}) {
+  const scoped = variantInstruments(variant, instruments);
+  const perInstrumentResults = {};
+  for (const inst of scoped) {
+    perInstrumentResults[inst.symbol] = await evaluateVariantInstrument(
+      variant, inst, dataBySymbol[inst.symbol], calendar, { signalCache, onProgress });
+    if (onProgress) onProgress({ variant: variant.id, instrument: inst.symbol, done: true });
+  }
+  return assembleVariant(variant, instruments, perInstrumentResults);
 }
 
 /**
@@ -263,6 +323,7 @@ function buildPhase4bMarkdown(report) {
   const L = [];
   L.push('# Phase 4b — Evidence-Based Algorithm Improvement', '');
   L.push(`Generated ${report.generatedAt} · source: ${report.source}`);
+  if (report.checkpoints) L.push(`Checkpoints: ${report.checkpoints.resumed} variant/instrument pair(s) resumed from Postgres, ${report.checkpoints.computed} computed this run.`);
   L.push(`Candle cache: ${report.cache ? report.cache.summary : 'n/a'} · Twelve Data credits used this run: ${report.creditsUsed}`);
   L.push('');
   L.push('## Pre-registered design (fixed before running)');
@@ -309,5 +370,6 @@ function buildPhase4bMarkdown(report) {
 module.exports = {
   VARIANTS, MAJORS, PROMOTION_GATE, meanReversionSignal,
   variantInstruments, signalGateFor, signalCacheKeyFor,
-  evaluateVariant, selectVariant, promotionVerdict, buildPhase4bMarkdown,
+  evaluateVariant, evaluateVariantInstrument, assembleVariant,
+  compactTrade, expandTrade, TRADE_SAMPLE_CAP, selectVariant, promotionVerdict, buildPhase4bMarkdown,
 };

@@ -84,7 +84,7 @@ only and the report says so.
 1. Open https://signals-app-ww2o.onrender.com → scroll to
    **🔐 Admin — Phase 4 backtest**.
 2. Enter the `ADMIN_TOKEN` you invented (only in that box, never in chat).
-3. Leave years = 3, instruments = All 8, tap **Run Phase 4b variants**.
+3. Leave years = 3, instruments = All 8, tap **Run / Resume Phase 4b**.
 4. Keep the page open (Render free sleeps when idle). Progress shows the
    variant/instrument/heartbeat; partial variant results appear in the
    table as each variant finishes and survive a refresh via
@@ -93,6 +93,34 @@ only and the report says so.
    first run ~40 credits (less if Phase 4 already cached some history —
    it did not; Phase 4 fetched without caching, so expect the full ~40),
    then ~0 on reruns within 7 days.
+
+## Checkpoint/resume + memory (added after two interrupted runs)
+
+The first two live Phase 4b runs were interrupted on Render free (the
+second with 0 credits used — candle cache worked — dying inside variant
+V1-h4-d1 on EUR/USD). Root cause: the runner held all 8 instruments'
+candles (~21k H1 bars each) plus a shared per-bar signal cache across
+variants in RAM on a 512MB instance, and only persisted per-variant
+results at variant end. Fix, without changing any variant, gate, split,
+or cost rule:
+
+- **Instrument-major streaming:** one instrument's candles are loaded,
+  all selected variants run on it, then candles + signal cache are
+  released (gc hint; heap MB shown in progress) before the next.
+- **Per-pair checkpoints:** each variant+instrument result is written
+  to Postgres `backtest_checkpoints` immediately (per-period summaries +
+  compact trade rows `[atMs, netR, direction, session, period]` + a
+  20-trade sample). Pooled results assembled from checkpoints are
+  identical to a single in-memory run (tested). Checkpoint identity
+  includes a data fingerprint, so refetched history with a different
+  range is recomputed, never silently reused.
+- **Resume:** a new run with the same years/instruments skips
+  checkpointed pairs and reports resumed vs computed counts. A single
+  variant (V0–V7) can be run alone from the Admin card.
+- **Guarded auto-resume:** on startup an interrupted Phase 4b job
+  resumes automatically at most 3 times (recorded), then waits for a
+  manual Run. The interruption point (last phase/detail) is preserved
+  in the job error/progress.
 
 ## Results
 

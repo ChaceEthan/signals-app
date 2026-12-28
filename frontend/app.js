@@ -237,11 +237,13 @@ async function startBacktest(kind) {
   setBacktestButtons(true);
   try {
     const instrument = $('backtestInstrument').value;
+    const variant = kind === 'phase4b' ? $('backtestVariant').value : '';
     const { status, data } = await adminApi(`/api/admin/backtest-${kind}`, {
       method: 'POST',
       body: JSON.stringify({
         years: Number($('backtestYears').value),
         ...(instrument ? { instruments: [instrument] } : {}),
+        ...(variant ? { variants: [variant] } : {}),
       }),
     });
     if (status === 409 && data.job) {
