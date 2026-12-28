@@ -46,7 +46,10 @@ function formatResolution(sig) {
   const label = sig.outcome === 'timeout' ? '⏱ TIME STOP (closed at market)'
     : win ? '✅ TRAILING STOP — closed in profit' : '❌ STOP LOSS HIT';
   const milestones = [sig.tp1HitAt ? 'TP1 reached' : null, sig.tp2HitAt ? 'TP2 reached' : null].filter(Boolean).join(', ');
-  return `<b>${esc(sig.symbol)} ${esc(sig.direction)} — ${label}</b>\nEntry ${fmt(sig.entry)} → closed ${fmt(sig.resolvedPrice)} (${esc(sig.resultR)}R)${milestones ? `\n${milestones}.` : ''}\nResult recorded in public history (wins and losses).`;
+  const cost = sig.costR !== null && sig.costR !== undefined
+    ? `\nNet ${esc(sig.resultR)}R after estimated round-trip cost ${esc(sig.costR)}R (gross ${esc(sig.grossResultR)}R).`
+    : '';
+  return `<b>${esc(sig.symbol)} ${esc(sig.direction)} — ${label}</b>\nEntry ${fmt(sig.entry)} → closed ${fmt(sig.resolvedPrice)} (${esc(sig.resultR)}R)${cost}${milestones ? `\n${milestones}.` : ''}\nResult recorded in public history (wins and losses).`;
 }
 
 async function sendTelegram(text, { token = process.env.TELEGRAM_BOT_TOKEN, chatId = process.env.TELEGRAM_CHAT_ID, fetchImpl = fetch } = {}) {

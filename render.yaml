@@ -1,5 +1,6 @@
 # Optional Render Blueprint. You can also create the Web Service by hand:
-# Runtime: Node, Build command: (leave empty / npm install), Start: npm start
+# Runtime: Node, Build command: npm install (installs the optional pg driver;
+# do NOT use --omit=optional or DATABASE_URL mode will fail closed), Start: npm start
 services:
   - type: web
     name: signals-app
@@ -24,3 +25,5 @@ services:
         sync: false # set in Render dashboard only, never in GitHub/chat
       - key: TELEGRAM_CHAT_ID
         sync: false
+      - key: DATABASE_URL
+        sync: false # Supabase Postgres connection string, set in Render dashboard only, never in GitHub/chat; without it storage is ephemeral JSON

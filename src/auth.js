@@ -18,6 +18,12 @@ function verifyPassword(password, stored) {
 
 function newSessionToken() { return crypto.randomBytes(32).toString('hex'); }
 
+// Only this hash is stored (Phase 2b). A database/file leak then does not
+// leak usable session tokens. The raw token exists only in the cookie.
+function hashSessionToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
 // Constant-time compare for the admin token (lengths hashed first so the
 // compare never leaks length through early exit).
 function safeEqual(a, b) {
@@ -27,4 +33,4 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(ha, hb);
 }
 
-module.exports = { hashPassword, verifyPassword, newSessionToken, safeEqual };
+module.exports = { hashPassword, verifyPassword, newSessionToken, hashSessionToken, safeEqual };

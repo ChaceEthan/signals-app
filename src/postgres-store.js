@@ -1,0 +1,319 @@
+'use strict';
+/**
+ * Postgres backend (Phase 2b) — used only when DATABASE_URL is set.
+ *
+ * `pg` is an OPTIONAL dependency and is dynamically imported here, only on
+ * this path, so JSON mode runs with zero installed dependencies. If
+ * DATABASE_URL is set but `pg` cannot be loaded, init() throws a clear
+ * fail-closed error (no silent JSON fallback, no connection string in the
+ * message). Same if the DB is unreachable or the migration fails.
+ *
+ * DATABASE_URL lives ONLY in host env (Render/Supabase dashboard) — never
+ * in chat, GitHub, logs, or API responses. status() reports mode/connected
+ * only.
+ *
+ * A poolFactory / pgModuleLoader can be injected for unit tests with a fake
+ * client (no live DB in CI). The fake must implement pool.query(sql,params)
+ * and optionally pool.connect() -> client{query,release}, pool.end().
+ */
+const { createCoreStore } = require('./store');
+const { MIGRATION_SQL } = require('./schema');
+
+function num(v) { return v === null || v === undefined ? null : Number(v); }
+function iso(v) { return v === null || v === undefined ? null : new Date(v).toISOString(); }
+function ms(v) { return v === null || v === undefined ? null : new Date(v).getTime(); }
+
+function signalFromRow(row) {
+  const creation = typeof row.creation === 'string' ? JSON.parse(row.creation) : row.creation;
+  return {
+    ...creation,
+    creation: Object.freeze(JSON.parse(JSON.stringify(creation))),
+    status: row.status,
+    bestPrice: num(row.best_price),
+    trailingStop: num(row.trailing_stop),
+    tp1HitAt: iso(row.tp1_hit_at),
+    tp2HitAt: iso(row.tp2_hit_at),
+    outcome: row.outcome,
+    resultR: num(row.result_r),
+    grossResultR: num(row.gross_result_r),
+    costR: num(row.cost_r),
+    resolvedPrice: num(row.resolved_price),
+    resolvedAt: iso(row.resolved_at),
+    lastResolutionCandleCloseTime: ms(row.last_resolution_candle_close_time),
+  };
+}
+function eventFromRow(row) {
+  return {
+    id: row.id, seq: Number(row.seq), signalId: row.signal_id,
+    type: row.event_type, at: iso(row.event_at), price: num(row.price),
+    priceSource: row.price_source,
+    details: typeof row.details === 'string' ? JSON.parse(row.details) : (row.details || {}),
+  };
+}
+function outboxFromRow(row) {
+  return {
+    id: row.id, dedupeKey: row.dedupe_key, kind: row.kind,
+    signalId: row.signal_id, text: row.text, status: row.status,
+    attempts: Number(row.attempts), nextAttemptAt: ms(row.next_attempt_at),
+    lastError: row.last_error, createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at), sentAt: iso(row.sent_at),
+  };
+}
+function scanRunFromRow(row) {
+  const details = typeof row.details === 'string' ? JSON.parse(row.details) : (row.details || {});
+  return {
+    id: row.id, scannedAt: iso(row.scanned_at), symbol: row.symbol,
+    instrument: row.instrument, assetClass: row.asset_class,
+    direction: row.direction, decision: row.decision, score: num(row.score),
+    provider: row.provider,
+    sourceCandleCloseTime: ms(row.source_candle_close_time),
+    signalId: row.signal_id, ...details,
+  };
+}
+
+const CACHE_COLUMN = {
+  status: 'status', bestPrice: 'best_price', trailingStop: 'trailing_stop',
+  tp1HitAt: 'tp1_hit_at', tp2HitAt: 'tp2_hit_at', outcome: 'outcome',
+  resultR: 'result_r', grossResultR: 'gross_result_r', costR: 'cost_r',
+  resolvedPrice: 'resolved_price', resolvedAt: 'resolved_at',
+  lastResolutionCandleCloseTime: 'last_resolution_candle_close_time',
+};
+function cacheValue(key, value) {
+  if (value === null || value === undefined) return null;
+  if (key === 'lastResolutionCandleCloseTime') return new Date(value).toISOString();
+  return value;
+}
+
+function sslFor(databaseUrl, env) {
+  if (env.DATABASE_SSL === 'disable') return false;
+  if (env.DATABASE_SSL === 'require') return { rejectUnauthorized: false };
+  try {
+    const host = new URL(databaseUrl).hostname;
+    if (host === 'localhost' || host === '127.0.0.1') return false;
+  } catch { /* invalid URL: let pg report it, without echoing it here */ }
+  // Supabase/Render hosted Postgres expects SSL. Certificate verification is
+  // relaxed because pooler endpoints present provider-managed certs; the
+  // connection is still encrypted. Set DATABASE_SSL=disable only for local.
+  return { rejectUnauthorized: false };
+}
+
+function createPostgresStore({
+  databaseUrl, env = process.env, poolFactory = null, pgModuleLoader = null,
+} = {}) {
+  if (!databaseUrl && !poolFactory) {
+    throw new Error('postgres store: DATABASE_URL is not set');
+  }
+  let pool = null;
+
+  async function loadPool() {
+    if (pool) return pool;
+    if (poolFactory) { pool = await poolFactory(); return pool; }
+    let pg;
+    try {
+      pg = pgModuleLoader ? await pgModuleLoader() : await import('pg');
+    } catch (e) {
+      const err = new Error(
+        'DATABASE_URL is set but the optional `pg` driver could not be loaded ' +
+        `(${e.code || e.message}). Refusing to fall back to ephemeral JSON storage. ` +
+        'Fix: run `npm install` (do not use --omit=optional) so the optional ' +
+        'dependency is installed, or unset DATABASE_URL for local JSON dev mode.');
+      err.code = 'pg_missing';
+      throw err;
+    }
+    const Pool = pg.Pool || (pg.default && pg.default.Pool);
+    if (!Pool) {
+      const err = new Error('DATABASE_URL is set but the `pg` driver has no Pool export. Refusing to fall back to ephemeral JSON storage.');
+      err.code = 'pg_missing';
+      throw err;
+    }
+    pool = new Pool({
+      connectionString: databaseUrl,
+      ssl: sslFor(databaseUrl, env),
+      max: Number(env.DATABASE_POOL_MAX || 5),
+      connectionTimeoutMillis: Number(env.DATABASE_CONNECT_TIMEOUT_MS || 10000),
+    });
+    return pool;
+  }
+
+  async function withTransaction(fn) {
+    const p = await loadPool();
+    if (typeof p.connect !== 'function') return fn(p);
+    const client = await p.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await fn(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (e) {
+      try { await client.query('ROLLBACK'); } catch { /* keep original error */ }
+      throw e;
+    } finally {
+      if (client.release) client.release();
+    }
+  }
+
+  const hooks = {
+    async init() {
+      const p = await loadPool();
+      try {
+        await p.query(MIGRATION_SQL);
+      } catch (e) {
+        const err = new Error(
+          `Postgres migration failed (${e.code || 'error'}: ${e.message}). ` +
+          'Check DATABASE_URL in host env (value not shown) and that the database is reachable. ' +
+          'Refusing to fall back to ephemeral JSON storage.');
+        err.code = 'postgres_unavailable';
+        throw err;
+      }
+      const [users, sessions, signals, events, scanRuns, outbox, overrides, latest] = await Promise.all([
+        p.query('SELECT id, email, password_hash, created_at FROM users ORDER BY created_at'),
+        p.query('SELECT token_hash, user_id, expires_at, created_at FROM sessions WHERE expires_at > now()'),
+        p.query('SELECT * FROM signals ORDER BY created_at'),
+        p.query('SELECT * FROM signal_events ORDER BY seq'),
+        p.query('SELECT * FROM scan_runs ORDER BY scanned_at DESC LIMIT 1000'),
+        p.query('SELECT * FROM telegram_outbox ORDER BY created_at'),
+        p.query('SELECT symbol, enabled FROM instrument_overrides'),
+        p.query('SELECT symbol, result FROM latest_results'),
+      ]);
+      return {
+        users: users.rows.map(r => ({
+          id: r.id, email: r.email, passwordHash: r.password_hash, createdAt: iso(r.created_at),
+        })),
+        sessions: sessions.rows.map(r => ({
+          tokenHash: r.token_hash, userId: r.user_id,
+          expiresAt: ms(r.expires_at), createdAt: ms(r.created_at),
+        })),
+        signals: signals.rows.map(signalFromRow),
+        signalEvents: events.rows.map(eventFromRow),
+        scanRuns: scanRuns.rows.map(scanRunFromRow).reverse(),
+        telegramOutbox: outbox.rows.map(outboxFromRow),
+        instrumentOverrides: Object.fromEntries(overrides.rows.map(r => [r.symbol, r.enabled])),
+        latest: Object.fromEntries(latest.rows.map(r => [
+          r.symbol, typeof r.result === 'string' ? JSON.parse(r.result) : r.result,
+        ])),
+      };
+    },
+    async close() { if (pool && pool.end) await pool.end(); pool = null; },
+
+    async onAddUser(user) {
+      const p = await loadPool();
+      await p.query(
+        'INSERT INTO users (id, email, password_hash, created_at) VALUES ($1,$2,$3,$4)',
+        [user.id, user.email, user.passwordHash, user.createdAt || new Date().toISOString()]);
+    },
+    async onAddSession(s) {
+      const p = await loadPool();
+      await p.query(
+        `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1,$2,$3)
+         ON CONFLICT (token_hash) DO UPDATE SET user_id = EXCLUDED.user_id, expires_at = EXCLUDED.expires_at`,
+        [s.tokenHash, s.userId, new Date(s.expiresAt).toISOString()]);
+    },
+    async onRemoveSession(tokenHash) {
+      const p = await loadPool();
+      await p.query('DELETE FROM sessions WHERE token_hash = $1', [tokenHash]);
+    },
+    async onSetLatest(symbol, result) {
+      const p = await loadPool();
+      await p.query(
+        `INSERT INTO latest_results (symbol, result, updated_at) VALUES ($1,$2,now())
+         ON CONFLICT (symbol) DO UPDATE SET result = EXCLUDED.result, updated_at = now()`,
+        [symbol, JSON.stringify(result)]);
+    },
+    async onCreateSignal(signal, event) {
+      await withTransaction(async (client) => {
+        await client.query(
+          `INSERT INTO signals (
+             id, symbol, instrument, asset_class, direction, entry, stop_loss,
+             take_profit1, take_profit2, trail_distance, max_hold_hours, score,
+             confidence, reasons, indicators, validated, timeframe,
+             source_candle_open_time, source_candle_close_time, cost_assumptions,
+             creation, status, best_price, trailing_stop,
+             last_resolution_candle_close_time, created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
+          [
+            signal.id, signal.symbol, signal.instrument || null,
+            signal.assetClass || null, signal.direction, signal.entry,
+            signal.stopLoss, signal.takeProfit1, signal.takeProfit2,
+            signal.trailDistance, signal.maxHoldHours, signal.score,
+            signal.confidence, JSON.stringify(signal.reasons || []),
+            JSON.stringify(signal.indicators || {}), Boolean(signal.validated),
+            signal.timeframe || '1h',
+            signal.sourceCandleOpenTime ? new Date(signal.sourceCandleOpenTime).toISOString() : null,
+            signal.sourceCandleCloseTime ? new Date(signal.sourceCandleCloseTime).toISOString() : null,
+            JSON.stringify(signal.costAssumptions ?? signal.estimatedRoundTripCost ?? null),
+            JSON.stringify(signal.creation), signal.status, signal.bestPrice,
+            signal.trailingStop,
+            signal.lastResolutionCandleCloseTime ? new Date(signal.lastResolutionCandleCloseTime).toISOString() : null,
+            signal.createdAt || new Date().toISOString(),
+          ]);
+        await client.query(
+          `INSERT INTO signal_events (id, signal_id, event_type, event_at, price, price_source, details)
+           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          [event.id, event.signalId, event.type, event.at, event.price,
+            event.priceSource, JSON.stringify(event.details || {})]);
+      });
+    },
+    async onAppendSignalEvent(signal, event, cachePatch) {
+      await withTransaction(async (client) => {
+        await client.query(
+          `INSERT INTO signal_events (id, signal_id, event_type, event_at, price, price_source, details)
+           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          [event.id, event.signalId, event.type, event.at, event.price,
+            event.priceSource, JSON.stringify(event.details || {})]);
+        const keys = Object.keys(cachePatch).filter(k => CACHE_COLUMN[k]);
+        if (keys.length) {
+          const sets = keys.map((k, i) => `${CACHE_COLUMN[k]} = $${i + 2}`).join(', ');
+          await client.query(
+            `UPDATE signals SET ${sets} WHERE id = $1`,
+            [signal.id, ...keys.map(k => cacheValue(k, cachePatch[k]))]);
+        }
+      });
+    },
+    async onRecordScanRun(run) {
+      const p = await loadPool();
+      const { id, scannedAt, symbol, instrument, assetClass, direction, decision,
+        score, provider, sourceCandleCloseTime, signalId, ...details } = run;
+      await p.query(
+        `INSERT INTO scan_runs (id, scanned_at, symbol, instrument, asset_class,
+           direction, decision, score, provider, source_candle_close_time, signal_id, details)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [id, scannedAt || new Date().toISOString(), symbol, instrument || null,
+          assetClass || null, direction || null, decision, score ?? null,
+          provider || null,
+          sourceCandleCloseTime ? new Date(sourceCandleCloseTime).toISOString() : null,
+          signalId || null, JSON.stringify(details)]);
+    },
+    async onEnqueueTelegram(entry) {
+      const p = await loadPool();
+      const result = await p.query(
+        `INSERT INTO telegram_outbox (id, dedupe_key, kind, signal_id, text, status,
+           attempts, next_attempt_at, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,'pending',0,$6,$7,$7)
+         ON CONFLICT (dedupe_key) DO NOTHING`,
+        [entry.id, entry.dedupeKey, entry.kind, entry.signalId, entry.text,
+          entry.nextAttemptAt ? new Date(entry.nextAttemptAt).toISOString() : null,
+          entry.createdAt]);
+      return !result || result.rowCount !== 0;
+    },
+    async onUpdateTelegram(entry) {
+      const p = await loadPool();
+      await p.query(
+        `UPDATE telegram_outbox SET status=$2, attempts=$3, next_attempt_at=$4,
+           last_error=$5, updated_at=$6, sent_at=$7 WHERE id=$1`,
+        [entry.id, entry.status, entry.attempts,
+          entry.nextAttemptAt ? new Date(entry.nextAttemptAt).toISOString() : null,
+          entry.lastError, entry.updatedAt, entry.sentAt]);
+    },
+    async onSetInstrumentOverride(symbol, enabled) {
+      const p = await loadPool();
+      await p.query(
+        `INSERT INTO instrument_overrides (symbol, enabled, updated_at) VALUES ($1,$2,now())
+         ON CONFLICT (symbol) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = now()`,
+        [symbol, enabled]);
+    },
+  };
+
+  return createCoreStore({ mode: 'postgres', persistent: true, hooks, requireInit: true });
+}
+
+module.exports = { createPostgresStore, signalFromRow, eventFromRow, outboxFromRow };
