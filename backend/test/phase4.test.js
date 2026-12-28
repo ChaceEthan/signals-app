@@ -103,3 +103,31 @@ test('bootstrap CI is reproducible with fixed seed', () => {
   const values = Array.from({ length: 50 }, (_, i) => Math.sin(i) * 2);
   assert.deepStrictEqual(B.bootstrapCI(values), B.bootstrapCI(values));
 });
+
+test('async simulation yields chunks and matches sync results exactly', async () => {
+  const candles = trendCandles(3000);
+  const sync = B.simulateInstrument(eurusd, candles, {});
+  let chunks = 0;
+  const asyncRes = await B.simulateInstrumentAsync(eurusd, candles, {}, { onChunk: () => { chunks++; } });
+  assert.ok(chunks > 1);
+  assert.deepEqual(asyncRes.trades, sync.trades);
+});
+
+test('history pagination no-progress guard stops instead of looping', async () => {
+  const { createTwelveDataProvider } = require('../src/twelvedata');
+  const xau = loadInstruments({}).find(i => i.symbol === 'XAU/USD');
+  // Provider ignores end_date: same full 5000-bar page every time.
+  const values = Array.from({ length: 5000 }, (_, i) => ({
+    datetime: new Date(Date.UTC(2026, 11, 28) - i * HOUR).toISOString().slice(0, 19).replace('T', ' '),
+    open: '2600', high: '2601', low: '2599', close: '2600.5',
+  }));
+  let calls = 0;
+  const provider = createTwelveDataProvider({
+    apiKey: 'test-key',
+    fetchImpl: async () => { calls++; return { ok: true, status: 200, json: async () => ({ values }) }; },
+  });
+  await assert.rejects(
+    provider.fetchHistory(xau, { years: 3, now: Date.UTC(2026, 11, 28) }),
+    /pagination made no progress/);
+  assert.equal(calls, 2); // stopped at page 2, not maxPages
+});

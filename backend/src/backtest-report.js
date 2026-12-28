@@ -47,6 +47,39 @@ function analyzeInstrument(inst, candles, calendar) {
   };
 }
 
+/** Async twin of analyzeInstrument: yields between simulation chunks so
+ * the admin job on Render free keeps API/polling responsive and can
+ * heartbeat progress. Identical numbers (same generator core). */
+async function analyzeInstrumentAsync(inst, candles, calendar, { onChunk = null } = {}) {
+  if (!candles || candles.length < 1000) return analyzeInstrument(inst, candles, calendar);
+  const { trades, splits, newsBlocked } = await B.simulateInstrumentAsync(inst, candles, { calendar }, { onChunk });
+  const byPeriod = {};
+  const tradesByPeriod = {};
+  for (const period of PERIODS) {
+    tradesByPeriod[period] = trades.filter(t => t.period === period);
+    byPeriod[period] = B.summarize(tradesByPeriod[period]);
+  }
+  const cost2x = (await B.simulateInstrumentAsync(inst, candles, { calendar, costMultiplier: 2 }, { onChunk })).trades;
+  return {
+    tradesByPeriod,
+    result: {
+      bars: candles.length,
+      from: new Date(candles[0].openTime).toISOString(),
+      to: new Date(candles[candles.length - 1].openTime).toISOString(),
+      splitTrainEnd: new Date(splits.trainEnd).toISOString(),
+      splitValidationEnd: new Date(splits.validationEnd).toISOString(),
+      newsBlockedEntries: newsBlocked,
+      buyHoldPct: Math.round((candles[candles.length - 1].close / candles[0].close - 1) * 10000) / 100,
+      ...byPeriod,
+      testCost2x: B.summarize(cost2x.filter(t => t.period === 'test')),
+      testByDirection: B.breakdown(trades.filter(t => t.period === 'test'), 'direction'),
+      testBySession: B.breakdown(trades.filter(t => t.period === 'test'), 'session'),
+      byYear: B.breakdown(trades, 'year'),
+      verdict: B.verdict(byPeriod.test),
+    },
+  };
+}
+
 function portfolioFrom(tradesByPeriodList) {
   const portfolio = { train: [], validation: [], test: [] };
   for (const t of tradesByPeriodList) {
@@ -79,8 +112,9 @@ async function gridSearch(instruments, dataBySymbol, calendar, { onProgress = nu
     const config = B.CONFIG_GRID[ci];
     const trainTrades = [];
     for (const inst of usable) {
-      trainTrades.push(...B.simulateInstrument(inst, dataBySymbol[inst.symbol], { calendar, config })
+      trainTrades.push(...(await B.simulateInstrumentAsync(inst, dataBySymbol[inst.symbol], { calendar, config }))
         .trades.filter(t => t.period === 'train'));
+      if (onProgress) onProgress({ phase: 'grid', configIndex: ci + 1, configTotal: B.CONFIG_GRID.length, instrument: inst.symbol });
       await yieldFn();
     }
     results.push({ config, train: B.summarize(trainTrades) });
@@ -93,7 +127,7 @@ async function gridSearch(instruments, dataBySymbol, calendar, { onProgress = nu
   for (const period of ['validation', 'test']) {
     const trades = [];
     for (const inst of usable) {
-      trades.push(...B.simulateInstrument(inst, dataBySymbol[inst.symbol], { calendar, config: best.config })
+      trades.push(...(await B.simulateInstrumentAsync(inst, dataBySymbol[inst.symbol], { calendar, config: best.config }))
         .trades.filter(t => t.period === period));
       await yieldFn();
     }
@@ -167,4 +201,4 @@ function buildMarkdownReport(report) {
   return L.join('\n') + '\n';
 }
 
-module.exports = { WAVE1, PERIODS, analyzeInstrument, portfolioFrom, runAll, gridSearch, buildMarkdownReport, fmt };
+module.exports = { WAVE1, PERIODS, analyzeInstrument, analyzeInstrumentAsync, portfolioFrom, runAll, gridSearch, buildMarkdownReport, fmt };

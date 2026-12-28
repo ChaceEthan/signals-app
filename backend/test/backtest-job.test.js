@@ -51,8 +51,10 @@ async function waitForJob(base, id, timeoutMs = 30000) {
   throw new Error('job did not finish in time');
 }
 
-test('credit estimate: 3y x 8 instruments = 32', () => {
-  assert.equal(estimatedCredits(3, 8), 32);
+test('credit estimate matches live evidence: 3y x 8 = ~40, one instrument ~5', () => {
+  // Live 2026-12-28: 7 instruments used 35 credits (5 pages each, 3y).
+  assert.equal(estimatedCredits(3, 8), 40);
+  assert.equal(estimatedCredits(3, 1), 5);
   assert.equal(estimatedCredits(1, 8), 16);
   assert.equal(estimatedCredits(5, 8), 56);
 });
@@ -124,6 +126,11 @@ test('one at a time: second POST while running = 409', async () => {
       method: 'POST', headers: admin, body: '{}',
     });
     assert.equal(second.status, 409);
+    const dup = await second.json();
+    // Duplicate tap returns the running job so the UI can follow it
+    // instead of sitting on 'Starting…' forever.
+    assert.match(dup.error, /already running/);
+    assert.equal(dup.job.id, job.id);
     release();
     const done = await waitForJob(base, job.id);
     assert.equal(done.status, 'completed');
@@ -186,4 +193,76 @@ test('startup marks a still-running job interrupted, partials intact', async () 
   assert.equal(job.status, 'interrupted');
   assert.equal(job.partial.perInstrument['EUR/USD'].verdict, 'insufficient data');
   app.server.close();
+});
+
+test('fetch timeout per instrument is recorded, job continues and completes', async () => {
+  await withApp(async (base) => {
+    const res = await fetch(`${base}/api/admin/backtest-phase4`, {
+      method: 'POST', headers: admin,
+      body: JSON.stringify({ instruments: ['XAU/USD', 'EUR/USD'], includeGrid: false }),
+    });
+    const { job } = await res.json();
+    const done = await waitForJob(base, job.id);
+    assert.equal(done.status, 'completed');
+    assert.match(done.result.perInstrument['XAU/USD'].data, /FETCH FAILED.*timed out/);
+    assert.ok(done.result.perInstrument['EUR/USD'].test);
+    assert.ok(done.progress.heartbeatAt);
+    assert.equal(done.progress.detail, 'completed');
+  }, {
+    env: { BACKTEST_FETCH_TIMEOUT_MS: '50' },
+    fetchImpl: async (inst) => {
+      if (inst.symbol === 'XAU/USD') await new Promise(r => setTimeout(r, 5000));
+      return { candles: trendCandles(), creditsUsed: 5 };
+    },
+  });
+});
+
+test('fetch page progress heartbeats are persisted (page, bars, detail)', async () => {
+  const seen = [];
+  await withApp(async (base, app, store) => {
+    const origUpdate = store.updateBacktestJob.bind(store);
+    store.updateBacktestJob = async (id, patch) => {
+      if (patch.progress) seen.push(patch.progress);
+      return origUpdate(id, patch);
+    };
+    const res = await fetch(`${base}/api/admin/backtest-phase4`, {
+      method: 'POST', headers: admin,
+      body: JSON.stringify({ instruments: ['XAU/USD'], includeGrid: false }),
+    });
+    const { job } = await res.json();
+    const done = await waitForJob(base, job.id);
+    assert.equal(done.status, 'completed');
+    const pageProgress = seen.find(p => /page 1 done/.test(p.detail || ''));
+    assert.ok(pageProgress, JSON.stringify(seen.map(p => p.detail)));
+    assert.equal(pageProgress.fetchPage, 1);
+    assert.equal(pageProgress.barsSoFar, 5000);
+    assert.ok(pageProgress.heartbeatAt);
+    assert.ok(seen.every(p => p.heartbeatAt));
+    // Latest-job list (UI refresh recovery) returns this job first.
+    const list = await (await fetch(`${base}/api/admin/backtest-phase4`, { headers: admin })).json();
+    assert.equal(list.jobs[0].id, job.id);
+    assert.ok(list.jobs[0].partial.perInstrument['XAU/USD']);
+  }, {
+    fetchImpl: async (inst, years, { onPage }) => {
+      await onPage({ symbol: inst.symbol, page: 1, creditsUsed: 1, bars: 5000, barsTotal: 5000, oldest: '2026-01-01T00:00:00.000Z' });
+      return { candles: trendCandles(), creditsUsed: 5 };
+    },
+  });
+});
+
+test('stale heartbeat warning on a running job with old heartbeat', async () => {
+  const { createBacktestJobRunner } = require('../src/backtest-job');
+  const store = createStore(':memory:');
+  const runner = createBacktestJobRunner({
+    store, registry: loadInstruments({}), market: null,
+    fetchHistoryImpl: async () => ({ candles: trendCandles(), creditsUsed: 5 }),
+    nowFn: () => Date.parse('2026-12-28T21:00:00Z'),
+  });
+  const pub = runner.publicJob({
+    id: 'j1', status: 'running',
+    progress: { phase: 'fetching', heartbeatAt: '2026-12-28T20:40:00Z', detail: 'fetching XAU/USD' },
+  });
+  assert.equal(pub.heartbeatAgeSeconds, 1200);
+  assert.match(pub.staleWarning, /No heartbeat for 20 min/);
+  assert.match(pub.staleWarning, /Render dashboard/);
 });

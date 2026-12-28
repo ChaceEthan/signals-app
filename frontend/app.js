@@ -110,10 +110,21 @@ refreshAuth().catch(() => {});
 // Never localStorage, never logged. Polling keeps Render free awake.
 let backtestPoll = null;
 async function adminApi(path, opts = {}) {
-  const res = await fetch(path, {
-    ...opts,
-    headers: { 'content-type': 'application/json', 'x-admin-token': $('adminToken').value, ...(opts.headers || {}) },
-  });
+  // Client timeout: a waking/busy Render free instance must never leave
+  // the UI on 'Starting…' forever.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25000);
+  let res;
+  try {
+    res = await fetch(path, {
+      ...opts, signal: controller.signal,
+      headers: { 'content-type': 'application/json', 'x-admin-token': $('adminToken').value, ...(opts.headers || {}) },
+    });
+  } catch (e) {
+    throw new Error(e.name === 'AbortError'
+      ? 'Server did not answer in 25s (Render free waking or busy simulating). Wait a minute, then tap "Load latest job" — do not keep tapping Run.'
+      : e.message);
+  } finally { clearTimeout(timer); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok && !data.job) throw new Error(data.error || ('HTTP ' + res.status));
   return { status: res.status, data };
@@ -123,7 +134,11 @@ function showBacktestJob(job) {
   $('backtestMsg').textContent =
     `Job ${job.status} · phase ${p.phase || '-'} · instruments ${p.instrumentsDone ?? 0}/${p.instrumentsTotal ?? 8}`
     + (p.currentInstrument ? ` · now ${p.currentInstrument}` : '')
-    + ` · credits used ${job.creditsUsed ?? 0} (est. ${p.creditsEstimated ?? 32})`
+    + ` · credits used ${job.creditsUsed ?? 0} (est. ${p.creditsEstimated ?? 40})`
+    + (p.detail ? ` · ${p.detail}` : '')
+    + (job.heartbeatAgeSeconds != null && ['running', 'queued'].includes(job.status)
+      ? ` · heartbeat ${job.heartbeatAgeSeconds}s ago` : '')
+    + (job.staleWarning ? ` · ⚠️ ${job.staleWarning}` : '')
     + (job.error ? ` · ${job.error}` : '')
     + (job.storageWarning ? ` · ⚠️ ${job.storageWarning}` : '');
   if (job.reportMarkdown) {
@@ -151,28 +166,56 @@ $('testTelegramBtn').addEventListener('click', async () => {
     $('testTelegramBtn').disabled = false;
   }
 });
+function pollBacktestJob(job) {
+  showBacktestJob(job);
+  if (['completed', 'failed', 'interrupted'].includes(job.status)) {
+    $('runBacktestBtn').disabled = false;
+    return;
+  }
+  $('runBacktestBtn').disabled = true;
+  clearInterval(backtestPoll);
+  backtestPoll = setInterval(async () => {
+    try {
+      const { data: d } = await adminApi('/api/admin/backtest-phase4/' + job.id);
+      showBacktestJob(d.job);
+      if (['completed', 'failed', 'interrupted'].includes(d.job.status)) {
+        clearInterval(backtestPoll);
+        $('runBacktestBtn').disabled = false;
+      }
+    } catch (e) { $('backtestMsg').textContent = e.message; }
+  }, 5000);
+}
+async function loadLatestJob() {
+  if (!$('adminToken').value) return;
+  try {
+    const { data } = await adminApi('/api/admin/backtest-phase4');
+    const latest = (data.jobs || [])[0];
+    if (!latest) { $('backtestMsg').textContent = 'No backtest job yet.'; return; }
+    pollBacktestJob(latest); // shows partials/report; resumes polling if running
+  } catch (e) { $('backtestMsg').textContent = e.message; }
+}
+$('loadLatestJobBtn').addEventListener('click', loadLatestJob);
+// After a refresh, entering the token reloads the latest job's partials.
+$('adminToken').addEventListener('change', loadLatestJob);
 $('runBacktestBtn').addEventListener('click', async () => {
   $('backtestMsg').textContent = 'Starting…';
   $('runBacktestBtn').disabled = true;
   try {
-    const { data } = await adminApi('/api/admin/backtest-phase4', {
+    const instrument = $('backtestInstrument').value;
+    const { status, data } = await adminApi('/api/admin/backtest-phase4', {
       method: 'POST',
-      body: JSON.stringify({ years: Number($('backtestYears').value) }),
+      body: JSON.stringify({
+        years: Number($('backtestYears').value),
+        ...(instrument ? { instruments: [instrument] } : {}),
+      }),
     });
-    const job = data.job;
-    showBacktestJob(job);
-    if (['completed', 'failed', 'interrupted'].includes(job.status)) { $('runBacktestBtn').disabled = false; return; }
-    clearInterval(backtestPoll);
-    backtestPoll = setInterval(async () => {
-      try {
-        const { data: d } = await adminApi('/api/admin/backtest-phase4/' + job.id);
-        showBacktestJob(d.job);
-        if (['completed', 'failed', 'interrupted'].includes(d.job.status)) {
-          clearInterval(backtestPoll);
-          $('runBacktestBtn').disabled = false;
-        }
-      } catch (e) { $('backtestMsg').textContent = e.message; }
-    }, 5000);
+    if (status === 409 && data.job) {
+      // Duplicate tap: clear message + follow the job already running.
+      $('backtestMsg').textContent = data.error;
+      pollBacktestJob(data.job);
+      return;
+    }
+    pollBacktestJob(data.job);
   } catch (e) {
     $('backtestMsg').textContent = e.message;
     $('runBacktestBtn').disabled = false;
