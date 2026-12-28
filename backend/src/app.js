@@ -10,6 +10,8 @@ const { createStoreFromEnv } = require('./store');
 const { evaluateResolution } = require('./resolution');
 const { hashPassword, verifyPassword, newSessionToken, safeEqual } = require('./auth');
 const { formatSignal, formatResolution, sendTelegram } = require('./telegram');
+const { loadCalendar, newsConfig, protectionFor, calendarStatus, publicEvent } = require('./calendar');
+const { sessionsAt } = require('./sessions');
 
 // Frontend PWA lives in ../frontend relative to the repo root
 // (backend/src -> ../../frontend). FRONTEND_DIR overrides for other layouts.
@@ -60,6 +62,7 @@ function createApp({
   fetchCandlesImpl = null, fetchPriceImpl = null, // legacy test injection
   sendTelegramImpl = sendTelegram,
   instruments = null, marketData = null, env = process.env, nowFn = Date.now,
+  calendar = null,
 } = {}) {
   const registry = instruments || loadInstruments(env);
   const market = marketData || createMarketData({
@@ -70,6 +73,22 @@ function createApp({
   // unset -> JSON file with an ephemeral-storage warning.
   const db = store || createStoreFromEnv(env);
   const enabledInstruments = () => registry.filter(i => i.enabled);
+  // Phase 3: official-schedule calendar + news protection + sessions.
+  const calendarProvider = calendar || loadCalendar(env);
+  const newsCfg = newsConfig(env);
+
+  // Active signals inside a news window are flagged, never auto-closed:
+  // the pause stops NEW signals; it does not protect open positions.
+  function withNewsRisk(signal, now = nowFn()) {
+    if (!signal || signal.status !== 'active') return { ...publicSignal(signal), newsRisk: false };
+    const instrument = findInstrument(registry, signal.instrument || signal.symbol);
+    const protection = protectionFor(calendarProvider, instrument, now, newsCfg);
+    return {
+      ...publicSignal(signal),
+      newsRisk: protection.blocked,
+      newsRiskReason: protection.blocked ? protection.reason : null,
+    };
+  }
 
   function applyInstrumentOverrides() {
     const overrides = (db.data && db.data.instrumentOverrides) || {};
@@ -218,11 +237,40 @@ function createApp({
     const cooldownMs = Number(env.SIGNAL_COOLDOWN_HOURS || 4) * 3600 * 1000;
     const maxEntryAgeMs = Number(env.SIGNAL_MAX_ENTRY_AGE_MINUTES || 90) * 60000;
     await flushTelegramOutbox(now).catch(e => console.error('telegram outbox flush failed:', e.message));
+    const sessionState = sessionsAt(now); // recorded per scan run (Phase 3: record+display, no gate)
     // Phase 1: fetch per enabled instrument. One instrument failing
     // (provider error, budget, stale data) must not abort the whole scan.
     const fetched = [];
     for (const instrument of enabledInstruments()) {
       const symbol = displaySymbol(instrument);
+      // Phase 3 news protection: WAIT_FOR_NEWS is distinct from NO_TRADE.
+      // Checked before fetching (saves provider budget); recorded in
+      // scan_runs; no Telegram message (no spam). Active signals still
+      // resolve below and are flagged news-risk, not auto-closed.
+      const protection = protectionFor(calendarProvider, instrument, now, newsCfg);
+      if (protection.blocked) {
+        const wait = {
+          symbol, instrument: instrument.symbol, assetClass: instrument.assetClass,
+          direction: 'WAIT_FOR_NEWS', score: 0, confidence: 0,
+          reasons: [protection.reason],
+          entry: null, stopLoss: null, takeProfit1: null, takeProfit2: null,
+          validated: instrument.validated,
+          validationLabel: instrument.validated ? null : 'paper/unvalidated — Phase 4 backtest not done yet',
+          signalCreated: false, createdAt: new Date(now).toISOString(), indicators: {},
+          sourceCandleCloseTime: null, newsEvents: protection.events,
+          sessions: sessionState.active, sessionOverlaps: sessionState.overlaps,
+        };
+        await db.setLatest(symbol, wait);
+        await recordScanRun({
+          now, symbol, instrument, result: wait, decision: 'wait_for_news',
+          details: {
+            newsEvents: protection.events, killSwitchUntil: protection.killSwitchUntil || null,
+            sessions: sessionState.active, sessionOverlaps: sessionState.overlaps,
+          },
+        });
+        results.push(wait);
+        continue;
+      }
       let data;
       try {
         data = await market.getCandles(instrument, { now });
@@ -232,7 +280,7 @@ function createApp({
           skipped.push(entry);
           await recordScanRun({
             now, symbol, instrument, result: null,
-            decision: `skipped_${e.code}`, details: { reason: e.message },
+            decision: `skipped_${e.code}`, details: { reason: e.message, sessions: sessionState.active, sessionOverlaps: sessionState.overlaps },
           });
         } else {
           console.error('scan fetch failed', symbol, e.message);
@@ -250,7 +298,7 @@ function createApp({
           await db.setLatest(symbol, failed);
           await recordScanRun({
             now, symbol, instrument, result: failed,
-            decision: 'provider_error', details: { error: failed.error },
+            decision: 'provider_error', details: { error: failed.error, sessions: sessionState.active, sessionOverlaps: sessionState.overlaps },
           });
           results.push(failed);
         }
@@ -275,7 +323,7 @@ function createApp({
       } else {
         result = analyze({ symbol, instrument, candles: data.candles, higherCandles: data.higherCandles, now });
       }
-      result = { ...result, provider: data.provider, stale: Boolean(data.freshness.stale) };
+      result = { ...result, provider: data.provider, stale: Boolean(data.freshness.stale), sessions: sessionState.active, sessionOverlaps: sessionState.overlaps };
       let created = null;
       let decision = result.direction === 'NO_TRADE' ? 'no_trade' : null;
       let blockedReason = null;
@@ -347,11 +395,12 @@ function createApp({
           providerStatus: {
             twelvedataConfigured: market.providerStatus().twelvedata.configured,
           },
+          sessions: sessionState.active, sessionOverlaps: sessionState.overlaps,
         },
       });
       results.push({ ...result, signalCreated: Boolean(created), blockedReason });
     }
-    return { scannedAt: new Date(now).toISOString(), results, skipped, resolved: resolved.map(publicSignal) };
+    return { scannedAt: new Date(now).toISOString(), results, skipped, resolved: resolved.map(publicSignal), sessions: sessionState, calendar: calendarStatus(calendarProvider, newsCfg, now) };
   }
 
   function sendJson(res, code, obj, extraHeaders = {}) {
@@ -431,6 +480,8 @@ function createApp({
             ? 'enabled via Twelve Data (paper/unvalidated until Phase 4 backtests)'
             : 'disabled: TWELVEDATA_API_KEY not set in host env — crypto still works',
           telegramConfigured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
+          calendar: calendarStatus(calendarProvider, newsCfg, nowFn()),
+          sessions: sessionsAt(nowFn()),
           telegramOutbox: await db.telegramOutboxCounts().catch(() => null),
           schedulerMinutes: Number(env.SCAN_INTERVAL_MINUTES || 0),
           storage,
@@ -439,6 +490,22 @@ function createApp({
             : 'JSON file (ephemeral on Render free — set DATABASE_URL in host env for Postgres before charging users)',
           licensing: 'Twelve Data free tier is for own paper trading only — no redistribution/selling of signals until a paid display licence (Venture $149/mo) is in place.',
           disclaimer: 'Algorithm estimates probability from indicators. It cannot know the future. No guaranteed profit.',
+        });
+      }
+      if (p === '/api/calendar' && req.method === 'GET') {
+        const now = nowFn();
+        const days = Math.min(90, Math.max(1, Number(url.searchParams.get('days') || 14)));
+        return sendJson(res, 200, {
+          ...calendarStatus(calendarProvider, newsCfg, now),
+          events: calendarProvider.eventsBetween(now - 24 * 3600 * 1000, now + days * 24 * 3600 * 1000)
+            .map(e => publicEvent(e, newsCfg, now)),
+          note: 'Official release schedules only. forecast/actual are null at $0 (licensed data, never invented). WAIT_FOR_NEWS pauses new signals in the window; open signals are flagged, not auto-closed.',
+        });
+      }
+      if (p === '/api/sessions' && req.method === 'GET') {
+        return sendJson(res, 200, {
+          ...sessionsAt(nowFn()),
+          note: 'Session windows in local centre time, DST-correct via Intl timeZone. Recorded per scan for Phase 4 measurement; no session gate on signals yet (no invented edge).',
         });
       }
       if (p === '/api/instruments' && req.method === 'GET') {
@@ -453,7 +520,7 @@ function createApp({
         });
       }
       if (p === '/api/history' && req.method === 'GET') {
-        return sendJson(res, 200, { signals: [...db.data.signals].reverse().slice(0, 200).map(publicSignal) });
+        return sendJson(res, 200, { signals: [...db.data.signals].reverse().slice(0, 200).map(s => withNewsRisk(s)) });
       }
       const eventsMatch = p.match(/^\/api\/history\/([^/]+)\/events$/);
       if (eventsMatch && req.method === 'GET') {
@@ -481,7 +548,9 @@ function createApp({
         if (!user) return sendJson(res, 401, { error: 'Login required to see live signals. History and stats are public.' });
         return sendJson(res, 200, {
           latest: Object.values(db.data.latest),
-          active: db.data.signals.filter(s => s.status === 'active').map(publicSignal),
+          active: db.data.signals.filter(s => s.status === 'active').map(s => withNewsRisk(s)),
+          calendar: calendarStatus(calendarProvider, newsCfg, nowFn()),
+          sessions: sessionsAt(nowFn()),
         });
       }
       if (p === '/api/scan' && req.method === 'POST') {
@@ -533,7 +602,7 @@ function createApp({
 
   return {
     server, scan, resolveActive, init, flushTelegramOutbox,
-    store: db, instruments: registry, marketData: market,
+    store: db, instruments: registry, marketData: market, calendar: calendarProvider,
   };
 }
 
