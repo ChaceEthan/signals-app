@@ -141,6 +141,31 @@ function showBacktestJob(job) {
     + (job.staleWarning ? ` · ⚠️ ${job.staleWarning}` : '')
     + (job.error ? ` · ${job.error}` : '')
     + (job.storageWarning ? ` · ⚠️ ${job.storageWarning}` : '');
+  // Phase 4b variant table (partial while running, final with verdicts).
+  const variantRows = job.result && job.result.variants
+    ? job.result.variants.map(v => ({
+      id: v.id, name: v.name, tv: v.trainValidation, test: v.pooled.test, verdict: v.verdict,
+    }))
+    : (job.partial && job.partial.variants
+      ? Object.entries(job.partial.variants).map(([id, v]) => ({
+        id, name: v.name, tv: v.trainValidation, test: v.test, verdict: 'running…',
+      }))
+      : null);
+  if (variantRows && variantRows.length) {
+    const fmtS = s => (s && s.trades
+      ? `${s.trades} trades, exp ${s.expectancyR}R, CI95 [${s.ci95 ? `${s.ci95.low}, ${s.ci95.high}` : 'n/a'}]`
+      : '—');
+    $('backtest4bTable').innerHTML =
+      '<table><thead><tr><th>Variant</th><th>Train+Validation</th><th>Test (untouched)</th><th>Verdict</th></tr></thead><tbody>'
+      + variantRows.map(r => `<tr><td>${esc(r.id)} ${esc(r.name)}</td><td>${esc(fmtS(r.tv))}</td>`
+        + `<td>${esc(fmtS(r.test))}</td><td>${esc(r.verdict || '')}</td></tr>`).join('')
+      + '</tbody></table>'
+      + (job.result && job.result.selectedVariantId !== undefined
+        ? `<p class="muted">Selected on train+validation: ${esc(job.result.selectedVariantId || 'none')} · cache: ${esc(job.result.cache ? job.result.cache.summary : '')} · credits used: ${esc(job.creditsUsed ?? 0)}</p>`
+        : '');
+  } else {
+    $('backtest4bTable').innerHTML = '';
+  }
   if (job.reportMarkdown) {
     $('backtestReport').textContent = job.reportMarkdown;
     $('backtestReport').classList.remove('hidden');
@@ -166,21 +191,26 @@ $('testTelegramBtn').addEventListener('click', async () => {
     $('testTelegramBtn').disabled = false;
   }
 });
+function setBacktestButtons(disabled) {
+  $('runBacktestBtn').disabled = disabled;
+  $('runBacktest4bBtn').disabled = disabled;
+}
 function pollBacktestJob(job) {
   showBacktestJob(job);
   if (['completed', 'failed', 'interrupted'].includes(job.status)) {
-    $('runBacktestBtn').disabled = false;
+    setBacktestButtons(false);
     return;
   }
-  $('runBacktestBtn').disabled = true;
+  setBacktestButtons(true);
+  const kind = (job.params && job.params.kind) || 'phase4';
   clearInterval(backtestPoll);
   backtestPoll = setInterval(async () => {
     try {
-      const { data: d } = await adminApi('/api/admin/backtest-phase4/' + job.id);
+      const { data: d } = await adminApi(`/api/admin/backtest-${kind}/` + job.id);
       showBacktestJob(d.job);
       if (['completed', 'failed', 'interrupted'].includes(d.job.status)) {
         clearInterval(backtestPoll);
-        $('runBacktestBtn').disabled = false;
+        setBacktestButtons(false);
       }
     } catch (e) { $('backtestMsg').textContent = e.message; }
   }, 5000);
@@ -188,8 +218,13 @@ function pollBacktestJob(job) {
 async function loadLatestJob() {
   if (!$('adminToken').value) return;
   try {
-    const { data } = await adminApi('/api/admin/backtest-phase4');
-    const latest = (data.jobs || [])[0];
+    const [p4, p4b] = await Promise.all([
+      adminApi('/api/admin/backtest-phase4'),
+      adminApi('/api/admin/backtest-phase4b'),
+    ]);
+    const jobs = [...(p4.data.jobs || []), ...(p4b.data.jobs || [])]
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    const latest = jobs[0];
     if (!latest) { $('backtestMsg').textContent = 'No backtest job yet.'; return; }
     pollBacktestJob(latest); // shows partials/report; resumes polling if running
   } catch (e) { $('backtestMsg').textContent = e.message; }
@@ -197,12 +232,12 @@ async function loadLatestJob() {
 $('loadLatestJobBtn').addEventListener('click', loadLatestJob);
 // After a refresh, entering the token reloads the latest job's partials.
 $('adminToken').addEventListener('change', loadLatestJob);
-$('runBacktestBtn').addEventListener('click', async () => {
+async function startBacktest(kind) {
   $('backtestMsg').textContent = 'Starting…';
-  $('runBacktestBtn').disabled = true;
+  setBacktestButtons(true);
   try {
     const instrument = $('backtestInstrument').value;
-    const { status, data } = await adminApi('/api/admin/backtest-phase4', {
+    const { status, data } = await adminApi(`/api/admin/backtest-${kind}`, {
       method: 'POST',
       body: JSON.stringify({
         years: Number($('backtestYears').value),
@@ -218,6 +253,8 @@ $('runBacktestBtn').addEventListener('click', async () => {
     pollBacktestJob(data.job);
   } catch (e) {
     $('backtestMsg').textContent = e.message;
-    $('runBacktestBtn').disabled = false;
+    setBacktestButtons(false);
   }
-});
+}
+$('runBacktestBtn').addEventListener('click', () => startBacktest('phase4'));
+$('runBacktest4bBtn').addEventListener('click', () => startBacktest('phase4b'));

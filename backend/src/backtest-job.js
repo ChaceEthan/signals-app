@@ -22,6 +22,9 @@
  */
 const crypto = require('crypto');
 const { WAVE1, analyzeInstrumentAsync, portfolioFrom, gridSearch, buildMarkdownReport } = require('./backtest-report');
+const {
+  VARIANTS, PROMOTION_GATE, evaluateVariant, selectVariant, promotionVerdict, buildPhase4bMarkdown,
+} = require('./backtest4b');
 
 const HOUR = 3600000;
 // ~7,000 H1 bars/year for forex/metals (Sun evening–Fri evening week),
@@ -33,7 +36,19 @@ function estimatedCredits(years, instrumentCount) {
   return pagesPerInstrument * instrumentCount;
 }
 
-function validateParams(body = {}, registry) {
+// Phase 4b candle cache: identical history is fetched from Twelve Data
+// once, then served from Postgres (candle_cache) for repeat research runs.
+// Key = instrument + interval + range; an entry is fresh for
+// BACKTEST_CACHE_MAX_AGE_DAYS (default 7) unless forceRefresh is set.
+function candleCacheKey(symbol, years) {
+  return `${symbol}|1h|${years}y`;
+}
+function cacheEntryFresh(meta, nowMs, maxAgeMs) {
+  if (!meta || !meta.fetchedAt) return false;
+  return nowMs - Date.parse(meta.fetchedAt) <= maxAgeMs;
+}
+
+function validateParams(body = {}, registry, kind = 'phase4') {
   const years = body.years === undefined ? 3 : Number(body.years);
   if (!Number.isInteger(years) || years < 1 || years > 5) {
     return { error: 'years must be an integer between 1 and 5' };
@@ -53,8 +68,10 @@ function validateParams(body = {}, registry) {
   if (instruments.length !== symbols.length) return { error: 'instrument not found in registry' };
   return {
     params: {
+      kind: kind === 'phase4b' ? 'phase4b' : 'phase4',
       years, instruments: symbols,
       includeGrid: body.includeGrid === undefined ? true : Boolean(body.includeGrid),
+      forceRefresh: Boolean(body.forceRefresh),
     },
     instruments,
   };
@@ -76,6 +93,7 @@ function createBacktestJobRunner({
   // instead of looking stuck forever. Simulation is chunked/async, so it
   // heartbeats rather than needing a kill switch.
   const fetchTimeoutMs = Number(env.BACKTEST_FETCH_TIMEOUT_MS || 240000);
+  const cacheMaxAgeMs = Number(env.BACKTEST_CACHE_MAX_AGE_DAYS || 7) * 24 * HOUR;
   const log = (...a) => console.log('[backtest]', ...a);
 
   const fetchHistory = fetchHistoryImpl || (async (instrument, years, { onPage }) => {
@@ -95,8 +113,8 @@ function createBacktestJobRunner({
     return market && market.budget ? market.budget.status(nowFn()) : null;
   }
 
-  async function start(body = {}) {
-    const validated = validateParams(body, registry);
+  async function start(body = {}, kind = 'phase4') {
+    const validated = validateParams(body, registry, kind);
     if (validated.error) return { status: 400, body: { error: validated.error } };
     const { params, instruments } = validated;
     const existing = (await store.listBacktestJobs(5))
@@ -114,11 +132,30 @@ function createBacktestJobRunner({
       };
     }
 
-    const estimate = estimatedCredits(params.years, instruments.length);
+    // Candle-cache plan first: fresh cached instruments cost 0 credits and
+    // need no API key/budget. Only misses are estimated/charged.
+    let cacheMeta = [];
+    try { cacheMeta = await store.listCandleCacheMeta(); } catch { cacheMeta = []; }
+    const metaByKey = new Map(cacheMeta.map(m => [m.cacheKey, m]));
+    const cacheHits = [];
+    const cacheMisses = [];
+    for (const inst of instruments) {
+      const meta = metaByKey.get(candleCacheKey(inst.symbol, params.years));
+      if (!params.forceRefresh && cacheEntryFresh(meta, nowFn(), cacheMaxAgeMs)) cacheHits.push(inst.symbol);
+      else cacheMisses.push(inst.symbol);
+    }
+    const estimate = estimatedCredits(params.years, cacheMisses.length);
+    params.cachePlan = { hits: cacheHits, misses: cacheMisses };
     const nowIso = new Date(nowFn()).toISOString();
     const job = {
       id: crypto.randomUUID(), status: 'queued', params,
-      progress: { phase: 'queued', instrumentsDone: 0, instrumentsTotal: instruments.length, creditsEstimated: estimate },
+      progress: {
+        phase: 'queued', instrumentsDone: 0, instrumentsTotal: instruments.length,
+        creditsEstimated: estimate, cacheHits, cacheMisses,
+        detail: cacheHits.length
+          ? `candle cache: ${cacheHits.length} hit(s) (${cacheHits.join(', ')}), ${cacheMisses.length} to fetch (~${estimate} credits)`
+          : `candle cache: no fresh entries, fetching ${cacheMisses.length} instrument(s) (~${estimate} credits)`,
+      },
       partial: {}, result: null, reportMarkdown: null, error: null,
       creditsUsed: 0, createdAt: nowIso, updatedAt: nowIso, finishedAt: null,
     };
@@ -132,11 +169,12 @@ function createBacktestJobRunner({
       return { status: httpStatus, body: { error: reason, job: publicJob(job) } };
     };
 
-    if (!fetchHistoryImpl && !(market && market.twelvedata && market.twelvedata.configured)) {
+    if (cacheMisses.length && !fetchHistoryImpl
+      && !(market && market.twelvedata && market.twelvedata.configured)) {
       return fail('TWELVEDATA_API_KEY is not set in host env — backtest cannot fetch history. Set it in Render env only, never in chat/GitHub.', 503);
     }
     const budget = budgetStatus();
-    if (budget && estimate + reserve > budget.remainingToday) {
+    if (cacheMisses.length && budget && estimate + reserve > budget.remainingToday) {
       return fail(
         `Twelve Data budget insufficient today: backtest needs ~${estimate} credits + ${reserve} reserve for live scanning, `
         + `but only ${budget.remainingToday}/${budget.dailyCap} remain. Try again tomorrow (UTC) or fewer years/instruments.`,
@@ -156,7 +194,10 @@ function createBacktestJobRunner({
       } catch { /* store itself failing: nothing more we can record */ }
     }).finally(() => { if (runningJobId === job.id) runningJobId = null; });
 
-    return { status: 202, body: { job: publicJob(job), poll: `/api/admin/backtest-phase4/${job.id}` } };
+    return {
+      status: 202,
+      body: { job: publicJob(job), poll: `/api/admin/backtest-${params.kind}/${job.id}` },
+    };
   }
 
   async function run(job, instruments) {
@@ -177,7 +218,183 @@ function createBacktestJobRunner({
     const perInstrument = {};
     const tradesList = [];
     const dataBySymbol = {};
+    const cacheInfo = {}; // symbol -> 'hit' | 'miss' | 'refresh'
     let creditsUsed = 0;
+
+    // Cache-first history fetch shared by Phase 4 and 4b: a fresh Postgres
+    // candle_cache entry costs 0 Twelve Data credits; a miss fetches (paced,
+    // budget-shared, timeout-guarded) and stores the candles for next time.
+    async function fetchInstrumentCached(inst, base) {
+      const cacheKey = candleCacheKey(inst.symbol, years);
+      if (!job.params.forceRefresh) {
+        const cached = await store.getCandleCache(cacheKey).catch(() => null);
+        if (cached && cached.candles && cached.candles.length
+          && cacheEntryFresh(cached, nowFn(), cacheMaxAgeMs)) {
+          cacheInfo[inst.symbol] = 'hit';
+          await setProgress({
+            ...base, phase: 'fetching',
+            detail: `${inst.symbol}: candle cache HIT (${cached.bars} bars, fetched ${String(cached.fetchedAt).slice(0, 10)}) — 0 credits`,
+            cache: 'hit',
+          });
+          return { candles: cached.candles, creditsUsed: 0, cache: 'hit' };
+        }
+      }
+      await setProgress({ ...base, phase: 'fetching', detail: `fetching ${inst.symbol} history (page 1…)` });
+      const fetched = await withTimeout(fetchHistory(inst, years, {
+        onPage: async (info) => {
+          await setProgress({
+            ...base, phase: 'fetching',
+            detail: `fetching ${inst.symbol} page ${info.page} done (${info.barsTotal ?? info.bars} bars so far`
+              + `${info.oldest ? `, oldest ${info.oldest.slice(0, 10)}` : ''}); pacing before next page`,
+            fetchPage: info.page, barsSoFar: info.barsTotal ?? info.bars,
+          });
+        },
+      }), fetchTimeoutMs, inst.symbol);
+      cacheInfo[inst.symbol] = job.params.forceRefresh ? 'refresh' : 'miss';
+      try {
+        const candles = fetched.candles || [];
+        await store.putCandleCache({
+          cacheKey, symbol: inst.symbol, interval: '1h',
+          rangeLabel: `${years}y`, years, bars: candles.length,
+          rangeStart: candles.length ? new Date(candles[0].openTime).toISOString() : null,
+          rangeEnd: candles.length ? new Date(candles[candles.length - 1].openTime).toISOString() : null,
+          fetchedAt: new Date(nowFn()).toISOString(), candles,
+        });
+      } catch (e) {
+        // Cache write failure must not lose the run; it is reported in logs
+        // and the next run simply refetches.
+        log(`candle cache write failed for ${inst.symbol}: ${e.message}`);
+      }
+      return { ...fetched, cache: cacheInfo[inst.symbol] };
+    }
+
+    function cacheSummary(info) {
+      const hits = Object.entries(info).filter(([, v]) => v === 'hit').map(([k]) => k);
+      const misses = Object.entries(info).filter(([, v]) => v !== 'hit').map(([k]) => k);
+      return {
+        hits, misses,
+        summary: `${hits.length} hit(s)${hits.length ? ` (${hits.join(', ')})` : ''}, `
+          + `${misses.length} fetched${misses.length ? ` (${misses.join(', ')})` : ''}`
+          + (store.status && store.status().mode === 'json'
+            ? ' — JSON storage: cache is process-local only, empty after restart'
+            : ' — Postgres candle_cache'),
+      };
+    }
+
+    // Phase 4b: fetch/cache history once, then evaluate the pre-registered
+    // variants sequentially (shared per-bar signal cache across variants),
+    // persisting each variant result as it completes.
+    async function runPhase4b() {
+      for (let idx = 0; idx < instruments.length; idx++) {
+        const inst = instruments[idx];
+        const base = {
+          currentInstrument: inst.symbol,
+          instrumentsDone: idx, instrumentsTotal: instruments.length,
+          creditsEstimated: job.progress.creditsEstimated, creditsUsed,
+        };
+        try {
+          const fetched = await fetchInstrumentCached(inst, base);
+          creditsUsed += fetched.creditsUsed || 0;
+          dataBySymbol[inst.symbol] = fetched.candles;
+          await setProgress({
+            ...base, phase: 'fetching', instrumentsDone: idx + 1, creditsUsed,
+            detail: `${inst.symbol} data ready (${fetched.candles.length} bars, cache ${fetched.cache})`,
+          }, { creditsUsed, partial: { cache: cacheInfo } });
+        } catch (e) {
+          cacheInfo[inst.symbol] = 'failed';
+          await setProgress({
+            ...base, phase: 'fetching', instrumentsDone: idx + 1, creditsUsed,
+            detail: `${inst.symbol} fetch failed (recorded, continuing): ${e.message}`,
+            lastError: `${inst.symbol}: ${e.message}`,
+          }, { creditsUsed, partial: { cache: cacheInfo } });
+          if (e.code === 'budget_exceeded' || e.code === 'rate_limited') {
+            throw new Error(`Aborted at ${inst.symbol}: ${e.message} Cached/finished data is saved; rerun to continue from cache.`);
+          }
+        }
+      }
+
+      const signalCache = new Map();
+      const variantResults = [];
+      const partialVariants = {};
+      for (let vi = 0; vi < VARIANTS.length; vi++) {
+        const variant = VARIANTS[vi];
+        const base = {
+          instrumentsDone: instruments.length, instrumentsTotal: instruments.length,
+          creditsEstimated: job.progress.creditsEstimated, creditsUsed,
+          variant: variant.id, variantsDone: vi, variantsTotal: VARIANTS.length,
+        };
+        await setProgress({
+          ...base, phase: 'variants',
+          detail: `variant ${vi + 1}/${VARIANTS.length} ${variant.id} (${variant.name}) starting`,
+        });
+        let lastHeartbeatBar = 0;
+        const result = await evaluateVariant(variant, instruments, dataBySymbol, calendar, {
+          signalCache,
+          onProgress: (info) => {
+            if (info.done) {
+              setProgress({
+                ...base, phase: 'variants', currentInstrument: info.instrument,
+                detail: `variant ${variant.id} · ${info.instrument} done`,
+              }).catch(() => {});
+            } else if (info.bar - lastHeartbeatBar >= 4000) {
+              lastHeartbeatBar = info.bar;
+              setProgress({
+                ...base, phase: 'variants', currentInstrument: info.instrument,
+                detail: `variant ${variant.id} · ${info.instrument} — bar ${info.bar}/${info.bars}`,
+              }).catch(() => {});
+            }
+          },
+        });
+        variantResults.push(result);
+        partialVariants[variant.id] = {
+          name: result.name, candidate: result.candidate,
+          trainValidation: result.trainValidation, test: result.pooled.test,
+        };
+        await setProgress({
+          ...base, phase: 'variants', variantsDone: vi + 1,
+          detail: `variant ${variant.id} done: test ${result.pooled.test.trades} trades, `
+            + `exp ${result.pooled.test.expectancyR}R (train+validation exp ${result.trainValidation.expectancyR}R)`,
+        }, { partial: { cache: cacheInfo, variants: partialVariants }, creditsUsed });
+      }
+
+      const selectedVariantId = selectVariant(variantResults);
+      for (const result of variantResults) {
+        result.verdict = promotionVerdict(result, selectedVariantId);
+      }
+      const report = {
+        kind: 'phase4b',
+        generatedAt: new Date(nowFn()).toISOString(),
+        source: `Twelve Data free Basic, H1, ${years} years (candle cache first; own research only; key never left host env)`,
+        cache: cacheSummary(cacheInfo),
+        creditsUsed,
+        promotionGate: PROMOTION_GATE,
+        selectedVariantId,
+        variants: variantResults,
+        note: 'Live signal config NOT changed by this run. A PROMOTE verdict is a candidate for Isaac decision + paper trading, not proof of future profit.',
+      };
+      await store.updateBacktestJob(job.id, {
+        status: 'completed',
+        progress: {
+          phase: 'completed', instrumentsDone: instruments.length,
+          instrumentsTotal: instruments.length,
+          variantsDone: VARIANTS.length, variantsTotal: VARIANTS.length,
+          creditsEstimated: job.progress.creditsEstimated, creditsUsed,
+          heartbeatAt: new Date(nowFn()).toISOString(),
+          detail: `completed — selected on train+validation: ${selectedVariantId || 'none'}`,
+        },
+        partial: { cache: cacheInfo, variants: partialVariants },
+        result: report,
+        reportMarkdown: buildPhase4bMarkdown(report),
+        creditsUsed,
+        finishedAt: new Date(nowFn()).toISOString(),
+      });
+      log(`job ${job.id.slice(0, 8)} phase4b completed (credits ${creditsUsed}, selected ${selectedVariantId})`);
+      return report;
+    }
+
+    if (job.params.kind === 'phase4b') {
+      return runPhase4b();
+    }
 
     for (let idx = 0; idx < instruments.length; idx++) {
       const inst = instruments[idx];
@@ -186,19 +403,9 @@ function createBacktestJobRunner({
         instrumentsDone: idx, instrumentsTotal: instruments.length,
         creditsEstimated: job.progress.creditsEstimated, creditsUsed,
       };
-      await setProgress({ ...base, phase: 'fetching', detail: `fetching ${inst.symbol} history (page 1…)` });
       let fetched;
       try {
-        fetched = await withTimeout(fetchHistory(inst, years, {
-          onPage: async (info) => {
-            await setProgress({
-              ...base, phase: 'fetching',
-              detail: `fetching ${inst.symbol} page ${info.page} done (${info.barsTotal ?? info.bars} bars so far`
-                + `${info.oldest ? `, oldest ${info.oldest.slice(0, 10)}` : ''}); pacing before next page`,
-              fetchPage: info.page, barsSoFar: info.barsTotal ?? info.bars,
-            });
-          },
-        }), fetchTimeoutMs, inst.symbol);
+        fetched = await fetchInstrumentCached(inst, base);
       } catch (e) {
         // One instrument failing (budget exhausted mid-run, 429, provider
         // error) is recorded honestly; finished instruments stay saved.
@@ -273,6 +480,7 @@ function createBacktestJobRunner({
       portfolio: portfolioFrom(tradesList),
       grid,
       creditsUsed,
+      cache: cacheSummary(cacheInfo),
     };
     await store.updateBacktestJob(job.id, {
       status: 'completed',
@@ -355,4 +563,7 @@ function createBacktestJobRunner({
   };
 }
 
-module.exports = { createBacktestJobRunner, validateParams, estimatedCredits, WAVE1 };
+module.exports = {
+  createBacktestJobRunner, validateParams, estimatedCredits, WAVE1,
+  candleCacheKey, cacheEntryFresh,
+};

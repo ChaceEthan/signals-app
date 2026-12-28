@@ -71,6 +71,18 @@ function backtestJobFromRow(row) {
     finishedAt: iso(row.finished_at),
   };
 }
+function candleCacheFromRow(row, includeCandles = true) {
+  const entry = {
+    cacheKey: row.cache_key, symbol: row.symbol, interval: row.interval,
+    rangeLabel: row.range_label, years: Number(row.years), bars: Number(row.bars),
+    rangeStart: iso(row.range_start), rangeEnd: iso(row.range_end),
+    fetchedAt: iso(row.fetched_at),
+  };
+  if (includeCandles) {
+    entry.candles = typeof row.candles === 'string' ? JSON.parse(row.candles) : row.candles;
+  }
+  return entry;
+}
 function scanRunFromRow(row) {
   const details = typeof row.details === 'string' ? JSON.parse(row.details) : (row.details || {});
   return {
@@ -343,6 +355,32 @@ function createPostgresStore({
           job.error || null, job.creditsUsed || 0,
           job.updatedAt || new Date().toISOString(), job.finishedAt || null]);
     },
+    // Phase 4b candle cache: queried on demand, never bulk-loaded at init.
+    async onGetCandleCache(cacheKey) {
+      const p = await loadPool();
+      const result = await p.query('SELECT * FROM candle_cache WHERE cache_key = $1', [cacheKey]);
+      return result.rows.length ? candleCacheFromRow(result.rows[0]) : null;
+    },
+    async onPutCandleCache(entry) {
+      const p = await loadPool();
+      await p.query(
+        `INSERT INTO candle_cache (cache_key, symbol, interval, range_label, years,
+           bars, range_start, range_end, fetched_at, candles)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         ON CONFLICT (cache_key) DO UPDATE SET bars = EXCLUDED.bars,
+           range_start = EXCLUDED.range_start, range_end = EXCLUDED.range_end,
+           fetched_at = EXCLUDED.fetched_at, candles = EXCLUDED.candles`,
+        [entry.cacheKey, entry.symbol, entry.interval, entry.rangeLabel, entry.years,
+          entry.bars, entry.rangeStart, entry.rangeEnd, entry.fetchedAt,
+          JSON.stringify(entry.candles)]);
+    },
+    async onListCandleCacheMeta() {
+      const p = await loadPool();
+      const result = await p.query(
+        `SELECT cache_key, symbol, interval, range_label, years, bars,
+           range_start, range_end, fetched_at FROM candle_cache ORDER BY symbol`);
+      return result.rows.map(row => candleCacheFromRow(row, false));
+    },
     async onSetInstrumentOverride(symbol, enabled) {
       const p = await loadPool();
       await p.query(
@@ -355,4 +393,4 @@ function createPostgresStore({
   return createCoreStore({ mode: 'postgres', persistent: true, hooks, requireInit: true });
 }
 
-module.exports = { createPostgresStore, signalFromRow, eventFromRow, outboxFromRow, backtestJobFromRow };
+module.exports = { createPostgresStore, signalFromRow, eventFromRow, outboxFromRow, backtestJobFromRow, candleCacheFromRow };

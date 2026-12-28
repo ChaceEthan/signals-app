@@ -66,6 +66,7 @@ function assertCachePatch(patch) {
 
 function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) {
   let data = emptyData();
+  const candleCacheMemory = new Map(); // JSON mode only; Postgres uses hooks
   let initialized = !requireInit;
   let connected = mode === 'json';
   let seq = 0;
@@ -374,6 +375,30 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
     async listBacktestJobs(limit = 20) {
       assertReady();
       return [...data.backtestJobs].reverse().slice(0, limit).map(clone);
+    },
+
+    // Phase 4b candle cache. Postgres: durable rows in candle_cache,
+    // queried on demand (candles are NOT loaded into memory at startup).
+    // JSON/memory mode: process-local only — deliberately not written into
+    // the JSON file (tens of thousands of bars would bloat every persist),
+    // so the cache is empty after a restart and the job report says so.
+    async getCandleCache(cacheKey) {
+      assertReady();
+      if (hooks.onGetCandleCache) return hooks.onGetCandleCache(cacheKey);
+      const entry = candleCacheMemory.get(cacheKey);
+      return entry ? clone(entry) : null;
+    },
+    async putCandleCache(entry) {
+      assertReady();
+      const record = clone(entry);
+      if (hooks.onPutCandleCache) await hooks.onPutCandleCache(record);
+      else candleCacheMemory.set(record.cacheKey, record);
+      return { cacheKey: record.cacheKey, bars: record.bars, fetchedAt: record.fetchedAt };
+    },
+    async listCandleCacheMeta() {
+      assertReady();
+      if (hooks.onListCandleCacheMeta) return hooks.onListCandleCacheMeta();
+      return [...candleCacheMemory.values()].map(({ candles, ...meta }) => clone(meta));
     },
 
     async getInstrumentOverrides() {

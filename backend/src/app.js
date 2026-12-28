@@ -649,6 +649,28 @@ function createApp({
         const jobs = await db.listBacktestJobs(10);
         return sendJson(res, 200, { jobs: jobs.map(j => backtestJobs.publicJob(j)) });
       }
+      // Phase 4b variant research (pre-registered hypotheses, candle cache,
+      // promotion gate). Same admin gate; live config is never changed here.
+      if (p === '/api/admin/backtest-phase4b' && req.method === 'POST') {
+        if (!requireAdmin()) return;
+        const body = await readBody(req).catch(() => null);
+        if (body === null) return sendJson(res, 400, { error: 'Invalid JSON body.' });
+        const { status, body: out } = await backtestJobs.start(body, 'phase4b');
+        return sendJson(res, status, out);
+      }
+      const backtest4bMatch = p.match(/^\/api\/admin\/backtest-phase4b\/([^/]+)$/);
+      if (backtest4bMatch && req.method === 'GET') {
+        if (!requireAdmin()) return;
+        const job = await db.getBacktestJob(decodeURIComponent(backtest4bMatch[1]));
+        if (!job) return sendJson(res, 404, { error: 'Backtest job not found.' });
+        return sendJson(res, 200, { job: backtestJobs.publicJob(job) });
+      }
+      if (p === '/api/admin/backtest-phase4b' && req.method === 'GET') {
+        if (!requireAdmin()) return;
+        const jobs = (await db.listBacktestJobs(20))
+          .filter(j => j.params && j.params.kind === 'phase4b');
+        return sendJson(res, 200, { jobs: jobs.map(j => backtestJobs.publicJob(j)) });
+      }
       if ((p === '/api/auth/signup' || p === '/api/auth/login') && req.method === 'POST') {
         const limit = authRateLimited(req);
         if (limit.limited) {

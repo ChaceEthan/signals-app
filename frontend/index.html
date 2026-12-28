@@ -91,11 +91,14 @@
         <option value="NZD/USD">NZD/USD only (~5 credits)</option>
       </select>
       <button type="button" id="runBacktestBtn">Run Phase 4 backtest</button>
+      <button type="button" id="runBacktest4bBtn">Run Phase 4b variants</button>
       <button type="button" id="loadLatestJobBtn">Load latest job</button>
       <button type="button" id="testTelegramBtn">Test Telegram</button>
     </div>
+    <p class="muted">Phase 4b tests 8 pre-registered variants (H4/D1, ADX≥40, score≥6, London+NY, wider stop/trail, mean-reversion majors, gold-session) against the baseline, with a promotion gate defined before running. History is cached in Postgres after the first fetch, so repeat runs use ~0 credits. Live signals are <strong>not</strong> changed by a Phase 4b run.</p>
     <p id="telegramTestMsg" class="msg"></p>
     <p id="backtestMsg" class="msg"></p>
+    <div id="backtest4bTable"></div>
     <pre id="backtestReport" class="report hidden"></pre>
   </section>
 </main>

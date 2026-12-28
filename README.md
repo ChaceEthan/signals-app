@@ -325,6 +325,32 @@ Optional body: `{"years":1-5, "instruments":["EUR/USD","XAU/USD"],
 Optional env: `BACKTEST_BUDGET_RESERVE` (default 150),
 `BACKTEST_PACE_MS` (default 10000).
 
+## Phase 4b variants — run it in the app (admin)
+
+Phase 4 found no demonstrated forex edge for live v2 (majors all negative
+on the untouched test period; gold ≈breakeven). Phase 4b tests **8
+pre-registered variants** (baseline control + H4/D1, ADX≥40, score≥6,
+London+NY sessions, wider SL/trail, mean-reversion majors, gold-session)
+with selection on train+validation only and a promotion gate defined
+before running. Full methodology: `docs/BACKTEST_PHASE4B.md`. **Live
+signal config is not changed by a Phase 4b run.**
+
+**Exact steps for Isaac (after merge + Render redeploy):** same Admin card
+as Phase 4 → enter your `ADMIN_TOKEN` (only in that box) → leave 3 years +
+All 8 instruments → tap **Run Phase 4b variants** → keep the page open and
+watch variant progress/heartbeat; partial variant results appear in the
+table as each finishes (refresh-safe via **Load latest job**) → screenshot
+or copy the finished report back for the promote/reject decision.
+
+History is cached in Postgres (`candle_cache`) after the first fetch:
+first run ≈40 credits, repeat runs within
+`BACKTEST_CACHE_MAX_AGE_DAYS` (default 7) ≈0 credits. API equivalent:
+`POST /api/admin/backtest-phase4b` with `x-admin-token` header, body
+`{"years":3}` (optional `"forceRefresh":true` bypasses the cache), then
+poll `GET /api/admin/backtest-phase4b/<JOB_ID>`. If no variant passes the
+gate, live stays paper/unvalidated and majors should be considered for
+disabling from the Telegram channel.
+
 **Test Telegram:** in the same Admin card, tap **Test Telegram** to send
 one clearly-labelled test message (`🧪 TEST — Signals App connected.
 Paper trading only, this is not a signal.`) to `TELEGRAM_CHAT_ID` through
