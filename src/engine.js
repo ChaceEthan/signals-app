@@ -19,6 +19,17 @@
  *  - Initial stop = 2xATR (v1 swing-widened stops made risk unpredictable).
  */
 const { lastEma, rsi, macd, atr, adx, swingLevels } = require('./indicators');
+const { loadInstruments, findInstrument, toPips, estimatedRoundTripCost } = require('./instruments');
+
+// Registry lookup for callers that pass only a symbol (backtest, old tests).
+// Loaded once; the app passes its instrument explicitly.
+let registryCache = null;
+function instrumentForSymbol(symbol) {
+  if (!registryCache) {
+    try { registryCache = loadInstruments({}); } catch { registryCache = []; }
+  }
+  return findInstrument(registryCache, symbol);
+}
 
 const DEFAULTS = {
   threshold: 5, maxScore: 7,
@@ -42,19 +53,37 @@ function completed(candles, now = Date.now()) {
   return candles.filter(c => !c.closeTime || c.closeTime <= now);
 }
 
-function analyze({ symbol, candles, higherCandles = [], config = {}, now = Date.now() }) {
+function analyze({ symbol, candles, higherCandles = [], config = {}, now = Date.now(), instrument = null }) {
   const cfg = { ...DEFAULTS, ...config };
+  // Phase 2a: the same v2 logic runs per instrument. Forex/metals results
+  // are labelled paper/unvalidated — the parameters were backtested on
+  // crypto only and Phase 4 per-instrument backtests have not been done.
+  const inst = instrument || instrumentForSymbol(symbol);
+  const pricePrecision = inst ? Math.max(inst.precision, 2) : 6;
+  const roundPrice = n => round(n, inst && inst.assetClass === 'crypto' ? 6 : pricePrecision);
+  const validated = inst ? inst.validated : false;
   const base = {
     symbol, direction: 'NO_TRADE', score: 0, confidence: 0, reasons: [],
     entry: null, stopLoss: null, takeProfit1: null, takeProfit2: null,
     trailingStop: null, trailDistance: null, maxHoldHours: cfg.maxHoldHours,
     riskReward1: null, riskReward2: null, indicators: {},
     timeframe: '1h', createdAt: new Date(now).toISOString(),
+    instrument: inst ? inst.symbol : symbol,
+    assetClass: inst ? inst.assetClass : null,
+    validated,
+    validationLabel: validated
+      ? 'backtested (crypto v2, see README) — still not a guarantee'
+      : 'paper/unvalidated — Phase 4 backtest not done yet, do not trade real money on this',
+    // Distances: pips for forex/metals, % for crypto (both reported when known).
+    stopLossPips: null, takeProfit1Pips: null, takeProfit2Pips: null, trailPips: null,
+    stopLossPct: null, takeProfit1Pct: null, takeProfit2Pct: null,
+    estimatedRoundTripCost: null,
   };
   const done = completed(candles, now);
   const higherDone = completed(higherCandles, now);
   if (done.length < 80) {
-    return { ...base, reasons: ['Not enough completed 1h candle data yet (need at least 80) — no trade.'] };
+    return { ...base, reasons: ['Not enough completed 1h candle data yet (need at least 80) — no trade.',
+      ...(validated ? [] : [`${base.validationLabel}.`])] };
   }
   const closes = done.map(c => c.close);
   const entry = closes[closes.length - 1];
@@ -107,7 +136,7 @@ function analyze({ symbol, candles, higherCandles = [], config = {}, now = Date.
     ema20: round(emaFast), ema50: round(emaSlow), rsi: r === null ? null : round(r, 1),
     macdHistogram: m ? round(m.histogram) : null, atr: round(a),
     adx: adxValue === null ? null : round(adxValue, 1),
-    support: round(support), resistance: round(resistance), higherTrend,
+    support: roundPrice(support), resistance: roundPrice(resistance), higherTrend,
   };
 
   let direction = 'NO_TRADE';
@@ -123,7 +152,11 @@ function analyze({ symbol, candles, higherCandles = [], config = {}, now = Date.
     else if (!reasons.some(x => x.includes('NO TRADE'))) {
       reasons.push(`Confluence score ${score}/${cfg.maxScore} is below the ±${cfg.threshold} threshold — indicators do not agree enough. NO TRADE is the honest answer.`);
     }
-    return { ...base, score, confidence, reasons, entry: round(entry), indicators };
+    if (!validated) reasons.push(`${base.validationLabel}.`);
+    return {
+      ...base, score, confidence, reasons, entry: roundPrice(entry), indicators,
+      estimatedRoundTripCost: inst ? estimatedRoundTripCost(inst, entry) : null,
+    };
   }
 
   const dir = direction === 'BUY' ? 1 : -1;
@@ -131,14 +164,30 @@ function analyze({ symbol, candles, higherCandles = [], config = {}, now = Date.
   const stopLoss = entry - dir * risk;
   const tp1 = entry + dir * cfg.tp1R * risk;
   const tp2 = entry + dir * cfg.tp2R * risk;
-  reasons.push(`Initial stop loss is ${round(risk / entry * 100, 2)}% away (2xATR). It then trails ${cfg.trailAtrMultiplier}xATR behind the best price, so a winning trend can run past TP2; TP1/TP2 are reference milestones.`);
+  const cost = inst ? estimatedRoundTripCost(inst, entry) : null;
+  const slPips = toPips(inst, risk);
+  reasons.push(slPips !== null
+    ? `Initial stop loss is ${slPips} pips away (2xATR, ${round(risk / entry * 100, 3)}% of price). It then trails ${cfg.trailAtrMultiplier}xATR (${toPips(inst, cfg.trailAtrMultiplier * a)} pips) behind the best price, so a winning trend can run past TP2; TP1/TP2 are reference milestones.`
+    : `Initial stop loss is ${round(risk / entry * 100, 2)}% away (2xATR). It then trails ${cfg.trailAtrMultiplier}xATR behind the best price, so a winning trend can run past TP2; TP1/TP2 are reference milestones.`);
+  if (cost) {
+    reasons.push(`Estimated round-trip cost: ${cost.pips !== null ? `${cost.pips} pips / ` : ''}${cost.pct}% (${cost.basis}). Not deducted from live stats yet.`);
+  }
   reasons.push(`Time stop: if neither stop is hit within ${cfg.maxHoldHours}h the trade closes at market.`);
+  if (!validated) reasons.push(`${base.validationLabel}.`);
   return {
     ...base, direction, score, confidence, reasons,
-    entry: round(entry), stopLoss: round(stopLoss),
-    takeProfit1: round(tp1), takeProfit2: round(tp2),
-    trailingStop: round(stopLoss), trailDistance: round(cfg.trailAtrMultiplier * a),
+    entry: roundPrice(entry), stopLoss: roundPrice(stopLoss),
+    takeProfit1: roundPrice(tp1), takeProfit2: roundPrice(tp2),
+    trailingStop: roundPrice(stopLoss), trailDistance: round(cfg.trailAtrMultiplier * a, 8),
     riskReward1: cfg.tp1R, riskReward2: cfg.tp2R,
+    stopLossPips: slPips,
+    takeProfit1Pips: toPips(inst, cfg.tp1R * risk),
+    takeProfit2Pips: toPips(inst, cfg.tp2R * risk),
+    trailPips: toPips(inst, cfg.trailAtrMultiplier * a),
+    stopLossPct: round(risk / entry * 100, 3),
+    takeProfit1Pct: round(cfg.tp1R * risk / entry * 100, 3),
+    takeProfit2Pct: round(cfg.tp2R * risk / entry * 100, 3),
+    estimatedRoundTripCost: cost,
     indicators,
   };
 }

@@ -1,0 +1,125 @@
+'use strict';
+/**
+ * Twelve Data adapter (Phase 2a) — forex + metals H1 candles.
+ *
+ * The API key comes ONLY from the TWELVEDATA_API_KEY environment variable
+ * (set in Render env by Isaac himself). It is never in code, chat, or
+ * GitHub, and error messages never include the request URL (which carries
+ * the key). Without a key the provider reports configured:false and forex/
+ * metals are disabled with a clear status; crypto (Binance) still works.
+ *
+ * Free "Basic" tier (verified 2026-12-28, see GAP_ANALYSIS): 800 credits/day,
+ * 8 credits/minute, 1 credit per time_series request regardless of bars.
+ * We fetch H1 only (300 bars) and derive H4 locally, cache per UTC hour, and
+ * enforce a daily budget (default 700) + per-minute pacing in marketdata.js.
+ * Licensing: free tier = Isaac's own paper trading / track-record building
+ * only. Showing derived signals to other users needs a paid display licence
+ * (Venture from $149/mo; confirm Telegram coverage in writing first).
+ */
+const { MarketDataError, fetchWithTimeout } = require('./fetchutil');
+
+const BASE = 'https://api.twelvedata.com';
+const HOUR_MS = 3600000;
+
+/**
+ * Parse a Twelve Data time_series response into normalized candles
+ * (oldest first). Values arrive newest-first with string numbers and
+ * "YYYY-MM-DD HH:mm:ss" datetimes; we request timezone=UTC, so a naive
+ * datetime is read as UTC. Throws MarketDataError on an error payload.
+ */
+function parseTimeSeries(json) {
+  if (!json || typeof json !== 'object') {
+    throw new MarketDataError('Twelve Data: empty/invalid response', 'provider_error');
+  }
+  if (json.status === 'error' || (json.code && json.code !== 200)) {
+    const code = Number(json.code) || 0;
+    const err = new MarketDataError(
+      `Twelve Data error${code ? ` ${code}` : ''}: ${json.message || 'unknown error'}`,
+      code === 429 ? 'rate_limited' : 'provider_error');
+    err.providerCode = code;
+    throw err;
+  }
+  if (!Array.isArray(json.values)) {
+    throw new MarketDataError('Twelve Data: response has no values array', 'provider_error');
+  }
+  const candles = [];
+  for (const v of json.values) {
+    const openTime = parseDateTimeUtc(v.datetime);
+    if (!Number.isFinite(openTime)) continue;
+    candles.push({
+      openTime,
+      open: Number(v.open), high: Number(v.high), low: Number(v.low), close: Number(v.close),
+      volume: v.volume === undefined ? 0 : Number(v.volume),
+      closeTime: openTime + HOUR_MS - 1,
+    });
+  }
+  return candles.sort((a, b) => a.openTime - b.openTime);
+}
+
+function parseDateTimeUtc(value) {
+  if (typeof value !== 'string') return NaN;
+  // "2026-12-28 14:00:00" (UTC, as requested) or ISO with offset.
+  const iso = value.includes('T') ? value : value.replace(' ', 'T');
+  const withZone = /(Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : `${iso}Z`;
+  return Date.parse(withZone);
+}
+
+function createTwelveDataProvider({
+  apiKey = process.env.TWELVEDATA_API_KEY,
+  fetchImpl = fetch,
+  budget = null,   // RequestBudget from marketdata.js
+  cache = null,    // CandleCache from marketdata.js
+  timeoutMs = 10000,
+  nowFn = Date.now,
+  baseUrl = BASE,
+} = {}) {
+  const configured = Boolean(apiKey && String(apiKey).trim());
+
+  async function fetchHourlyCandles(instrument, { limit = 300, now = nowFn() } = {}) {
+    const symbol = instrument.providers.twelvedata;
+    if (!configured) {
+      throw new MarketDataError(
+        `${instrument.symbol}: Twelve Data not configured (TWELVEDATA_API_KEY not set in host env) — forex/metals disabled, crypto still works`,
+        'provider_not_configured');
+    }
+    const cacheKey = `twelvedata:${symbol}:1h:${limit}`;
+    if (cache) {
+      const cached = cache.get(cacheKey, now);
+      if (cached) return cached;
+    }
+    if (budget) await budget.acquire(); // daily cap + per-minute pacing + cooldown
+    const params = new URLSearchParams({
+      symbol, interval: '1h', outputsize: String(limit),
+      timezone: 'UTC', apikey: String(apiKey),
+    });
+    let res;
+    try {
+      res = await fetchWithTimeout(fetchImpl, `${baseUrl}/time_series?${params}`, {
+        headers: { accept: 'application/json' },
+      }, timeoutMs);
+    } catch (e) {
+      if (e.code === 'timeout') throw e;
+      // Never echo the URL (it contains the key) in an error.
+      throw new MarketDataError(`Twelve Data request failed for ${symbol}: ${e.message}`, 'provider_error');
+    }
+    let json = null;
+    try { json = await res.json(); } catch { /* handled below */ }
+    if (!res.ok || (json && json.status === 'error')) {
+      const code = (json && Number(json.code)) || res.status;
+      if (code === 429 && budget) {
+        const retryAfter = Number(res.headers && res.headers.get && res.headers.get('retry-after'));
+        budget.noteRateLimited(retryAfter > 0 ? retryAfter * 1000 : 60000);
+      }
+      throw new MarketDataError(
+        `Twelve Data error ${code} for ${symbol}: ${(json && json.message) || res.statusText || 'request failed'}`,
+        code === 429 ? 'rate_limited' : 'provider_error');
+    }
+    const candles = parseTimeSeries(json);
+    if (cache) cache.set(cacheKey, candles, now);
+    return candles;
+  }
+
+  return { name: 'twelvedata', configured, fetchHourlyCandles };
+}
+
+module.exports = { createTwelveDataProvider, parseTimeSeries, parseDateTimeUtc };

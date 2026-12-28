@@ -3,10 +3,11 @@
 // Default host is the public data mirror (works in regions where
 // api.binance.com is restricted). Override with BINANCE_BASE_URL.
 const BASE = (process.env.BINANCE_BASE_URL || 'https://data-api.binance.vision').replace(/\/$/, '');
+const { fetchWithTimeout } = require('./fetchutil');
 const INTERVAL_MS = { '15m': 900000, '1h': 3600000, '4h': 14400000, '1d': 86400000 };
 
-async function fetchJson(path, fetchImpl = fetch) {
-  const res = await fetchImpl(BASE + path, { headers: { accept: 'application/json' } });
+async function fetchJson(path, fetchImpl = fetch, timeoutMs = 10000) {
+  const res = await fetchWithTimeout(fetchImpl, BASE + path, { headers: { accept: 'application/json' } }, timeoutMs);
   if (!res.ok) throw new Error(`Binance ${path} -> HTTP ${res.status}`);
   return res.json();
 }
@@ -18,8 +19,8 @@ function parseKlines(rows) {
   }));
 }
 
-async function fetchCandles(symbol, interval = '1h', limit = 300, fetchImpl = fetch) {
-  const rows = await fetchJson(`/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=${interval}&limit=${limit}`, fetchImpl);
+async function fetchCandles(symbol, interval = '1h', limit = 300, fetchImpl = fetch, timeoutMs = 10000) {
+  const rows = await fetchJson(`/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=${interval}&limit=${limit}`, fetchImpl, timeoutMs);
   return parseKlines(rows);
 }
 
@@ -45,8 +46,8 @@ async function fetchCandlesRange(symbol, interval = '1h', days = 1095, fetchImpl
   return [...byTime.values()].sort((a, b) => a.openTime - b.openTime);
 }
 
-async function fetchPrice(symbol, fetchImpl = fetch) {
-  const d = await fetchJson(`/api/v3/ticker/price?symbol=${encodeURIComponent(symbol)}`, fetchImpl);
+async function fetchPrice(symbol, fetchImpl = fetch, timeoutMs = 10000) {
+  const d = await fetchJson(`/api/v3/ticker/price?symbol=${encodeURIComponent(symbol)}`, fetchImpl, timeoutMs);
   return Number(d.price);
 }
 

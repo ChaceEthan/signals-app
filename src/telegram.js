@@ -19,12 +19,22 @@ function formatSignal(sig) {
     `<b>${esc(sig.symbol)} — ${arrow}</b> (1h, ADX ${esc(sig.indicators?.adx ?? '-')})`,
     `Confluence score: ${esc(sig.score)}/7 (${esc(sig.confidence)}%) — estimate, not a guarantee`,
   ];
+  if (sig.validated === false) {
+    lines.push('🧪 <b>PAPER / UNVALIDATED</b> — forex/metals strategy not backtested yet (Phase 4 pending). Do not trade real money on this.');
+  }
   if (sig.direction !== 'NO_TRADE') {
     lines.push(
       `Entry: <b>${fmt(sig.entry)}</b>`,
       `TP1: ${fmt(sig.takeProfit1)} (${esc(sig.riskReward1)}R) · TP2: ${fmt(sig.takeProfit2)} (${esc(sig.riskReward2)}R) — milestones`,
       `Initial Stop Loss: ${fmt(sig.stopLoss)} (then trails behind best price)`,
     );
+    if (sig.stopLossPips !== null && sig.stopLossPips !== undefined) {
+      lines.push(`Distances: SL ${esc(sig.stopLossPips)} pips · TP1 ${esc(sig.takeProfit1Pips)} pips · TP2 ${esc(sig.takeProfit2Pips)} pips` +
+        (sig.estimatedRoundTripCost ? ` · est. round-trip cost ${esc(sig.estimatedRoundTripCost.pips)} pips (${esc(sig.estimatedRoundTripCost.pct)}%)` : ''));
+    } else if (sig.stopLossPct !== null && sig.stopLossPct !== undefined) {
+      lines.push(`Stop distance: ${esc(sig.stopLossPct)}%` +
+        (sig.estimatedRoundTripCost ? ` · est. round-trip cost ${esc(sig.estimatedRoundTripCost.pct)}%` : ''));
+    }
   }
   for (const r of (sig.reasons || []).slice(0, 5)) lines.push(`• ${esc(r)}`);
   lines.push('⚠️ Trading ifite risk. Nta nyungu yizewe. Risk only what you can afford to lose.');
