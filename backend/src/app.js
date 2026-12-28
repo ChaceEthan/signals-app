@@ -165,6 +165,46 @@ function createApp({
     return entry;
   }
 
+  // Admin Telegram connectivity test: ONE clearly-labelled message through
+  // the same outbox path as signals (auditable, retry recorded), so Isaac
+  // can verify bot + channel admin + env without waiting for a real signal.
+  // Rate-limited to 1 per 5 minutes (checked against recorded test entries,
+  // so it survives restarts) to prevent channel spam.
+  const TELEGRAM_TEST_TEXT = '🧪 TEST — Signals App connected. Paper trading only, this is not a signal.';
+  const TELEGRAM_TEST_MIN_INTERVAL_MS = 5 * 60000;
+  async function sendTelegramTest() {
+    const now = nowFn();
+    const lastTest = (db.data.telegramOutbox || [])
+      .filter(o => o.kind === 'test')
+      .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))[0];
+    const lastMs = lastTest ? Date.parse(lastTest.createdAt || '') : NaN;
+    if (Number.isFinite(lastMs) && now - lastMs < TELEGRAM_TEST_MIN_INTERVAL_MS) {
+      return {
+        status: 429,
+        retryAfterSeconds: Math.ceil((TELEGRAM_TEST_MIN_INTERVAL_MS - (now - lastMs)) / 1000),
+        body: { ok: false, sent: false, error: 'Telegram test rate limit: max 1 per 5 minutes.' },
+      };
+    }
+    const { entry } = await db.enqueueTelegram({
+      dedupeKey: `test:${crypto.randomUUID()}`, kind: 'test', signalId: null,
+      text: TELEGRAM_TEST_TEXT, now,
+    });
+    await flushTelegramOutbox(now);
+    const recorded = (db.data.telegramOutbox || []).find(o => o.id === entry.id) || entry;
+    if (recorded.status === 'sent') {
+      return { status: 200, body: { ok: true, sent: true, outboxId: recorded.id, sentAt: recorded.sentAt } };
+    }
+    // Failure (incl. not configured) is recorded in the outbox with
+    // Telegram's own description; the bot token is never included.
+    return {
+      status: 502,
+      body: {
+        ok: false, sent: false, outboxId: recorded.id, outboxStatus: recorded.status,
+        error: recorded.lastError || 'Telegram test failed (see outbox).',
+      },
+    };
+  }
+
   /**
    * Resolve active signals conservatively from completed candles
    * (src/resolution.js), appending an audit event per step. `fetchedBySymbol`
@@ -581,6 +621,13 @@ function createApp({
       if (p === '/api/scan' && req.method === 'POST') {
         if (!requireAdmin()) return;
         return sendJson(res, 200, await scan());
+      }
+      // Admin Telegram test (one labelled message, rate-limited).
+      if (p === '/api/admin/telegram-test' && req.method === 'POST') {
+        if (!requireAdmin()) return;
+        const { status, body, retryAfterSeconds } = await sendTelegramTest();
+        return sendJson(res, status, body,
+          retryAfterSeconds ? { 'retry-after': String(retryAfterSeconds) } : {});
       }
       // Phase 4 backtest on the server (key stays in host env).
       if (p === '/api/admin/backtest-phase4' && req.method === 'POST') {

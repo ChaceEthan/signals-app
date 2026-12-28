@@ -135,6 +135,22 @@ function showBacktestJob(job) {
     if (done) { $('backtestReport').textContent = 'Partial results so far:\n' + done; $('backtestReport').classList.remove('hidden'); }
   }
 }
+// Admin Telegram test: same token box; sends one labelled test message to
+// the channel via the server outbox (rate-limited server-side, 1/5 min).
+$('testTelegramBtn').addEventListener('click', async () => {
+  $('telegramTestMsg').textContent = 'Sending test…';
+  $('testTelegramBtn').disabled = true;
+  try {
+    const { data } = await adminApi('/api/admin/telegram-test', { method: 'POST', body: '{}' });
+    $('telegramTestMsg').textContent = data.sent
+      ? '✅ Test sent — check your Telegram channel.'
+      : ('❌ Not sent: ' + (data.error || 'unknown error'));
+  } catch (e) {
+    $('telegramTestMsg').textContent = '❌ ' + e.message;
+  } finally {
+    $('testTelegramBtn').disabled = false;
+  }
+});
 $('runBacktestBtn').addEventListener('click', async () => {
   $('backtestMsg').textContent = 'Starting…';
   $('runBacktestBtn').disabled = true;
