@@ -151,6 +151,21 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
       data.sessions = data.sessions.filter(s => s.tokenHash !== hash);
       await persist('onRemoveSession', () => { data.sessions = previous; }, hash);
     },
+    async updateUserPassword(userId, passwordHash) {
+      assertReady();
+      const user = data.users.find(u => u.id === userId);
+      if (!user) return null;
+      const previous = user.passwordHash;
+      user.passwordHash = passwordHash;
+      await persist('onUpdateUserPassword', () => { user.passwordHash = previous; }, userId, passwordHash);
+      return user;
+    },
+    async removeUserSessions(userId) {
+      assertReady();
+      const previous = data.sessions;
+      data.sessions = data.sessions.filter(s => s.userId !== userId);
+      await persist('onRemoveUserSessions', () => { data.sessions = previous; }, userId);
+    },
 
     async setLatest(symbol, result) {
       assertReady();
@@ -564,6 +579,7 @@ function createStore(file = process.env.DATA_FILE || path.join(__dirname, '..', 
   const persistHook = async () => { save(); };
   const hooks = {
     onAddUser: persistHook, onAddSession: persistHook, onRemoveSession: persistHook,
+    onUpdateUserPassword: persistHook, onRemoveUserSessions: persistHook,
     onSetLatest: persistHook, onCreateSignal: persistHook,
     onAppendSignalEvent: persistHook, onRecordScanRun: persistHook,
     onEnqueueTelegram: persistHook, onUpdateTelegram: persistHook,

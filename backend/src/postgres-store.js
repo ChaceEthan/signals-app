@@ -257,6 +257,14 @@ function createPostgresStore({
       const p = await loadPool();
       await p.query('DELETE FROM sessions WHERE token_hash = $1', [tokenHash]);
     },
+    async onUpdateUserPassword(userId, passwordHash) {
+      const p = await loadPool();
+      await p.query('UPDATE users SET password_hash = $2 WHERE id = $1', [userId, passwordHash]);
+    },
+    async onRemoveUserSessions(userId) {
+      const p = await loadPool();
+      await p.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
+    },
     async onSetLatest(symbol, result) {
       const p = await loadPool();
       await p.query(

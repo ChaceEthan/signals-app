@@ -5,9 +5,19 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const fmt = n => n === null || n === undefined ? '-' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 6 });
 
 async function api(path, opts = {}) {
-  const res = await fetch(path, { headers: { 'content-type': 'application/json' }, ...opts });
+  let res;
+  try {
+    res = await fetch(path, { credentials: 'same-origin', headers: { 'content-type': 'application/json' }, ...opts });
+  } catch {
+    throw new Error('Network error — the free server may be waking up (can take ~50 seconds). Wait, then tap again.');
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  if (!res.ok) {
+    const err = new Error(data.error || ('HTTP ' + res.status));
+    err.code = data.code || null;
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
 
@@ -85,17 +95,45 @@ async function refreshAuth() {
     $('loginSection').classList.remove('hidden');
     $('signalsSection').classList.add('hidden');
   }
+  return user;
 }
 
 async function auth(path) {
-  $('authMsg').textContent = '';
+  const isSignup = path.endsWith('signup');
+  const msg = $('authMsg');
+  const email = $('email').value.trim().toLowerCase();
+  const password = $('password').value;
+  if (!email || !password) { msg.style.color = ''; msg.textContent = 'Type your email and password first.'; return; }
+  if (password.length < 8) { msg.style.color = ''; msg.textContent = 'Password must be at least 8 characters.'; return; }
+  $('loginBtn').disabled = true;
+  $('signupBtn').disabled = true;
+  msg.style.color = '';
+  msg.textContent = isSignup ? 'Creating account…' : 'Logging in…';
   try {
-    await api(path, { method: 'POST', body: JSON.stringify({ email: $('email').value, password: $('password').value }) });
-    await refreshAuth();
-  } catch (e) { $('authMsg').textContent = e.message; }
+    const data = await api(path, { method: 'POST', body: JSON.stringify({ email, password }) });
+    const user = await refreshAuth();
+    if (user) {
+      msg.style.color = '#4ade80';
+      msg.textContent = (data.message || 'Logged in.') + ' Welcome, ' + user.email + ' — live signals are below.';
+    } else {
+      // Server accepted, but the session cookie did not stick (in-app
+      // webview / blocked cookies). Say so instead of failing silently.
+      msg.style.color = '';
+      msg.textContent = (isSignup ? 'Account created, but ' : 'Login accepted, but ')
+        + 'this browser did not keep the login cookie. Open signals-app-ww2o.onrender.com directly in Chrome (not inside another app), then tap Login.';
+    }
+  } catch (e) {
+    msg.style.color = '';
+    msg.textContent = e.message;
+  } finally {
+    $('loginBtn').disabled = false;
+    $('signupBtn').disabled = false;
+  }
 }
 $('authForm').addEventListener('submit', e => { e.preventDefault(); auth('/api/auth/login'); });
 $('signupBtn').addEventListener('click', () => auth('/api/auth/signup'));
+const showPw = $('showPassword');
+if (showPw) showPw.addEventListener('change', () => { $('password').type = showPw.checked ? 'text' : 'password'; });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 async function loadCalendar() {
@@ -416,9 +454,26 @@ if (notifyBox) notifyBox.addEventListener('change', async () => {
 const pubBtn = $('publishingBtn');
 if (pubBtn) pubBtn.onclick = async () => {
   try {
-    const r = await adminApi('/api/admin/publishing');
+    const { data: r } = await adminApi('/api/admin/publishing');
     $('backtestMsg').textContent = 'Telegram: ' + r.telegramInstruments.join(', ')
       + ' · ' + Object.entries(r.modes).map(([k, v]) => k + ': ' + v).join(' · ')
       + ' · ' + r.note;
   } catch (e) { $('backtestMsg').textContent = e.message; }
+};
+const resetBtn = $('resetPasswordBtn');
+if (resetBtn) resetBtn.onclick = async () => {
+  const msg = $('resetMsg');
+  if (!$('adminToken').value) { msg.style.color = ''; msg.textContent = 'Enter your ADMIN_TOKEN in the Admin card first.'; return; }
+  msg.style.color = '';
+  msg.textContent = 'Resetting password…';
+  try {
+    const { data } = await adminApi('/api/admin/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ email: $('resetEmail').value.trim().toLowerCase(), newPassword: $('resetPassword').value }),
+    });
+    msg.style.color = '#4ade80';
+    msg.textContent = data.message + ' Scroll up and tap Login.';
+    $('email').value = $('resetEmail').value.trim().toLowerCase();
+    $('password').value = '';
+  } catch (e) { msg.style.color = ''; msg.textContent = e.message; }
 };
