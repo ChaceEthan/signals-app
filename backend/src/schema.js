@@ -147,6 +147,24 @@ CREATE TABLE IF NOT EXISTS backtest_jobs (
 );
 CREATE INDEX IF NOT EXISTS backtest_jobs_created_idx ON backtest_jobs(created_at DESC);
 
+-- Phase 4b candle cache (additive). Historical H1 candles fetched once from
+-- Twelve Data are stored here so repeated variant/research runs do not burn
+-- API credits refetching identical history. Research data only (own paper
+-- trading/backtesting under the free tier); never redistributed.
+CREATE TABLE IF NOT EXISTS candle_cache (
+  cache_key TEXT PRIMARY KEY,
+  symbol TEXT NOT NULL,
+  interval TEXT NOT NULL,
+  range_label TEXT NOT NULL,
+  years INTEGER NOT NULL,
+  bars INTEGER NOT NULL,
+  range_start TIMESTAMPTZ,
+  range_end TIMESTAMPTZ,
+  fetched_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  candles JSONB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS candle_cache_symbol_idx ON candle_cache(symbol, interval);
+
 CREATE OR REPLACE FUNCTION signals_reject_creation_update() RETURNS trigger AS $$
 BEGIN
   IF NEW.creation IS DISTINCT FROM OLD.creation
@@ -195,6 +213,7 @@ CREATE TRIGGER signal_events_no_delete
 const TABLES = [
   'users', 'sessions', 'signals', 'signal_events', 'scan_runs',
   'telegram_outbox', 'instrument_overrides', 'latest_results', 'backtest_jobs',
+  'candle_cache',
 ];
 
 module.exports = { MIGRATION_SQL, TABLES };

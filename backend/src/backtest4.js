@@ -30,16 +30,24 @@ const HOUR = 3600000;
 // can be positive; assuming always-adverse is the honest direction.
 const SWAP_PIPS_PER_NIGHT = { forex: 0.5, metal: 1.0, crypto: 0 };
 
-function deriveH4(candles) {
+function deriveBars(candles, hours, minCount = hours) {
+  const span = hours * HOUR;
   const buckets = new Map();
   for (const c of candles) {
-    const start = Math.floor(c.openTime / (4 * HOUR)) * 4 * HOUR;
+    const start = Math.floor(c.openTime / span) * span;
     const b = buckets.get(start);
-    if (!b) buckets.set(start, { openTime: start, open: c.open, high: c.high, low: c.low, close: c.close, closeTime: start + 4 * HOUR - 1, count: 1 });
+    if (!b) buckets.set(start, { openTime: start, open: c.open, high: c.high, low: c.low, close: c.close, closeTime: start + span - 1, count: 1 });
     else { b.high = Math.max(b.high, c.high); b.low = Math.min(b.low, c.low); b.close = c.close; b.count++; }
   }
-  // Only full 4-candle buckets are trustworthy H4 candles.
-  return [...buckets.values()].filter(b => b.count === 4).sort((a, b) => a.openTime - b.openTime);
+  // Only sufficiently-full buckets are trustworthy higher-timeframe candles
+  // (H4: all 4 H1 bars; D1: >=16 of ~24, forex days vary around weekends/
+  // holidays, and a still-forming day is excluded by the closeTime check
+  // in the simulation loop, never by peeking at its close).
+  return [...buckets.values()].filter(b => b.count >= minCount).sort((a, b) => a.openTime - b.openTime);
+}
+
+function deriveH4(candles) {
+  return deriveBars(candles, 4, 4);
 }
 
 function splitTimes(candles) {
@@ -72,32 +80,74 @@ function costR(instrument, entry, risk, nights, multiplier = 1) {
 }
 
 /**
- * Simulate one instrument. options: {config, calendar (provider|null),
- * cooldownHours, costMultiplier}. Returns trades with period labels.
+ * Simulate one instrument on H1 execution candles. options:
+ *  - config: engine config overrides (threshold/adx/ATR multipliers/…)
+ *  - calendar: Phase 3 provider|null (news windows block entries)
+ *  - cooldownHours, costMultiplier
+ *  - timeframeHours: 1 (default, H1 signal + H4 trend, live behaviour) or
+ *    4 (Phase 4b: H4 signal bars derived from H1 + D1 trend; a signal is
+ *    only evaluated at an H4 close, entry still next H1 open)
+ *  - sessionGate: array of session names; entries only while one is active
+ *  - signalGate(sig): extra stricter filter on a baseline signal (Phase 4b
+ *    ADX>=40 / score>=6 variants — equivalent to raising the engine
+ *    threshold because they only ever reject baseline signals)
+ *  - signalFn({instrument, candles, higherCandles, config, now}): custom
+ *    signal source (Phase 4b mean-reversion) returning the same shape as
+ *    engine.analyze(); exits/costs/cooldown stay identical for all variants
+ *  - signalCache (Map) + signalCacheKey: reuse deterministic per-bar signal
+ *    results across variants that share timeframe/ATR parameters, so a
+ *    variant run on Render free does not re-run analyze() ~20k times per
+ *    instrument per variant. Caller owns key correctness.
+ * Returns trades with period labels.
  */
 function* simulateInstrumentGen(instrument, candles, options = {}) {
   const config = options.config || {};
   const cfg = { ...DEFAULTS, ...config };
   const cooldownMs = (options.cooldownHours ?? 4) * HOUR;
-  const higher = deriveH4(candles);
+  const timeframeHours = options.timeframeHours || 1;
+  const signalBars = timeframeHours === 1 ? candles : deriveBars(candles, timeframeHours, timeframeHours);
+  const higher = timeframeHours === 1 ? deriveH4(candles) : deriveBars(candles, 24, 16);
   const splits = splitTimes(candles);
   const trades = [];
-  let openUntilIdx = -1, lastSignalTime = -Infinity, higherIdx = -1, newsBlocked = 0;
+  let openUntilIdx = -1, lastSignalTime = -Infinity, higherIdx = -1, signalIdx = -1;
+  let newsBlocked = 0, sessionBlocked = 0, gateBlocked = 0;
   const newsCfg = newsConfig({});
   for (let i = 300; i < candles.length - 1; i++) {
     // Chunk boundary: the async wrapper yields to the event loop here so a
     // long simulation on Render free never blocks API/polling for minutes.
     if (i % 250 === 0) yield i;
     while (higherIdx + 1 < higher.length && higher[higherIdx + 1].closeTime <= candles[i].closeTime) higherIdx++;
+    while (signalIdx + 1 < signalBars.length && signalBars[signalIdx + 1].closeTime <= candles[i].closeTime) signalIdx++;
     if (i <= openUntilIdx) continue;
     if (candles[i].closeTime - lastSignalTime < cooldownMs) continue;
-    const sig = analyze({
-      symbol: instrument.symbol, instrument,
-      candles: candles.slice(Math.max(0, i - 999), i + 1),
-      higherCandles: higher.slice(Math.max(0, higherIdx - 499), higherIdx + 1),
-      config, now: candles[i].closeTime + 1,
-    });
+    // Higher-timeframe signals exist only at that timeframe's close.
+    if (timeframeHours !== 1
+      && (signalIdx < 0 || signalBars[signalIdx].closeTime !== candles[i].closeTime)) continue;
+    const cacheKey = options.signalCache ? `${options.signalCacheKey || ''}|${i}` : null;
+    let sig = cacheKey ? options.signalCache.get(cacheKey) : undefined;
+    if (!sig) {
+      const signalSlice = timeframeHours === 1
+        ? candles.slice(Math.max(0, i - 999), i + 1)
+        : signalBars.slice(Math.max(0, signalIdx - 999), signalIdx + 1);
+      const higherSlice = higher.slice(Math.max(0, higherIdx - 499), higherIdx + 1);
+      sig = options.signalFn
+        ? options.signalFn({
+          instrument, candles: signalSlice, higherCandles: higherSlice,
+          config, now: candles[i].closeTime + 1,
+        })
+        : analyze({
+          symbol: instrument.symbol, instrument,
+          candles: signalSlice, higherCandles: higherSlice,
+          config, now: candles[i].closeTime + 1,
+        });
+      if (cacheKey) options.signalCache.set(cacheKey, sig);
+    }
     if (sig.direction === 'NO_TRADE') continue;
+    if (options.signalGate && !options.signalGate(sig)) { gateBlocked++; continue; }
+    if (options.sessionGate && options.sessionGate.length) {
+      const active = sessionsAt(candles[i].closeTime).sessions.filter(s => s.active).map(s => s.name);
+      if (!active.some(name => options.sessionGate.includes(name))) { sessionBlocked++; continue; }
+    }
     if (options.calendar) {
       const p = protectionFor(options.calendar, instrument, candles[i].closeTime, newsCfg);
       if (p.blocked) { newsBlocked++; continue; }
@@ -141,7 +191,7 @@ function* simulateInstrumentGen(instrument, candles, options = {}) {
     });
     openUntilIdx = exitIdx;
   }
-  return { trades, splits, newsBlocked };
+  return { trades, splits, newsBlocked, sessionBlocked, gateBlocked };
 }
 
 function simulateInstrument(instrument, candles, options = {}) {
@@ -173,7 +223,7 @@ function mulberry32(seed) {
   };
 }
 
-function bootstrapCI(values, iterations = 2000, seed = 42) {
+function bootstrapCI(values, iterations = 2000, seed = 42, alpha = 0.05) {
   if (values.length < 5) return null;
   const rnd = mulberry32(seed);
   const means = [];
@@ -183,7 +233,9 @@ function bootstrapCI(values, iterations = 2000, seed = 42) {
     means.push(s / values.length);
   }
   means.sort((a, b) => a - b);
-  return { low: round3(means[Math.floor(0.025 * iterations)]), high: round3(means[Math.floor(0.975 * iterations)]) };
+  const lo = Math.min(iterations - 1, Math.floor((alpha / 2) * iterations));
+  const hi = Math.min(iterations - 1, Math.floor((1 - alpha / 2) * iterations));
+  return { low: round3(means[lo]), high: round3(means[hi]) };
 }
 const round3 = n => Math.round(n * 1000) / 1000;
 const round2 = n => Math.round(n * 100) / 100;
@@ -234,6 +286,6 @@ for (const threshold of [5, 6]) for (const adxMinimum of [25, 30, 35]) for (cons
 }
 
 module.exports = {
-  deriveH4, splitTimes, periodOf, rolloverNights, costR, simulateInstrument, simulateInstrumentAsync,
+  deriveH4, deriveBars, splitTimes, periodOf, rolloverNights, costR, simulateInstrument, simulateInstrumentAsync,
   summarize, breakdown, verdict, bootstrapCI, CONFIG_GRID, SWAP_PIPS_PER_NIGHT,
 };
