@@ -354,26 +354,33 @@ all 7 variants were REJECTED by the promotion gate** (V1 H4/D1 test
 -0.008R; the rest negative). No variant was promoted; live config is
 unchanged and the same test period must not be re-tuned against.
 
-## Paper-trading focus: gold + crypto (majors research-only)
+## Paper-trading focus: crypto to Telegram (gold + majors app-only)
 
-Isaac's decision after Phase 4/4b: **Paper trading focus: Gold + Crypto.
-Forex majors: research only, no edge found in Phase 4/4b, not sent to
-Telegram.**
+Isaac's decision after Phase 4/4b and the Phase 5A licensing audit:
+**Paper trading focus: Crypto signals to Telegram. Gold + forex majors:
+app-only research/paper (data licensing + no proven edge), not sent to
+Telegram.** Gold/majors data comes from Twelve Data's free tier, which
+does not license redistribution to a public channel.
 
 - Telegram allowlist `TELEGRAM_INSTRUMENTS` defaults to
-  `XAU/USD,BTCUSDT,ETHUSDT,SOLUSDT` (`BTC/USD`-style aliases accepted;
-  set it in Render env to change). Only allowlisted signal/resolution
-  messages are sent, always labelled PAPER / UNVALIDATED.
-- Majors still scan and are recorded in the app/history as research
-  (honest forward record, losses included), but their Telegram messages
-  are suppressed and recorded in the outbox with status `suppressed`,
-  reason `telegram_allowlist` — never silently dropped. Existing active
-  majors signals stay in history and resolve honestly in-app.
+  `BTCUSDT,ETHUSDT,SOLUSDT` (`BTC/USD`-style aliases accepted).
+  Only allowlisted signal/resolution messages are sent, always
+  labelled PAPER / UNVALIDATED. **Licensing warning:** overriding
+  this in Render env to add `XAU/USD` or forex majors sends Twelve
+  Data free-tier-derived signals to Telegram, which the free tier
+  does not license — only do so with a data licence that explicitly
+  permits redistribution.
+- Gold + majors still scan and are recorded in the app/history as
+  app-only research/paper (honest forward record, losses included),
+  but their Telegram messages are suppressed and recorded in the
+  outbox with status `suppressed`, reason `telegram_allowlist` —
+  never silently dropped. Existing active gold/majors signals stay
+  in history and resolve honestly in-app.
 - Paper-trading clock: `PAPER_TRADING_START_DATE` (default 2026-12-28);
   `/api/status` + `/api/stats` + the app show days elapsed, the 60-90 day
-  review window, gold+crypto resolved count, and stats split
-  gold / crypto / majors-research. Review after 60-90 days AND a
-  meaningful resolved sample. No selling signals before forward
+  review window, crypto resolved count, and stats split
+  crypto-telegram / gold-app / majors-research. Review after 60-90 days
+  AND a meaningful resolved sample. No selling signals before forward
   evidence + data licence + legal review.
 
 **Test Telegram:** in the same Admin card, tap **Test Telegram** to send

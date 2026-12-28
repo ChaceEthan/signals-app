@@ -142,7 +142,7 @@ function createApp({
         const sig = (db.data.signals || []).find(x => x.id === entry.signalId);
         if (sig && !telegramAllowed(sig, env)) {
           results.push(await db.markTelegramSuppressed(entry.id,
-            `telegram_allowlist: ${sig.symbol} is research-only (paper focus gold+crypto; no edge in Phase 4/4b), not sent to Telegram`,
+            `telegram_allowlist: ${sig.symbol} is app-only research/paper (crypto-only Telegram; Twelve Data licensing + no proven edge in Phase 4/4b), not sent to Telegram`,
             now));
           continue;
         }
@@ -190,7 +190,7 @@ function createApp({
       // dropped. Existing active majors still resolve honestly in-app.
       if (entry.status === 'pending') {
         return db.markTelegramSuppressed(entry.id,
-          `telegram_allowlist: ${signal.symbol} is research-only (paper focus gold+crypto; no edge in Phase 4/4b), not sent to Telegram`,
+          `telegram_allowlist: ${signal.symbol} is app-only research/paper (crypto-only Telegram; Twelve Data licensing + no proven edge in Phase 4/4b), not sent to Telegram`,
           nowFn());
       }
       return entry;
@@ -340,7 +340,7 @@ function createApp({
           reasons: [protection.reason],
           entry: null, stopLoss: null, takeProfit1: null, takeProfit2: null,
           validated: instrument.validated,
-          validationLabel: instrument.validated ? null : 'paper/unvalidated — Phase 4/4b found no edge on forex majors; gold+crypto paper focus only',
+          validationLabel: instrument.validated ? null : 'paper/unvalidated — app-only research/paper; crypto-only Telegram (data licensing + no proven edge)',
           signalCreated: false, createdAt: new Date(now).toISOString(), indicators: {},
           sourceCandleCloseTime: null, newsEvents: protection.events,
           sessions: sessionState.active, sessionOverlaps: sessionState.overlaps,
@@ -375,7 +375,7 @@ function createApp({
             reasons: [`Market data unavailable (${e.code || 'error'}): ${e.message} — NO TRADE.`],
             entry: null, stopLoss: null, takeProfit1: null, takeProfit2: null,
             validated: instrument.validated,
-            validationLabel: instrument.validated ? null : 'paper/unvalidated — Phase 4/4b found no edge on forex majors; gold+crypto paper focus only',
+            validationLabel: instrument.validated ? null : 'paper/unvalidated — app-only research/paper; crypto-only Telegram (data licensing + no proven edge)',
             error: e.code || 'provider_error', signalCreated: false,
             createdAt: new Date(now).toISOString(), indicators: {},
             sourceCandleCloseTime: null,
@@ -558,11 +558,11 @@ function createApp({
           instruments: enabled.map(i => i.symbol),
           instrumentsDefined: registry.length,
           instrumentsEnabled: enabled.length,
-          engine: 'v2: 1h confluence >=5/7 + ADX>=30 + 4h trend, trailing stop 4xATR (paper/unvalidated; Phase 4/4b: no forex edge, gold+crypto paper focus)',
+          engine: 'v2: 1h confluence >=5/7 + ADX>=30 + 4h trend, trailing stop 4xATR (paper/unvalidated; crypto-only Telegram, gold+majors app-only)',
           providers,
           twelvedataConfigured: providers.twelvedata.configured,
           forexMetals: providers.twelvedata.configured
-            ? 'enabled via Twelve Data (majors research-only after Phase 4/4b; gold paper focus)'
+            ? 'enabled via Twelve Data (gold+majors app-only research/paper; not sent to Telegram — licensing + no proven edge)'
             : 'disabled: TWELVEDATA_API_KEY not set in host env — crypto still works',
           telegramConfigured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
           telegramInstruments: telegramAllowlist(env),

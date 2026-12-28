@@ -7,18 +7,21 @@
  * variant rejected by the promotion gate). Gold was ~breakeven
  * (+0.024R, inconclusive) and crypto had a small positive out-of-sample
  * expectancy in earlier testing. So:
- *  - Telegram receives GOLD + CRYPTO paper signals only (allowlist).
- *  - Forex majors keep scanning and are recorded in the app as
- *    research-only (honest forward record), but are never sent to
- *    Telegram; suppressed messages are recorded in the outbox/audit
- *    with reason telegram_allowlist, never silently dropped.
+ *  - Telegram receives CRYPTO paper signals only (allowlist).
+ *  - Gold and forex majors keep scanning and are recorded in the app
+ *    as app-only research/paper (honest forward record), but are never
+ *    sent to the public Telegram channel: gold/majors data comes from
+ *    Twelve Data's free tier, which does not license redistribution,
+ *    and Phase 4/4b found no proven edge. Suppressed messages are
+ *    recorded in the outbox/audit with reason telegram_allowlist,
+ *    never silently dropped.
  *  - A 60-90 day paper-trading clock runs from 2026-12-28; the review
- *    needs a meaningful resolved sample of gold+crypto before any
- *    commercial decision. No selling signals before that + licensing.
+ *    needs a meaningful resolved sample before any commercial
+ *    decision. No selling signals before that + licensing.
  */
-const DEFAULT_TELEGRAM_INSTRUMENTS = ['XAU/USD', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT'];
+const DEFAULT_TELEGRAM_INSTRUMENTS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'];
 const PAPER_TRADING_START = '2026-12-28';
-const BANNER = 'Paper trading focus: Gold + Crypto. Forex majors: research only, no edge found in Phase 4/4b, not sent to Telegram.';
+const BANNER = 'Paper trading focus: Crypto signals to Telegram. Gold + forex majors: app-only research/paper (data licensing + no proven edge), not sent to Telegram.';
 
 // Accept display symbols (BTCUSDT), registry symbols (BTC/USD) and
 // case/space variations interchangeably.
@@ -82,11 +85,14 @@ function statsSplit(signals) {
   const groups = { gold: [], crypto: [], majorsResearch: [] };
   for (const s of signals || []) groups[categoryOf(s)].push(s);
   return {
+    cryptoTelegram: groupStats(groups.crypto),
+    goldApp: groupStats(groups.gold),
+    majorsResearch: groupStats(groups.majorsResearch),
+    // Backward-compatible aliases for older clients.
     gold: groupStats(groups.gold),
     crypto: groupStats(groups.crypto),
-    majorsResearch: groupStats(groups.majorsResearch),
     goldCrypto: groupStats([...groups.gold, ...groups.crypto]),
-    note: 'Gold + crypto are the paper-trading focus sent to Telegram. Majors are research-only (no edge in Phase 4/4b), recorded in-app, never sent to Telegram. Losses included everywhere.',
+    note: 'Crypto is the paper-trading focus sent to Telegram. Gold + forex majors are app-only research/paper (Twelve Data free-tier licensing + no proven edge in Phase 4/4b), recorded in-app, never sent to Telegram. Losses included everywhere.',
   };
 }
 
@@ -102,17 +108,23 @@ function paperTradingStatus(signals, { now = Date.now(), env = process.env } = {
     ? new Date(startMs + 90 * 86400000).toISOString().slice(0, 10) : null;
   return {
     banner: BANNER,
-    focus: ['gold', 'crypto'],
+    focus: ['crypto'],
     telegramInstruments: telegramAllowlist(env),
+    goldAppOnly: true,
     majorsResearchOnly: true,
     startDate,
     daysElapsed,
     targetDays: '60-90',
     reviewWindow: { from: reviewStart, to: reviewEnd },
+    cryptoTelegramResolved: split.cryptoTelegram.resolved,
+    cryptoTelegramActive: split.cryptoTelegram.active,
+    goldAppResolved: split.goldApp.resolved,
+    goldAppActive: split.goldApp.active,
+    // Backward-compatible aliases.
     goldCryptoResolved: split.goldCrypto.resolved,
     goldCryptoActive: split.goldCrypto.active,
     stats: split,
-    note: 'Review after 60-90 days AND a meaningful resolved gold+crypto sample. No selling signals before forward evidence + data licence + legal review.',
+    note: 'Review after 60-90 days AND a meaningful resolved sample. No selling signals before forward evidence + data licence + legal review.',
   };
 }
 

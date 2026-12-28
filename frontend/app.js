@@ -25,9 +25,9 @@ async function loadStats() {
   ].map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)} (losses included)</span></div>`).join('');
   const pt = s.paperTrading;
   if (pt) {
-    $('paperClock').textContent = `Paper trading since ${pt.startDate} · day ${pt.daysElapsed} of ${pt.targetDays} · gold+crypto resolved ${pt.goldCryptoResolved} (active ${pt.goldCryptoActive}) · review ${pt.reviewWindow.from} → ${pt.reviewWindow.to}. Telegram: ${pt.telegramInstruments.join(', ')} only.`;
+    $('paperClock').textContent = `Paper trading since ${pt.startDate} · day ${pt.daysElapsed} of ${pt.targetDays} · crypto resolved ${pt.cryptoTelegramResolved} (active ${pt.cryptoTelegramActive}) · review ${pt.reviewWindow.from} → ${pt.reviewWindow.to}. Telegram: ${pt.telegramInstruments.join(', ')} only.`;
     const g = s.groups;
-    if (g) $('groupStats').textContent = `Gold: ${g.gold.resolved} resolved, ${g.gold.totalR}R · Crypto: ${g.crypto.resolved} resolved, ${g.crypto.totalR}R · Majors (research only, not on Telegram): ${g.majorsResearch.resolved} resolved, ${g.majorsResearch.totalR}R. Losses included.`;
+    if (g) $('groupStats').textContent = `Crypto (Telegram): ${g.cryptoTelegram.resolved} resolved, ${g.cryptoTelegram.totalR}R · Gold (app-only): ${g.goldApp.resolved} resolved, ${g.goldApp.totalR}R · Majors (research only, not on Telegram): ${g.majorsResearch.resolved} resolved, ${g.majorsResearch.totalR}R. Losses included.`;
   }
 }
 
@@ -51,7 +51,7 @@ async function loadSignals() {
     : 'No scan has run yet. Admin: POST /api/scan, or set SCAN_INTERVAL_MINUTES=15 on the host.';
   $('signals').innerHTML = data.latest.map(s => `<article class="signal">
     <h3>${esc(s.symbol)} ${badge(s.direction)}${s.validated === false ? ' <span class="badge notrade">PAPER / UNVALIDATED</span>' : ''}</h3>
-    <div class="muted">Confluence score ${esc(s.score)}/7 · ${esc(s.confidence)}% (estimate, not a guarantee) · ADX ${esc(s.indicators?.adx ?? '-')}${s.validated === false ? ' · paper/unvalidated — Phase 4/4b: no forex edge; majors research-only, gold+crypto paper focus' : ''}</div>
+    <div class="muted">Confluence score ${esc(s.score)}/7 · ${esc(s.confidence)}% (estimate, not a guarantee) · ADX ${esc(s.indicators?.adx ?? '-')}${s.validated === false ? ' · paper/unvalidated — Phase 4/4b: no forex edge; gold+majors app-only, crypto-only Telegram' : ''}</div>
     <div class="meter"><i style="width:${esc(s.confidence)}%"></i></div>
     <div class="kv">
       <span>Entry</span><b>${fmt(s.entry)}</b>

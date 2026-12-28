@@ -73,7 +73,7 @@ function analyze({ symbol, candles, higherCandles = [], config = {}, now = Date.
     validated,
     validationLabel: validated
       ? 'backtested (crypto v2, see README) — still not a guarantee'
-      : 'paper/unvalidated — Phase 4/4b found no edge on forex majors; gold+crypto paper focus, do not trade real money on this',
+      : 'paper/unvalidated — Phase 4/4b found no edge on forex majors; crypto-only Telegram, gold+majors app-only; do not trade real money on this',
     // Distances: pips for forex/metals, % for crypto (both reported when known).
     stopLossPips: null, takeProfit1Pips: null, takeProfit2Pips: null, trailPips: null,
     stopLossPct: null, takeProfit1Pct: null, takeProfit2Pct: null,
