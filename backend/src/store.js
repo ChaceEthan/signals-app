@@ -340,9 +340,21 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
         updatedAt: new Date(now).toISOString(),
       });
     },
+    async markTelegramSuppressed(id, reason, now = Date.now()) {
+      assertReady();
+      const entry = data.telegramOutbox.find(o => o.id === id);
+      if (!entry) throw new Error(`markTelegramSuppressed: unknown outbox entry ${id}`);
+      // Deliberately NOT sent (e.g. majors research-only allowlist).
+      // Recorded for audit; attempts stays 0 because nothing was attempted.
+      return store._updateTelegram(id, {
+        status: 'suppressed', nextAttemptAt: null,
+        lastError: String(reason || 'telegram_allowlist').slice(0, 500),
+        updatedAt: new Date(now).toISOString(),
+      });
+    },
     async telegramOutboxCounts() {
       assertReady();
-      const counts = { pending: 0, sent: 0, failed: 0 };
+      const counts = { pending: 0, sent: 0, failed: 0, suppressed: 0 };
       for (const o of data.telegramOutbox) if (counts[o.status] !== undefined) counts[o.status] += 1;
       return counts;
     },

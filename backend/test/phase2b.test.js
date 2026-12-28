@@ -131,7 +131,7 @@ test('store: scan runs recorded incl NO_TRADE; outbox dedupe + retry states', as
   entry = await store.markTelegramSent(second.entry.id, T0 + 1000);
   assert.equal(entry.status, 'sent');
   assert.ok(entry.sentAt);
-  assert.deepEqual(await store.telegramOutboxCounts(), { pending: 0, sent: 1, failed: 1 });
+  assert.deepEqual(await store.telegramOutboxCounts(), { pending: 0, sent: 1, failed: 1, suppressed: 0 });
 });
 
 test('store: instrument overrides round-trip', async () => {
@@ -397,7 +397,7 @@ test('app: health/status report storage mode without secrets; auth rate limited'
     assert.ok(!statusText.includes('secretpass'));
     const status = JSON.parse(statusText);
     assert.equal(status.storage.mode, 'json');
-    assert.deepEqual(status.telegramOutbox, { pending: 0, sent: 0, failed: 0 });
+    assert.deepEqual(status.telegramOutbox, { pending: 0, sent: 0, failed: 0, suppressed: 0 });
 
     let lastStatus = 0;
     for (let i = 0; i < 4; i++) {

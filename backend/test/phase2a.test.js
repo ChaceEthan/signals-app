@@ -337,7 +337,13 @@ test('scan resilience: one instrument failure + one stale do not abort the scan'
   assert.equal(bySymbol['USD/JPY'].stale, true);
   assert.equal(bySymbol['USD/JPY'].signalCreated, false);
   assert.equal(bySymbol['BTCUSDT'].direction, 'BUY');
-  assert.ok(telegramSent.some(t => /EUR\/USD/.test(t) && /PAPER \/ UNVALIDATED/.test(t)));
+  // Paper focus: EUR/USD major is research-only — recorded in-app but
+  // NOT sent to Telegram (suppressed in outbox); BTC crypto still sends.
+  assert.ok(!telegramSent.some(t => /EUR\/USD/.test(t)), 'majors must not reach Telegram');
+  assert.ok(telegramSent.some(t => /BTCUSDT/.test(t) && /PAPER \/ UNVALIDATED/.test(t)));
+  const suppressed = app.store.data.telegramOutbox.filter(o => o.status === 'suppressed');
+  assert.equal(suppressed.length, 1);
+  assert.match(suppressed[0].lastError, /telegram_allowlist/);
   // Only real signals were stored (EUR/USD paper + BTC), failures were not.
   assert.deepEqual(app.store.data.signals.map(s => s.symbol).sort(), ['BTCUSDT', 'EUR/USD']);
 });

@@ -13,6 +13,7 @@ const { formatSignal, formatResolution, sendTelegram } = require('./telegram');
 const { loadCalendar, newsConfig, protectionFor, calendarStatus, publicEvent } = require('./calendar');
 const { sessionsAt } = require('./sessions');
 const { createBacktestJobRunner } = require('./backtest-job');
+const { telegramAllowed, telegramAllowlist, paperTradingStatus, statsSplit } = require('./paper-focus');
 
 // Frontend PWA lives in ../frontend relative to the repo root
 // (backend/src -> ../../frontend). FRONTEND_DIR overrides for other layouts.
@@ -134,6 +135,18 @@ function createApp({
     const maxSignalAgeMs = Number(env.TELEGRAM_SIGNAL_MAX_AGE_MINUTES || 30) * 60000;
     const results = [];
     for (const entry of pending) {
+      // Paper-focus allowlist also applies to entries queued before this
+      // policy existed: a pending majors message must not flush to
+      // Telegram after the policy lands. Recorded as suppressed.
+      if (entry.signalId) {
+        const sig = (db.data.signals || []).find(x => x.id === entry.signalId);
+        if (sig && !telegramAllowed(sig, env)) {
+          results.push(await db.markTelegramSuppressed(entry.id,
+            `telegram_allowlist: ${sig.symbol} is research-only (paper focus gold+crypto; no edge in Phase 4/4b), not sent to Telegram`,
+            now));
+          continue;
+        }
+      }
       // Honest delivery: a signal entry whose entry price is stale must not
       // be posted to the channel as if it were fresh. Record it as expired
       // (visible in outbox counts/history), never silently dropped or sent late.
@@ -169,6 +182,19 @@ function createApp({
     const { created, entry } = await db.enqueueTelegram({
       dedupeKey, kind, signalId: signal.id, text, now: nowFn(),
     });
+    if (!telegramAllowed(signal, env)) {
+      // Paper-focus allowlist (Phase 4/4b: majors have no demonstrated
+      // edge): majors are research-only in-app, NEVER sent to Telegram —
+      // signal or resolution. The suppression is recorded in the outbox
+      // (status suppressed, reason telegram_allowlist), not silently
+      // dropped. Existing active majors still resolve honestly in-app.
+      if (entry.status === 'pending') {
+        return db.markTelegramSuppressed(entry.id,
+          `telegram_allowlist: ${signal.symbol} is research-only (paper focus gold+crypto; no edge in Phase 4/4b), not sent to Telegram`,
+          nowFn());
+      }
+      return entry;
+    }
     if (created) await flushTelegramOutbox();
     return entry;
   }
@@ -314,7 +340,7 @@ function createApp({
           reasons: [protection.reason],
           entry: null, stopLoss: null, takeProfit1: null, takeProfit2: null,
           validated: instrument.validated,
-          validationLabel: instrument.validated ? null : 'paper/unvalidated — Phase 4 backtest not done yet',
+          validationLabel: instrument.validated ? null : 'paper/unvalidated — Phase 4/4b found no edge on forex majors; gold+crypto paper focus only',
           signalCreated: false, createdAt: new Date(now).toISOString(), indicators: {},
           sourceCandleCloseTime: null, newsEvents: protection.events,
           sessions: sessionState.active, sessionOverlaps: sessionState.overlaps,
@@ -349,7 +375,7 @@ function createApp({
             reasons: [`Market data unavailable (${e.code || 'error'}): ${e.message} — NO TRADE.`],
             entry: null, stopLoss: null, takeProfit1: null, takeProfit2: null,
             validated: instrument.validated,
-            validationLabel: instrument.validated ? null : 'paper/unvalidated — Phase 4 backtest not done yet',
+            validationLabel: instrument.validated ? null : 'paper/unvalidated — Phase 4/4b found no edge on forex majors; gold+crypto paper focus only',
             error: e.code || 'provider_error', signalCreated: false,
             createdAt: new Date(now).toISOString(), indicators: {},
             sourceCandleCloseTime: null,
@@ -532,13 +558,15 @@ function createApp({
           instruments: enabled.map(i => i.symbol),
           instrumentsDefined: registry.length,
           instrumentsEnabled: enabled.length,
-          engine: 'v2: 1h confluence >=5/7 + ADX>=30 + 4h trend, trailing stop 4xATR (per instrument; forex/metals paper/unvalidated)',
+          engine: 'v2: 1h confluence >=5/7 + ADX>=30 + 4h trend, trailing stop 4xATR (paper/unvalidated; Phase 4/4b: no forex edge, gold+crypto paper focus)',
           providers,
           twelvedataConfigured: providers.twelvedata.configured,
           forexMetals: providers.twelvedata.configured
-            ? 'enabled via Twelve Data (paper/unvalidated until Phase 4 backtests)'
+            ? 'enabled via Twelve Data (majors research-only after Phase 4/4b; gold paper focus)'
             : 'disabled: TWELVEDATA_API_KEY not set in host env — crypto still works',
           telegramConfigured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
+          telegramInstruments: telegramAllowlist(env),
+          paperTrading: paperTradingStatus(db.data.signals, { now: nowFn(), env }),
           calendar: calendarStatus(calendarProvider, newsCfg, nowFn()),
           sessions: sessionsAt(nowFn()),
           telegramOutbox: await db.telegramOutboxCounts().catch(() => null),
@@ -597,7 +625,11 @@ function createApp({
           note: 'Every scan decision incl. NO_TRADE, blocked and provider errors. Losses and no-trades are not hidden.',
         });
       }
-      if (p === '/api/stats' && req.method === 'GET') return sendJson(res, 200, statsFrom(db.data.signals));
+      if (p === '/api/stats' && req.method === 'GET') return sendJson(res, 200, {
+        ...statsFrom(db.data.signals),
+        groups: statsSplit(db.data.signals),
+        paperTrading: paperTradingStatus(db.data.signals, { now: nowFn(), env }),
+      });
       if (p === '/api/me' && req.method === 'GET') {
         const user = await sessionUser(req);
         return sendJson(res, 200, { user: user ? { id: user.id, email: user.email } : null });
@@ -610,6 +642,7 @@ function createApp({
           active: db.data.signals.filter(s => s.status === 'active').map(s => withNewsRisk(s)),
           calendar: calendarStatus(calendarProvider, newsCfg, nowFn()),
           sessions: sessionsAt(nowFn()),
+          paperTrading: paperTradingStatus(db.data.signals, { now: nowFn(), env }),
         });
       }
       // Admin gate (constant-time compare; token never logged/echoed).
