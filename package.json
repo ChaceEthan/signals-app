@@ -1,0 +1,14 @@
+{
+  "description": "Honest algorithm trading signals (BUY/SELL/NO TRADE) with TP/SL, Telegram delivery and public win/loss history. No guaranteed profit.",
+  "engines": {
+    "node": ">=18"
+  },
+  "name": "signals-app",
+  "private": true,
+  "scripts": {
+    "backtest": "node scripts/backtest.js",
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "version": "0.1.0"
+}
