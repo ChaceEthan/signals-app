@@ -283,10 +283,16 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
       }
       return { created: true, entry: clone(entry) };
     },
-    async listPendingTelegram(now = Date.now()) {
+    async listPendingTelegram(now = Date.now(), { includeNotConfigured = false } = {}) {
       assertReady();
       return data.telegramOutbox
-        .filter(o => o.status === 'pending' && (o.nextAttemptAt ?? 0) <= now)
+        .filter(o => o.status === 'pending' && (
+          (o.nextAttemptAt ?? 0) <= now
+          // Entries parked only because Telegram env was missing must flush
+          // immediately once it is configured (startup/scan after redeploy),
+          // not wait out the not-configured backoff.
+          || (includeNotConfigured && o.lastError === 'telegram_not_configured')
+        ))
         .map(clone);
     },
     async _updateTelegram(id, next) {
@@ -319,6 +325,16 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
         status: exhausted ? 'failed' : 'pending',
         nextAttemptAt: exhausted ? null : now + delay,
         lastError: String(errorMessage || 'send failed').slice(0, 500),
+        updatedAt: new Date(now).toISOString(),
+      });
+    },
+    async markTelegramExpired(id, reason, now = Date.now()) {
+      assertReady();
+      const entry = data.telegramOutbox.find(o => o.id === id);
+      if (!entry) throw new Error(`markTelegramExpired: unknown outbox entry ${id}`);
+      return store._updateTelegram(id, {
+        status: 'failed', attempts: entry.attempts + 1, nextAttemptAt: null,
+        lastError: String(reason || 'expired_not_sent').slice(0, 500),
         updatedAt: new Date(now).toISOString(),
       });
     },
