@@ -17,8 +17,10 @@ function symbolsFromEnv() {
 }
 
 function statsFrom(signals) {
-  const resolved = signals.filter(s => ['tp1_hit', 'tp2_hit', 'sl_hit'].includes(s.status));
-  const wins = resolved.filter(s => s.status !== 'sl_hit').length;
+  // v2 trades close via trailing stop / time stop (status 'closed', resultR
+  // can be positive or negative). Legacy tp/sl statuses still count.
+  const resolved = signals.filter(s => ['closed', 'tp1_hit', 'tp2_hit', 'sl_hit'].includes(s.status));
+  const wins = resolved.filter(s => (s.resultR || 0) > 0).length;
   const losses = resolved.length - wins;
   const totalR = resolved.reduce((sum, s) => sum + (s.resultR || 0), 0);
   return {
@@ -27,7 +29,7 @@ function statsFrom(signals) {
     resolved: resolved.length, wins, losses,
     winRate: resolved.length ? Math.round(wins / resolved.length * 1000) / 10 : null,
     totalR: Math.round(totalR * 100) / 100,
-    avgR: resolved.length ? Math.round(totalR / resolved.length * 100) / 100 : null,
+    avgR: resolved.length ? Math.round(totalR / resolved.length * 1000) / 1000 : null,
     note: 'Losses are included. Past results do not guarantee future results.',
   };
 }
@@ -39,15 +41,38 @@ function createApp({ store = createStore(), fetchCandlesImpl = fetchCandles, fet
       let price;
       try { price = await fetchPriceImpl(sig.symbol); } catch (e) { console.error('resolve price failed', sig.symbol, e.message); continue; }
       const buy = sig.direction === 'BUY';
-      let status = null, resultR = null;
-      // Conservative: check stop loss first if price jumped through both.
-      if (buy ? price <= sig.stopLoss : price >= sig.stopLoss) { status = 'sl_hit'; resultR = -1; }
-      else if (buy ? price >= sig.takeProfit2 : price <= sig.takeProfit2) { status = 'tp2_hit'; resultR = sig.riskReward2; }
-      else if (buy ? price >= sig.takeProfit1 : price <= sig.takeProfit1) { status = 'tp1_hit'; resultR = sig.riskReward1; }
-      if (status) {
-        const updated = store.updateSignal(sig.id, { status, resultR, resolvedPrice: price, resolvedAt: new Date().toISOString() });
+      const dir = buy ? 1 : -1;
+      const risk = Math.abs(sig.entry - sig.stopLoss);
+      const patch = {};
+      // Track best price and ratchet the trailing stop (never loosens).
+      const best = buy ? Math.max(sig.bestPrice ?? sig.entry, price) : Math.min(sig.bestPrice ?? sig.entry, price);
+      patch.bestPrice = best;
+      if (sig.trailDistance) {
+        const trailed = best - dir * sig.trailDistance;
+        patch.trailingStop = buy
+          ? Math.max(sig.trailingStop ?? sig.stopLoss, trailed)
+          : Math.min(sig.trailingStop ?? sig.stopLoss, trailed);
+      }
+      // TP1/TP2 are milestones, not exits (v2 lets trends run to the trail).
+      if (!sig.tp1HitAt && (buy ? price >= sig.takeProfit1 : price <= sig.takeProfit1)) patch.tp1HitAt = new Date().toISOString();
+      if (!sig.tp2HitAt && (buy ? price >= sig.takeProfit2 : price <= sig.takeProfit2)) patch.tp2HitAt = new Date().toISOString();
+
+      const stop = patch.trailingStop ?? sig.stopLoss;
+      const ageHours = (Date.now() - new Date(sig.createdAt).getTime()) / 3600000;
+      let outcome = null, exitPrice = null;
+      if (buy ? price <= stop : price >= stop) { outcome = 'trailing_stop'; exitPrice = stop; }
+      else if (sig.maxHoldHours && ageHours >= sig.maxHoldHours) { outcome = 'timeout'; exitPrice = price; }
+
+      if (outcome) {
+        const resultR = risk > 0 ? Math.round(dir * (exitPrice - sig.entry) / risk * 100) / 100 : 0;
+        const updated = store.updateSignal(sig.id, {
+          ...patch, status: 'closed', outcome, resultR,
+          resolvedPrice: exitPrice, resolvedAt: new Date().toISOString(),
+        });
         updates.push(updated);
         try { await sendTelegramImpl(formatResolution(updated)); } catch (e) { console.error('telegram resolution failed:', e.message); }
+      } else if (Object.keys(patch).length) {
+        store.updateSignal(sig.id, patch);
       }
     }
     return updates;
@@ -58,9 +83,10 @@ function createApp({ store = createStore(), fetchCandlesImpl = fetchCandles, fet
     const results = [];
     const cooldownMs = Number(process.env.SIGNAL_COOLDOWN_HOURS || 4) * 3600 * 1000;
     for (const symbol of symbolsFromEnv()) {
+      // v2: signals from completed 1h candles, 4h trend confirmation.
       const [candles, higher] = await Promise.all([
-        fetchCandlesImpl(symbol, '15m', 200),
-        fetchCandlesImpl(symbol, '1h', 200),
+        fetchCandlesImpl(symbol, '1h', 300),
+        fetchCandlesImpl(symbol, '4h', 200),
       ]);
       const result = analyze({ symbol, candles, higherCandles: higher });
       store.setLatest(symbol, result);
@@ -69,7 +95,7 @@ function createApp({ store = createStore(), fetchCandlesImpl = fetchCandles, fet
         const recent = store.data.signals.find(s => s.symbol === symbol && s.direction === result.direction &&
           (s.status === 'active' || Date.now() - new Date(s.createdAt).getTime() < cooldownMs));
         if (!recent) {
-          created = store.addSignal({ id: crypto.randomUUID(), ...result, status: 'active' });
+          created = store.addSignal({ id: crypto.randomUUID(), ...result, status: 'active', bestPrice: result.entry });
           try { await sendTelegramImpl(formatSignal(created)); } catch (e) { console.error('telegram signal failed:', e.message); }
         }
       }
@@ -113,7 +139,7 @@ function createApp({ store = createStore(), fetchCandlesImpl = fetchCandles, fet
 
       if (p === '/api/health') return sendJson(res, 200, { ok: true, service: 'signals-app', time: new Date().toISOString() });
       if (p === '/api/status') return sendJson(res, 200, {
-        ok: true, symbols: symbolsFromEnv(),
+        ok: true, symbols: symbolsFromEnv(), engine: 'v2: 1h confluence >=5/7 + ADX>=30 + 4h trend, trailing stop 4xATR',
         telegramConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID),
         schedulerMinutes: Number(process.env.SCAN_INTERVAL_MINUTES || 0),
         storage: 'json-file (ephemeral on Render free — move to Supabase/Postgres before charging users)',

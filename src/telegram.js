@@ -16,15 +16,14 @@ function fmt(n) {
 function formatSignal(sig) {
   const arrow = sig.direction === 'BUY' ? '🟢 BUY' : sig.direction === 'SELL' ? '🔴 SELL' : '⚪ NO TRADE';
   const lines = [
-    `<b>${esc(sig.symbol)} — ${arrow}</b>`,
+    `<b>${esc(sig.symbol)} — ${arrow}</b> (1h, ADX ${esc(sig.indicators?.adx ?? '-')})`,
     `Confluence score: ${esc(sig.score)}/7 (${esc(sig.confidence)}%) — estimate, not a guarantee`,
   ];
   if (sig.direction !== 'NO_TRADE') {
     lines.push(
       `Entry: <b>${fmt(sig.entry)}</b>`,
-      `TP1: ${fmt(sig.takeProfit1)} (${esc(sig.riskReward1)}R)`,
-      `TP2: ${fmt(sig.takeProfit2)} (${esc(sig.riskReward2)}R)`,
-      `Stop Loss: ${fmt(sig.stopLoss)}`,
+      `TP1: ${fmt(sig.takeProfit1)} (${esc(sig.riskReward1)}R) · TP2: ${fmt(sig.takeProfit2)} (${esc(sig.riskReward2)}R) — milestones`,
+      `Initial Stop Loss: ${fmt(sig.stopLoss)} (then trails behind best price)`,
     );
   }
   for (const r of (sig.reasons || []).slice(0, 5)) lines.push(`• ${esc(r)}`);
@@ -33,8 +32,11 @@ function formatSignal(sig) {
 }
 
 function formatResolution(sig) {
-  const label = sig.status === 'tp1_hit' ? '✅ TP1 HIT' : sig.status === 'tp2_hit' ? '✅ TP2 HIT' : sig.status === 'sl_hit' ? '❌ STOP LOSS HIT' : esc(sig.status);
-  return `<b>${esc(sig.symbol)} ${esc(sig.direction)} — ${label}</b>\nEntry ${fmt(sig.entry)} → closed ${fmt(sig.resolvedPrice)}\nResult recorded in public history (wins and losses).`;
+  const win = (sig.resultR || 0) > 0;
+  const label = sig.outcome === 'timeout' ? '⏱ TIME STOP (closed at market)'
+    : win ? '✅ TRAILING STOP — closed in profit' : '❌ STOP LOSS HIT';
+  const milestones = [sig.tp1HitAt ? 'TP1 reached' : null, sig.tp2HitAt ? 'TP2 reached' : null].filter(Boolean).join(', ');
+  return `<b>${esc(sig.symbol)} ${esc(sig.direction)} — ${label}</b>\nEntry ${fmt(sig.entry)} → closed ${fmt(sig.resolvedPrice)} (${esc(sig.resultR)}R)${milestones ? `\n${milestones}.` : ''}\nResult recorded in public history (wins and losses).`;
 }
 
 async function sendTelegram(text, { token = process.env.TELEGRAM_BOT_TOKEN, chatId = process.env.TELEGRAM_CHAT_ID, fetchImpl = fetch } = {}) {

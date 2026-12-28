@@ -28,8 +28,8 @@ async function loadHistory() {
   const { signals } = await api('/api/history');
   $('history').innerHTML = signals.length ? signals.map(s => `<tr>
     <td>${esc(s.symbol)}</td><td>${badge(s.direction)}</td><td>${fmt(s.entry)}</td>
-    <td>${fmt(s.takeProfit1)}</td><td>${fmt(s.stopLoss)}</td>
-    <td class="${s.status === 'sl_hit' ? 'loss' : s.status.includes('tp') ? 'win' : ''}">${esc(s.status.replace('_', ' '))}</td>
+    <td>${fmt(s.takeProfit1)}</td><td>${fmt(s.trailingStop ?? s.stopLoss)}</td>
+    <td class="${s.resultR > 0 ? 'win' : s.resultR < 0 ? 'loss' : ''}">${esc((s.outcome || s.status).replace(/_/g, ' '))}</td>
     <td>${s.resultR === undefined || s.resultR === null ? '-' : esc(s.resultR) + 'R'}</td>
     <td>${esc(new Date(s.createdAt).toLocaleString())}</td></tr>`).join('')
     : '<tr><td colspan="8" class="muted">No signals yet. The first scan will appear here — wins and losses.</td></tr>';
@@ -40,17 +40,18 @@ async function loadSignals() {
   $('signalsSection').classList.remove('hidden');
   $('loginSection').classList.add('hidden');
   $('signalsMeta').textContent = data.latest.length
-    ? 'Latest algorithm scan per pair. NO TRADE means indicators do not agree enough — that is honest, not broken.'
+    ? 'Latest 1h algorithm scan per pair (ADX trend filter on). NO TRADE means conditions are not strong enough — that is honest, not broken.'
     : 'No scan has run yet. Admin: POST /api/scan, or set SCAN_INTERVAL_MINUTES=15 on the host.';
   $('signals').innerHTML = data.latest.map(s => `<article class="signal">
     <h3>${esc(s.symbol)} ${badge(s.direction)}</h3>
-    <div class="muted">Confluence score ${esc(s.score)}/7 · ${esc(s.confidence)}% (estimate, not a guarantee)</div>
+    <div class="muted">Confluence score ${esc(s.score)}/7 · ${esc(s.confidence)}% (estimate, not a guarantee) · ADX ${esc(s.indicators?.adx ?? '-')}</div>
     <div class="meter"><i style="width:${esc(s.confidence)}%"></i></div>
     <div class="kv">
       <span>Entry</span><b>${fmt(s.entry)}</b>
-      <span>TP1</span><b>${fmt(s.takeProfit1)}${s.riskReward1 ? ' (' + esc(s.riskReward1) + 'R)' : ''}</b>
-      <span>TP2</span><b>${fmt(s.takeProfit2)}${s.riskReward2 ? ' (' + esc(s.riskReward2) + 'R)' : ''}</b>
-      <span>Stop Loss</span><b>${fmt(s.stopLoss)}</b>
+      <span>TP1 (milestone)</span><b>${fmt(s.takeProfit1)}${s.riskReward1 ? ' (' + esc(s.riskReward1) + 'R)' : ''}</b>
+      <span>TP2 (milestone)</span><b>${fmt(s.takeProfit2)}${s.riskReward2 ? ' (' + esc(s.riskReward2) + 'R)' : ''}</b>
+      <span>Initial Stop Loss</span><b>${fmt(s.stopLoss)}</b>
+      <span>Trailing stop</span><b>${fmt(s.trailingStop)} (4xATR behind best price)</b>
       <span>RSI</span><b>${esc(s.indicators?.rsi ?? '-')}</b>
       <span>Support / Resistance</span><b>${fmt(s.indicators?.support)} / ${fmt(s.indicators?.resistance)}</b>
       <span>Time</span><b>${esc(new Date(s.createdAt).toLocaleString())}</b>

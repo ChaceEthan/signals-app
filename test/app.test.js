@@ -6,17 +6,24 @@ const { createStore } = require('../src/store');
 
 function candles(drift, start = 100) {
   const out = []; let p = start;
-  for (let i = 0; i < 200; i++) { const o = p; const c = p + drift + Math.sin(i / 5) * 0.6; out.push({ openTime: i * 900000, open: o, high: Math.max(o, c) + 0.12, low: Math.min(o, c) - 0.12, close: c, volume: 1 }); p = c; }
+  for (let i = 0; i < 300; i++) {
+    const o = p; const c = p + drift + Math.sin(i / 5) * 0.6;
+    out.push({
+      openTime: Date.now() - (300 - i) * 3600000, closeTime: Date.now() - (299 - i) * 3600000 - 1,
+      open: o, high: Math.max(o, c) + 0.12, low: Math.min(o, c) - 0.12, close: c, volume: 1,
+    });
+    p = c;
+  }
   return out;
 }
 
-async function withServer(fn) {
+async function withServer(fn, priceImpl = async () => 100) {
   process.env.ADMIN_TOKEN = 'test-admin-token';
   const telegramSent = [];
   const app = createApp({
     store: createStore(':memory:'),
-    fetchCandlesImpl: async (symbol, interval) => candles(interval === '1h' ? 1.2 : 0.35),
-    fetchPriceImpl: async () => 100,
+    fetchCandlesImpl: async (symbol, interval) => candles(interval === '4h' ? 1.2 : 0.35),
+    fetchPriceImpl: priceImpl,
     sendTelegramImpl: async text => { telegramSent.push(text); return { sent: false, reason: 'not_configured' }; },
   });
   await new Promise(r => app.server.listen(0, r));
@@ -24,11 +31,13 @@ async function withServer(fn) {
   try { await fn(base, app, telegramSent); } finally { app.server.close(); }
 }
 
-test('stats include losses', () => {
+test('stats include losses (v2 closed + legacy statuses)', () => {
   const s = statsFrom([
+    { status: 'closed', resultR: 2.1 }, { status: 'closed', resultR: -1 },
     { status: 'tp1_hit', resultR: 1.5 }, { status: 'sl_hit', resultR: -1 }, { status: 'active' },
   ]);
-  assert.equal(s.wins, 1); assert.equal(s.losses, 1); assert.equal(s.winRate, 50); assert.equal(s.totalR, 0.5);
+  assert.equal(s.wins, 2); assert.equal(s.losses, 2); assert.equal(s.winRate, 50);
+  assert.equal(s.totalR, 1.6);
 });
 
 test('auth gate: signals require login; history/stats public; scan needs admin token', async () => {
@@ -47,7 +56,7 @@ test('auth gate: signals require login; history/stats public; scan needs admin t
     assert.equal(scan.status, 200);
     const scanBody = await scan.json();
     assert.equal(scanBody.results.length, 3);
-    assert.ok(scanBody.results.every(r => r.direction === 'BUY'));
+    assert.ok(scanBody.results.every(r => r.direction === 'BUY'), JSON.stringify(scanBody.results.map(r => [r.direction, r.score, r.indicators.adx])));
 
     const signals = await fetch(base + '/api/signals', { headers: { cookie } });
     assert.equal(signals.status, 200);
@@ -62,6 +71,18 @@ test('auth gate: signals require login; history/stats public; scan needs admin t
     const badLogin = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'a@b.rw', password: 'wrong-password' }) });
     assert.equal(badLogin.status, 401);
   });
+});
+
+test('trailing stop closes a trade and records resultR (win or loss)', async () => {
+  let price = 100;
+  await withServer(async (base, app) => {
+    await fetch(base + '/api/scan', { method: 'POST', headers: { 'x-admin-token': 'test-admin-token' } });
+    assert.equal(app.store.data.signals.filter(s => s.status === 'active').length, 3);
+    price = 1; // crash through every trailing stop
+    const resolved = await app.resolveActive();
+    assert.equal(resolved.length, 3);
+    assert.ok(resolved.every(s => s.status === 'closed' && s.outcome === 'trailing_stop' && s.resultR < 0));
+  }, async () => price);
 });
 
 test('landing page and PWA files are served', async () => {

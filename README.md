@@ -5,56 +5,88 @@ Telegram delivery** — built to be honest with users, not to promise profit.
 
 > ⚠️ **Trading ifite risk. Nta nyungu yizewe (no guaranteed profit).**
 > No algorithm knows the future. This app estimates *probability* from
-> indicators; when they do not agree it says **NO TRADE**. Confidence is a
-> confluence score, never a promise. Past/backtest results do not guarantee
-> future results. This is an educational tool, not financial advice.
+> indicators; when conditions are not strong enough it says **NO TRADE**.
+> Confidence is a confluence score, never a promise. Past/backtest results
+> do not guarantee future results. This is an educational tool, not
+> financial advice.
 
-## Uko ikora (how it works)
+## Uko ikora (how it works) — engine v2
 
-Every scan (default every 15 minutes) fetches real candles from the **Binance
-public API (no key, free)** for `BTCUSDT, ETHUSDT, SOLUSDT` (configurable) and
-scores confluence out of 7:
+Every scan fetches real candles from the **Binance public API (no key,
+free)** for `BTCUSDT, ETHUSDT, SOLUSDT` (configurable). Signals come from
+**completed 1h candles** (a still-forming candle is ignored), confirmed by
+the **4h trend**, and only when trend strength passes the regime filter:
 
 | Check | Weight |
 |---|---|
-| 15m trend: EMA20 vs EMA50 | ±2 |
+| 1h trend: EMA20 vs EMA50 | ±2 |
 | Price above/below EMA20 | ±1 |
 | MACD histogram momentum | ±1 |
-| RSI zone (overbought/oversold = caution, not chasing) | ±1 |
-| 1h trend filter: EMA20 vs EMA50 | ±2 |
+| RSI zone, Wilder (overbought/oversold = caution, not chasing) | ±1 |
+| 4h trend filter: EMA20 vs EMA50 | ±2 |
+| **ADX (Wilder) ≥ 30** | gate — below it, NO TRADE (chop) |
 
-- Score **≥ +4 → BUY**, **≤ −4 → SELL**, otherwise **NO_TRADE**.
-- **Entry** = current price. **Stop Loss** = ATR volatility + swing
-  support/resistance (where the idea is proven wrong).
-- **TP1 ≈ 1.5R, TP2 ≈ 2.5R**, capped just before real support/resistance.
-- Every signal carries plain-language **reasons**. New signals and TP/SL hits
+- Score **≥ +5 → BUY**, **≤ −5 → SELL**, otherwise **NO_TRADE**.
+- **Entry** = last completed 1h close. **Initial Stop Loss** = 2×ATR.
+- **Exit = trailing stop** 4×ATR behind the best price, so a winning trend
+  can run; **TP1 = 1.5R / TP2 = 2.5R are reference milestones**, recorded
+  when reached, not hard exits. **Time stop** closes at market after 144h.
+- Every signal carries plain-language **reasons**. New signals and closes
   are sent to Telegram (if configured) and shown in the app to logged-in
   users. **History and stats are public** — wins *and* losses, always.
-- Cooldown/dedupe: the same symbol+direction cannot spam (default 4h, and
-  never while a signal is still active).
+- One active signal per symbol+direction; cooldown after a signal
+  (default 4h) prevents spam.
 
-## Backtest — real numbers, even though they are not good yet
+### Why v2 changed (v1 diagnosis)
 
-Walk-forward, no lookahead, same engine as live; TP1 vs SL on later candles;
-if both are inside one candle it counts as a **loss**. 1,000 × 15m candles
-per symbol, 2026-12-18 → 2026-12-28, run 2026-12-28. Fees/slippage NOT
-included, so real trading would be worse.
+v1 (15m, threshold 4, fixed TP1 exit) was backtested on 190 days and lost
+heavily after realistic costs. Diagnosis: on 15m the stop distance was
+usually under 0.5% of price, so a realistic 0.15% round-trip cost
+(fees+slippage) ate ~0.4R per trade; it traded sideways chop (ADX<20 was
+its worst bucket, −0.60R/trade); score 7 was *worse* than score 4
+(chasing exhaustion); and it could use a still-forming higher-timeframe
+candle. v2 fixes each of those: 1h signals, threshold 5, ADX≥30 gate,
+trailing-stop exits, Wilder indicators, completed candles only.
 
-| Symbol | Trades | Win rate | Total R | Avg R | Max drawdown |
+## Backtest — real numbers, tuning vs out-of-sample
+
+Method: 3 years of Binance candles (2023-12-29 → 2026-12-28), time-ordered
+split — **first 60% tuning** (config chosen here only), **last 40%
+out-of-sample** (untouched until the config was frozen). No lookahead;
+entry at signal candle close; exits on later candles; one trade per
+symbol; **0.15% round-trip cost subtracted from every trade**. R = initial
+risk (entry to initial stop). Reproduce with `npm run backtest`
+(fetches the same 3 years; small differences possible as new candles arrive
+and the split moves).
+
+**v2 (1h, ADX≥30, trailing stop):**
+
+| Period | Symbol | Trades | Win rate | Total R | Avg R/trade | Max drawdown |
+|---|---|---|---|---|---|---|
+| Tuning (to 2025-10-16) | BTCUSDT | 178 | 32.6% | +19.40R | +0.109R | 15.29R |
+| | ETHUSDT | 164 | 36.6% | +63.20R | +0.385R | 9.61R |
+| | SOLUSDT | 170 | 40.0% | +22.22R | +0.131R | 15.20R |
+| | **All** | **512** | **36.3%** | **+104.82R** | **+0.205R** | **24.68R** |
+| Out-of-sample | BTCUSDT | 126 | 32.5% | +3.67R | +0.029R | 16.48R |
+| | ETHUSDT | 131 | 29.8% | −8.02R | −0.061R | 25.18R |
+| | SOLUSDT | 120 | 39.2% | +16.50R | +0.137R | 11.07R |
+| | **All** | **377** | **33.7%** | **+12.14R** | **+0.032R** | **47.88R** |
+
+**v1 (15m) on the last 190 days, same cost model, for comparison:**
+
+| Period | Trades | Win rate | Total R | Avg R/trade | Max drawdown |
 |---|---|---|---|---|---|
-| BTCUSDT | 55 | 43.6% | **+0.24R** | 0.00R | 7.57R |
-| ETHUSDT | 56 | 39.3% | **−6.30R** | −0.11R | 13.21R |
-| SOLUSDT | 50 | 34.0% | **−9.48R** | −0.19R | 14.32R |
+| Tuning 60% | 1,610 | 40.6% | −692.33R | −0.430R | 702.14R |
+| Out-of-sample 40% | 1,157 | 42.9% | −296.17R | −0.256R | 296.17R |
 
-**Honest conclusion:** in this 10-day window the algorithm is roughly
-break-even on BTC and losing on ETH/SOL. Do **not** sell it as profitable yet.
-Run it free/public first (paper trading), collect a longer track record, tune
-with more data (longer backtests, other timeframes/pairs, trend-strength
-filters), and only charge when the public history earns trust. A live scan on
-2026-12-28 correctly returned NO_TRADE for all three pairs (scores −1, −2, −1)
-because the 1h trend disagreed with short-term momentum.
-
-Run it yourself: `npm run backtest -- BTCUSDT 1000`
+**Honest conclusion:** v2 is materially better than v1 and was positive
+out-of-sample overall (+0.032R/trade after costs), but that edge is thin,
+ETH lost out-of-sample, the most recent 190 days were slightly negative
+(−1.70R over 162 trades), and the 47.88R max drawdown (summed across three
+symbols trading concurrently) is large. This is credible for **free public
+paper trading** to build a live track record. It is **not** a basis to
+charge users yet: charge only after months of live, public, forward
+results — not a backtest — show the edge survives real execution.
 
 ## Cost — $0 to start
 
@@ -70,9 +102,9 @@ Run it yourself: `npm run backtest -- BTCUSDT 1000`
 ## Run locally
 
 ```bash
-npm test          # 15 tests, no dependencies to install (Node >= 18 built-ins only)
+npm test          # no dependencies to install (Node >= 18 built-ins only)
 npm start         # http://localhost:3000
-npm run backtest -- ETHUSDT 1000
+npm run backtest  # 3-year tuning vs out-of-sample report (network, ~1 min)
 ```
 
 ## Environment variables (checklist)
@@ -83,7 +115,7 @@ Set these in **Render → your service → Environment**. See `.env.example`.
 | Name | Value |
 |---|---|
 | `SYMBOLS` | `BTCUSDT,ETHUSDT,SOLUSDT` (typed) |
-| `SCAN_INTERVAL_MINUTES` | `15` (typed; `0` = scheduler off) |
+| `SCAN_INTERVAL_MINUTES` | `15` (typed; `0` = scheduler off; signals only change on completed 1h candles, scans also update trailing stops) |
 | `SIGNAL_COOLDOWN_HOURS` | `4` (typed) |
 | `ADMIN_TOKEN` | invent a long random value (typed by you, only in Render) |
 | `TELEGRAM_BOT_TOKEN` | from @BotFather (copied, only in Render) |
@@ -109,7 +141,7 @@ Set these in **Render → your service → Environment**. See `.env.example`.
    `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` in your browser
    (token in the URL only on your own device) and read `chat.id`
    (channels look like `-100...`). Put it in Render env as `TELEGRAM_CHAT_ID`.
-4. Redeploy/restart on Render. The next BUY/SELL signal (and its TP/SL result)
+4. Redeploy/restart on Render. The next BUY/SELL signal (and its close)
    will post automatically. NO_TRADE scans are not posted, to avoid spam.
 
 ## API
@@ -130,9 +162,12 @@ Set these in **Render → your service → Environment**. See `.env.example`.
   Persistence is not faked.
 - **Crypto only for now.** Forex/gold (XAUUSD etc.) needs a data source such
   as a Twelve Data free API key — a later step, key only in Render env.
-- **No payments yet** (Mobile Money / Pro plan is a later phase).
-- Signal resolution checks the current price at scan time; it is not
-  tick-by-tick, and fees/slippage are not modelled.
+- **No payments yet** (Mobile Money / Pro plan is a later phase), and the
+  backtest does not justify charging yet (see conclusion above).
+- Live resolution checks the current price at scan time (default every
+  15 min), not tick-by-tick, so live fills will differ somewhat from the
+  candle-based backtest. Fees/slippage are modelled in the backtest, not
+  deducted in live stats.
 - The old Flutter placeholder (`frontend/lib/main.dart`) is kept untouched;
   the product is this PWA. A Play Store app can come later when revenue exists.
 
@@ -140,14 +175,14 @@ Set these in **Render → your service → Environment**. See `.env.example`.
 
 ```
 server.js            entry + scheduler
-src/engine.js        confluence scoring, TP/SL (pure, tested)
-src/indicators.js    EMA, RSI, MACD, ATR, swing levels
-src/binance.js       public market data (no key)
-src/app.js           HTTP API, auth gate, scan/resolve lifecycle
+src/engine.js        v2 confluence + ADX gate, TP/SL/trailing stop (pure, tested)
+src/indicators.js    EMA, Wilder RSI/ATR/ADX, MACD, swing levels
+src/binance.js       public market data, paginated history (no key)
+src/app.js           HTTP API, auth gate, scan/trailing-stop lifecycle
 src/store.js         JSON store (swap for Postgres later)
 src/auth.js          scrypt passwords, sessions, admin token compare
 src/telegram.js      message formatting + Bot API send
-scripts/backtest.js  walk-forward backtest of the same engine
+scripts/backtest.js  3-year tuning vs out-of-sample backtest of the same engine
 public/              PWA (landing, login, signals, public history)
 test/                node --test suite
 ```

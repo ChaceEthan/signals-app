@@ -1,68 +1,123 @@
 'use strict';
 /**
- * Walk-forward backtest of the SAME engine used live. No lookahead:
- * signal is computed from candles up to candle i close, then subsequent
- * candles are checked for TP1 vs SL. If both are inside one candle, it
- * counts as a LOSS (conservative — we cannot know which came first).
- * Past performance does NOT guarantee future results.
+ * Honest backtest of the SAME v2 engine used live.
  *
- * Usage: node scripts/backtest.js [SYMBOL] [15m candle limit]
+ * Method (this is the method behind the README numbers):
+ *  - 3 years of Binance 1h candles (+4h trend), paginated, completed only.
+ *  - Time-ordered split: first 60% = tuning period, last 40% = out-of-sample.
+ *    The v2 config was chosen on the tuning period only.
+ *  - No lookahead: signal from candles up to candle i close (4h candles only
+ *    if already closed), entry at that close, exits on later candles.
+ *  - Exit = trailing stop 4xATR behind best price (updated from completed
+ *    candles), initial stop 2xATR, time stop 144h. TP1/TP2 are milestones.
+ *  - One open trade per symbol. Costs: 0.15% of entry price round trip
+ *    (fees + slippage) subtracted from every trade, converted to R.
+ *  - Past performance does NOT guarantee future results.
+ *
+ * Usage: node scripts/backtest.js [days] [SYMBOL,SYMBOL]
+ *   e.g. node scripts/backtest.js 1095 BTCUSDT,ETHUSDT,SOLUSDT
  */
-const { analyze } = require('../src/engine');
-const { fetchCandles } = require('../src/binance');
+const { analyze, DEFAULTS } = require('../src/engine');
+const { fetchCandlesRange } = require('../src/binance');
 
-async function backtest(symbol = 'BTCUSDT', limit = 1000, fetchImpl = fetchCandles) {
-  const candles = await fetchImpl(symbol, '15m', limit);
-  const higher = await fetchImpl(symbol, '1h', 1000);
-  const trades = [];
-  let openUntil = -1;
-  for (let i = 60; i < candles.length - 1; i++) {
-    if (i <= openUntil) continue; // one trade at a time per symbol
-    const slice = candles.slice(0, i + 1);
-    const higherSlice = higher.filter(c => c.openTime <= candles[i].openTime);
-    const sig = analyze({ symbol, candles: slice, higherCandles: higherSlice });
-    if (sig.direction === 'NO_TRADE') continue;
-    const buy = sig.direction === 'BUY';
-    const risk = Math.abs(sig.entry - sig.stopLoss);
-    let resultR = null, exitIndex = null, outcome = 'timeout';
-    const maxHold = Math.min(candles.length - 1, i + 96); // 24h of 15m candles
-    for (let j = i + 1; j <= maxHold; j++) {
-      const c = candles[j];
-      const hitSl = buy ? c.low <= sig.stopLoss : c.high >= sig.stopLoss;
-      const hitTp = buy ? c.high >= sig.takeProfit1 : c.low <= sig.takeProfit1;
-      if (hitSl) { resultR = -1; outcome = 'sl'; exitIndex = j; break; } // ambiguous same-candle = loss
-      if (hitTp) { resultR = sig.riskReward1; outcome = 'tp1'; exitIndex = j; break; }
-    }
-    if (resultR === null) {
-      exitIndex = maxHold;
-      resultR = (buy ? 1 : -1) * (candles[maxHold].close - sig.entry) / risk;
-    }
-    trades.push({ symbol, direction: sig.direction, entry: sig.entry, stopLoss: sig.stopLoss, takeProfit1: sig.takeProfit1, score: sig.score, outcome, resultR: Math.round(resultR * 100) / 100, at: new Date(candles[i].openTime).toISOString() });
-    openUntil = exitIndex;
+const COST_PCT = 0.0015;
+
+function summarize(trades) {
+  if (!trades.length) return { trades: 0, winRate: null, totalR: 0, avgR: null, maxDrawdownR: 0 };
+  const totalR = trades.reduce((s, t) => s + t.netR, 0);
+  let equity = 0, peak = 0, maxDrawdownR = 0;
+  for (const t of trades) {
+    equity += t.netR; peak = Math.max(peak, equity);
+    maxDrawdownR = Math.max(maxDrawdownR, peak - equity);
   }
-  const wins = trades.filter(t => t.resultR > 0).length;
-  const totalR = trades.reduce((s, t) => s + t.resultR, 0);
-  let peak = 0, equity = 0, maxDrawdownR = 0;
-  for (const t of trades) { equity += t.resultR; peak = Math.max(peak, equity); maxDrawdownR = Math.max(maxDrawdownR, peak - equity); }
+  const wins = trades.filter(t => t.netR > 0).length;
   return {
-    symbol, candles: candles.length,
-    from: candles.length ? new Date(candles[0].openTime).toISOString() : null,
-    to: candles.length ? new Date(candles[candles.length - 1].openTime).toISOString() : null,
-    trades: trades.length, wins, losses: trades.length - wins,
-    winRate: trades.length ? Math.round(wins / trades.length * 1000) / 10 : null,
+    trades: trades.length,
+    winRate: Math.round(wins / trades.length * 1000) / 10,
     totalR: Math.round(totalR * 100) / 100,
-    avgR: trades.length ? Math.round(totalR / trades.length * 100) / 100 : null,
+    avgR: Math.round(totalR / trades.length * 1000) / 1000,
     maxDrawdownR: Math.round(maxDrawdownR * 100) / 100,
-    detail: trades,
   };
 }
 
+function simulate(symbol, candles, higher, splitTime, period) {
+  const trades = [];
+  let openUntil = -1;
+  let higherIdx = -1;
+  for (let i = 300; i < candles.length - 1; i++) {
+    while (higherIdx + 1 < higher.length && higher[higherIdx + 1].closeTime <= candles[i].closeTime) higherIdx++;
+    if (i <= openUntil) continue;
+    const inPeriod = period === 'tuning'
+      ? candles[i].openTime >= candles[0].openTime + 10 * 86400000 && candles[i].openTime < splitTime
+      : candles[i].openTime >= splitTime;
+    if (!inPeriod) continue;
+    const sig = analyze({
+      symbol,
+      candles: candles.slice(Math.max(0, i - 999), i + 1),
+      higherCandles: higher.slice(Math.max(0, higherIdx - 499), higherIdx + 1),
+      now: candles[i].closeTime + 1,
+    });
+    if (sig.direction === 'NO_TRADE') continue;
+    const dir = sig.direction === 'BUY' ? 1 : -1;
+    const entry = sig.entry;
+    const risk = Math.abs(entry - sig.stopLoss);
+    let stop = sig.stopLoss;
+    let best = entry;
+    let grossR = null, outcome = 'timeout';
+    const maxHold = Math.min(candles.length - 1, i + DEFAULTS.maxHoldHours);
+    let exitIndex = maxHold;
+    for (let j = i + 1; j <= maxHold; j++) {
+      const c = candles[j];
+      const trail = best - dir * sig.trailDistance;
+      stop = dir > 0 ? Math.max(stop, trail) : Math.min(stop, trail);
+      const hitStop = dir > 0 ? c.low <= stop : c.high >= stop;
+      if (hitStop) { grossR = dir * (stop - entry) / risk; outcome = 'trailing_stop'; exitIndex = j; break; }
+      best = dir > 0 ? Math.max(best, c.high) : Math.min(best, c.low);
+    }
+    if (grossR === null) grossR = dir * (candles[maxHold].close - entry) / risk;
+    const costR = COST_PCT * entry / risk;
+    trades.push({
+      symbol, direction: sig.direction, score: sig.score, outcome,
+      grossR, netR: grossR - costR,
+      at: new Date(candles[i].openTime).toISOString(),
+    });
+    openUntil = exitIndex;
+  }
+  return trades;
+}
+
+async function backtest(days = 1095, symbols = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'], fetchImpl = fetchCandlesRange) {
+  const report = { days, costPctRoundTrip: COST_PCT, config: DEFAULTS, periods: {} };
+  const all = { tuning: [], oos: [] };
+  for (const symbol of symbols) {
+    const [candles, higher] = await Promise.all([
+      fetchImpl(symbol, '1h', days),
+      fetchImpl(symbol, '4h', days),
+    ]);
+    const splitTime = candles[0].openTime + 0.6 * (candles[candles.length - 1].openTime - candles[0].openTime);
+    report.from = new Date(candles[0].openTime).toISOString();
+    report.to = new Date(candles[candles.length - 1].openTime).toISOString();
+    report.split = new Date(splitTime).toISOString();
+    for (const period of ['tuning', 'oos']) {
+      const trades = simulate(symbol, candles, higher, splitTime, period);
+      all[period].push(...trades);
+      report.periods[period] = report.periods[period] || {};
+      report.periods[period][symbol] = summarize(trades);
+    }
+  }
+  for (const period of ['tuning', 'oos']) {
+    all[period].sort((a, b) => a.at.localeCompare(b.at));
+    report.periods[period].ALL = summarize(all[period]);
+  }
+  return report;
+}
+
 if (require.main === module) {
-  const symbol = (process.argv[2] || 'BTCUSDT').toUpperCase();
-  const limit = Number(process.argv[3] || 1000);
-  backtest(symbol, limit)
-    .then(r => { const { detail, ...summary } = r; console.log(JSON.stringify(summary, null, 2)); console.log('Last trades:', JSON.stringify(detail.slice(-5), null, 2)); })
+  const days = Number(process.argv[2] || 1095);
+  const symbols = (process.argv[3] || 'BTCUSDT,ETHUSDT,SOLUSDT').split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
+  backtest(days, symbols)
+    .then(r => console.log(JSON.stringify(r, null, 2)))
     .catch(e => { console.error('Backtest failed (network?):', e.message); process.exit(1); });
 }
 
-module.exports = { backtest };
+module.exports = { backtest, simulate, summarize, COST_PCT };
