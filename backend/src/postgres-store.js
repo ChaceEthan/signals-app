@@ -198,7 +198,7 @@ function createPostgresStore({
         err.code = 'postgres_unavailable';
         throw err;
       }
-      const [users, sessions, signals, events, scanRuns, outbox, overrides, latest, backtestJobs] = await Promise.all([
+      const [users, sessions, signals, events, scanRuns, outbox, overrides, latest, backtestJobs, journal, prefs] = await Promise.all([
         p.query('SELECT id, email, password_hash, created_at FROM users ORDER BY created_at'),
         p.query('SELECT token_hash, user_id, expires_at, created_at FROM sessions WHERE expires_at > now()'),
         p.query('SELECT * FROM signals ORDER BY created_at'),
@@ -208,6 +208,8 @@ function createPostgresStore({
         p.query('SELECT symbol, enabled FROM instrument_overrides'),
         p.query('SELECT symbol, result FROM latest_results'),
         p.query('SELECT * FROM backtest_jobs ORDER BY created_at DESC LIMIT 50'),
+        p.query('SELECT id, user_id, trade, created_at, updated_at FROM journal_trades ORDER BY created_at'),
+        p.query('SELECT user_id, prefs FROM user_preferences'),
       ]);
       return {
         users: users.rows.map(r => ({
@@ -226,6 +228,14 @@ function createPostgresStore({
           r.symbol, typeof r.result === 'string' ? JSON.parse(r.result) : r.result,
         ])),
         backtestJobs: backtestJobs.rows.map(backtestJobFromRow).reverse(),
+        journalTrades: journal.rows.map(r => ({
+          ...(typeof r.trade === 'string' ? JSON.parse(r.trade) : r.trade),
+          id: r.id, userId: r.user_id,
+          createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
+        })),
+        userPreferences: Object.fromEntries(prefs.rows.map(r => [
+          r.user_id, typeof r.prefs === 'string' ? JSON.parse(r.prefs) : r.prefs,
+        ])),
       };
     },
     async close() { if (pool && pool.end) await pool.end(); pool = null; },
@@ -418,6 +428,33 @@ function createPostgresStore({
         : await p.query(
           'SELECT * FROM backtest_checkpoints WHERE kind = $1 AND years = $2', [kind, years]);
       return result.rows.map(checkpointFromRow);
+    },
+
+    // Phase 6 journal + preferences. user_id scoping in every statement.
+    async onCreateJournalTrade(record) {
+      const p = await loadPool();
+      const { id, userId, createdAt, updatedAt, ...trade } = record;
+      await p.query(
+        'INSERT INTO journal_trades (id, user_id, trade, created_at, updated_at) VALUES ($1,$2,$3,$4,$5)',
+        [id, userId, JSON.stringify(trade), createdAt, updatedAt]);
+    },
+    async onUpdateJournalTrade(record) {
+      const p = await loadPool();
+      const { id, userId, createdAt, updatedAt, ...trade } = record;
+      await p.query(
+        'UPDATE journal_trades SET trade=$3, updated_at=$4 WHERE id=$1 AND user_id=$2',
+        [id, userId, JSON.stringify(trade), updatedAt]);
+    },
+    async onDeleteJournalTrade(userId, id) {
+      const p = await loadPool();
+      await p.query('DELETE FROM journal_trades WHERE id=$1 AND user_id=$2', [id, userId]);
+    },
+    async onSetUserPreferences(userId, prefs) {
+      const p = await loadPool();
+      await p.query(
+        `INSERT INTO user_preferences (user_id, prefs, updated_at) VALUES ($1,$2,now())
+         ON CONFLICT (user_id) DO UPDATE SET prefs = EXCLUDED.prefs, updated_at = now()`,
+        [userId, JSON.stringify(prefs || {})]);
     },
     async onSetInstrumentOverride(symbol, enabled) {
       const p = await loadPool();

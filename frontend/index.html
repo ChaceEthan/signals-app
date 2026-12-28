@@ -49,7 +49,9 @@
   <section class="card">
     <h2>🗓️ Economic calendar &amp; sessions</h2>
     <p class="muted" id="sessionsLine">Loading sessions…</p>
-    <div id="calendarBox" class="muted">Loading calendar…</div>
+    <div class="row"><select id="calendarCcy"><option value="">All currencies</option></select>
+<label class="muted"><input type="checkbox" id="notifyInApp" style="width:auto"> In-app news warnings (preference saved when logged in; no Telegram/email spam)</label></div>
+<div id="calendarBox" class="muted">Loading calendar…</div>
     <p class="muted">Official release schedules only (Fed, BLS, ECB, BoE, BoJ, RBA, BoC, SNB, RBNZ). Forecast/actual are not shown — that is licensed data, never invented. Around high-impact news the algorithm says <strong>WAIT FOR NEWS</strong> instead of opening new signals; open signals are flagged, not auto-closed.</p>
   </section>
 
@@ -59,6 +61,90 @@
       <thead><tr><th>Pair</th><th>Direction</th><th>Entry</th><th>TP1</th><th>SL</th><th>Status</th><th>Result</th><th>Time</th></tr></thead>
       <tbody id="history"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
     </table></div>
+  </section>
+
+
+  <section class="card" id="journalSection">
+    <h2>📓 Trading journal</h2>
+    <p class="muted">Your own manual trades (login required, only you see them). R needs a stop loss — without one we show P&amp;L only, never a guessed R. Screenshot = paste a link (upload storage not built yet).</p>
+    <div id="journalStats" class="muted">Login to use the journal.</div>
+    <form id="journalForm">
+      <div class="row">
+        <input id="jInstrument" placeholder="Instrument e.g. EUR/USD or BTC/USD" required>
+        <select id="jDirection"><option>BUY</option><option>SELL</option></select>
+      </div>
+      <div class="row">
+        <input id="jEntry" type="number" step="any" placeholder="Entry price" required>
+        <input id="jExit" type="number" step="any" placeholder="Exit price (blank = open)">
+        <input id="jStop" type="number" step="any" placeholder="Stop loss (for R)">
+      </div>
+      <div class="row">
+        <input id="jSize" type="number" step="any" placeholder="Size" required>
+        <select id="jSizeUnit"><option value="lots">lots</option><option value="units">units/coins</option></select>
+        <input id="jCosts" type="number" step="any" placeholder="Costs (spread/fees, quote ccy)">
+      </div>
+      <div class="row">
+        <input id="jOpened" type="datetime-local" title="Opened">
+        <input id="jClosed" type="datetime-local" title="Closed">
+        <select id="jPlan"><option value="">Followed plan? (self-tag)</option><option value="true">Yes</option><option value="false">No</option></select>
+      </div>
+      <input id="jNotes" placeholder="Notes — what was the plan, what happened?">
+      <input id="jScreenshot" placeholder="Screenshot link https://… (optional)">
+      <div class="row">
+        <button type="submit" id="journalSaveBtn">Add trade</button>
+        <button type="button" class="secondary" id="journalCancelEdit" style="display:none">Cancel edit</button>
+        <a href="/api/journal/export.csv"><button type="button" class="secondary">Export CSV</button></a>
+        <label class="secondary" style="padding:12px;border-radius:10px;background:#1e293b;cursor:pointer">Import CSV<input id="journalImport" type="file" accept=".csv,text/csv" style="display:none"></label>
+      </div>
+      <p id="journalMsg" class="msg"></p>
+    </form>
+    <div id="journalList" class="muted"></div>
+  </section>
+
+  <section class="card">
+    <h2>🧮 Position size calculator</h2>
+    <p class="muted">Arithmetic, not advice. Conversion rate is typed by you (no live FX feed at $0): account currency per 1 quote currency, e.g. USD account + USD/JPY at 150 → rate 0.00667.</p>
+    <form id="calcForm">
+      <div class="row">
+        <input id="cBalance" type="number" step="any" placeholder="Balance" required>
+        <input id="cRisk" type="number" step="any" placeholder="Risk %" value="1" required>
+        <input id="cAccount" placeholder="Account ccy" value="USD">
+      </div>
+      <div class="row">
+        <input id="cInstrument" placeholder="Instrument e.g. USD/JPY, XAU/USD, BTC/USD" required>
+        <input id="cEntry" type="number" step="any" placeholder="Entry price (for % SL)">
+      </div>
+      <div class="row">
+        <input id="cSl" type="number" step="any" placeholder="SL distance" required>
+        <select id="cSlUnit"><option value="pips">pips</option><option value="price">price</option><option value="percent">percent</option></select>
+        <input id="cRate" type="number" step="any" placeholder="Conversion rate (if quote ≠ account)">
+      </div>
+      <button type="submit">Calculate</button>
+      <p id="calcMsg" class="msg"></p>
+      <div id="calcResult" class="muted"></div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>🛡️ Portfolio risk dashboard</h2>
+    <p class="muted">From your open journal trades + active app paper signals. Analytics, not a recommendation. Shared currency legs = correlated, not independent bets.</p>
+    <div class="row"><input id="riskPct" type="number" step="any" value="1" title="Assumed risk % per trade">
+    <button type="button" id="riskBtn">Load risk</button></div>
+    <div id="riskBox" class="muted">Login, then load.</div>
+  </section>
+
+  <section class="card">
+    <h2>🔭 Market scanner</h2>
+    <p class="muted">Observations from the last scheduled scan only — <strong>not recommendations</strong>. Scanner spends no extra provider budget.</p>
+    <button type="button" id="scannerBtn">Load scanner</button>
+    <div id="scannerBox" class="muted">Login, then load.</div>
+  </section>
+
+  <section class="card">
+    <h2>🔬 Research laboratory</h2>
+    <p class="muted">Strategy versions, rejected variants, hypotheses and limitations — the honest record, including what failed.</p>
+    <button type="button" id="researchBtn">Load research lab</button>
+    <div id="researchBox" class="muted"></div>
   </section>
 
   <section class="card">
@@ -108,6 +194,7 @@
       <button type="button" id="runBacktest4bBtn">Run / Resume Phase 4b</button>
       <button type="button" id="loadLatestJobBtn">Load latest job</button>
       <button type="button" id="testTelegramBtn">Test Telegram</button>
+      <button type="button" id="publishingBtn">Publishing controls</button>
     </div>
     <p class="muted">Phase 4b tests 8 pre-registered variants (H4/D1, ADX≥40, score≥6, London+NY, wider stop/trail, mean-reversion majors, gold-session) against the baseline, with a promotion gate defined before running. History is cached in Postgres after the first fetch, so repeat runs use ~0 credits. Each variant+instrument pair is checkpointed in Postgres as it finishes: if Render restarts mid-run, tapping <strong>Run / Resume Phase 4b</strong> continues where it stopped (resumed pairs are skipped and counted), and an interrupted run auto-resumes up to 3 times on startup. A single variant can be run alone to fit Render free comfortably. Live signals are <strong>not</strong> changed by a Phase 4b run.</p>
     <p id="telegramTestMsg" class="msg"></p>

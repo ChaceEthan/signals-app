@@ -1,5 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
+let calendarEvents = [];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = n => n === null || n === undefined ? '-' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 6 });
 
@@ -75,6 +76,10 @@ async function refreshAuth() {
     $('authArea').innerHTML = `<span class="muted">${esc(user.email)}</span> <button id="logoutBtn" class="secondary">Logout</button>`;
     $('logoutBtn').onclick = async () => { await api('/api/auth/logout', { method: 'POST', body: '{}' }); location.reload(); };
     await loadSignals().catch(e => { $('signalsMeta').textContent = e.message; });
+    loadJournal().catch(() => {});
+    api('/api/tools/preferences').then(({ preferences }) => {
+      if (preferences) $('notifyInApp').checked = Boolean(preferences.notifyInApp);
+    }).catch(() => {});
   } else {
     $('authArea').innerHTML = '';
     $('loginSection').classList.remove('hidden');
@@ -99,8 +104,13 @@ async function loadCalendar() {
   $('sessionsLine').innerHTML = 'Sessions now: <strong>' + esc(ses.active.join(' + ') || 'none (weekend/quiet hours)') + '</strong>'
     + (ses.overlaps.length ? ' · overlap: ' + esc(ses.overlaps.join(', ')) : '');
   const warn = c.calendarStale ? `<div class="warn">⚠️ ${esc(c.staleWarning)}</div>` : '';
-  const rows = (c.events || []).filter(e => new Date(e.at) >= new Date(Date.now() - 3600e3)).slice(0, 12).map(e =>
-    `<tr><td>${esc(e.currency)}</td><td>${esc(e.name)}${e.timeIsApproximate ? ' (time approx.)' : ''}</td>`
+  calendarEvents = c.events || [];
+  const ccys = [...new Set(calendarEvents.map(e => e.currency))].sort();
+  const sel = $('calendarCcy');
+  if (sel && sel.options.length <= 1) ccys.forEach(cy => { const o = document.createElement('option'); o.value = cy; o.textContent = cy; sel.appendChild(o); });
+  const ccyFilter = sel ? sel.value : '';
+  const rows = calendarEvents.filter(e => new Date(e.at) >= new Date(Date.now() - 3600e3) && (!ccyFilter || e.currency === ccyFilter)).slice(0, 12).map(e =>
+    `<tr><td>${esc(e.currency)}</td><td>${esc(e.name)}${e.timeIsApproximate ? ' (time approx.)' : ''}<br><small>${esc(e.explanation || '')} Forecast/actual: not shown (licensed, never invented).</small></td>`
     + `<td>${esc(new Date(e.at).toLocaleString())}</td><td>${esc(e.impact)}</td>`
     + `<td>${e.inWindowNow ? '<strong>WAIT FOR NEWS window</strong>' : esc(new Date(e.windowStart).toLocaleString()) + ' → ' + esc(new Date(e.windowEnd).toLocaleTimeString())}</td></tr>`).join('');
   $('calendarBox').innerHTML = warn + (rows
@@ -266,3 +276,149 @@ async function startBacktest(kind) {
 }
 $('runBacktestBtn').addEventListener('click', () => startBacktest('phase4'));
 $('runBacktest4bBtn').addEventListener('click', () => startBacktest('phase4b'));
+
+// ---- Phase 6 tools ----
+let journalEditId = null;
+async function loadJournal() {
+  const data = await api('/api/journal');
+  const st = data.stats;
+  $('journalStats').innerHTML = `<div class="stats">${[
+    ['Closed', st.closedTrades], ['Win rate', st.winRate === null ? '—' : st.winRate + '%'],
+    ['Expectancy', st.expectancyR === null ? '—' : st.expectancyR + 'R'],
+    ['Total R', st.totalR ?? '—'], ['Profit factor', st.profitFactor ?? '—'],
+    ['Max DD (R)', st.maxDrawdownR ?? '—'], ['Open', st.openTrades],
+    ['Plan adherence', st.discipline.adherencePct === null ? '—' : st.discipline.adherencePct + '%'],
+  ].map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('')}</div>
+  <p class="muted">${esc(st.note)} Trades/week: ${esc(st.tradesPerWeek ?? '—')} · avg hold: ${esc(st.avgHoldHours ?? '—')}h</p>`;
+  $('journalList').innerHTML = data.trades.length
+    ? `<div class="tableWrap"><table><thead><tr><th>Instrument</th><th>Dir</th><th>Entry</th><th>Exit</th><th>Size</th><th>P&amp;L</th><th>R</th><th></th></tr></thead><tbody>${
+      data.trades.map(t => `<tr><td>${esc(t.instrument)}${t.screenshotUrl ? ` <a href="${esc(t.screenshotUrl)}" target="_blank" rel="noopener">📷</a>` : ''}<br><small>${esc(t.notes || '')}</small></td>
+      <td>${badge(t.direction)}</td><td>${fmt(t.entryPrice)}</td><td>${fmt(t.exitPrice)}</td>
+      <td>${esc(t.size)} ${esc(t.sizeUnit)}</td>
+      <td class="${t.result.pnl > 0 ? 'win' : t.result.pnl < 0 ? 'loss' : ''}">${t.result.pnl ?? 'open'}</td>
+      <td>${t.result.realizedR ?? '—'}</td>
+      <td><button type="button" class="secondary" data-edit="${esc(t.id)}">Edit</button>
+      <button type="button" class="secondary" data-del="${esc(t.id)}">Delete</button></td></tr>`).join('')
+    }</tbody></table></div>`
+    : 'No journal trades yet. Add your first manual trade above.';
+  document.querySelectorAll('[data-del]').forEach(b => { b.onclick = async () => {
+    if (!confirm('Delete this journal trade?')) return;
+    await api('/api/journal/' + b.dataset.del, { method: 'DELETE' }); loadJournal();
+  }; });
+  document.querySelectorAll('[data-edit]').forEach(b => { b.onclick = () => {
+    const t = data.trades.find(x => x.id === b.dataset.edit); if (!t) return;
+    journalEditId = t.id;
+    $('jInstrument').value = t.instrument; $('jDirection').value = t.direction;
+    $('jEntry').value = t.entryPrice; $('jExit').value = t.exitPrice ?? '';
+    $('jStop').value = t.stopLoss ?? ''; $('jSize').value = t.size;
+    $('jSizeUnit').value = t.sizeUnit; $('jCosts').value = t.costs || '';
+    $('jNotes').value = t.notes || ''; $('jScreenshot').value = t.screenshotUrl || '';
+    $('jPlan').value = t.followedPlan === null ? '' : String(t.followedPlan);
+    $('journalSaveBtn').textContent = 'Save edit';
+    $('journalCancelEdit').style.display = '';
+    $('journalSection').scrollIntoView({ behavior: 'smooth' });
+  }; });
+}
+$('journalCancelEdit').onclick = () => {
+  journalEditId = null; $('journalForm').reset();
+  $('journalSaveBtn').textContent = 'Add trade'; $('journalCancelEdit').style.display = 'none';
+};
+$('journalForm').addEventListener('submit', async e => {
+  e.preventDefault(); $('journalMsg').textContent = '';
+  const body = {
+    instrument: $('jInstrument').value, direction: $('jDirection').value,
+    entryPrice: $('jEntry').value, exitPrice: $('jExit').value || null,
+    stopLoss: $('jStop').value || null, size: $('jSize').value,
+    sizeUnit: $('jSizeUnit').value, costs: $('jCosts').value || 0,
+    openedAt: $('jOpened').value || null, closedAt: $('jClosed').value || null,
+    notes: $('jNotes').value, screenshotUrl: $('jScreenshot').value,
+    followedPlan: $('jPlan').value === '' ? null : $('jPlan').value === 'true',
+  };
+  try {
+    await api(journalEditId ? '/api/journal/' + journalEditId : '/api/journal',
+      { method: journalEditId ? 'PUT' : 'POST', body: JSON.stringify(body) });
+    journalEditId = null; $('journalForm').reset();
+    $('journalSaveBtn').textContent = 'Add trade'; $('journalCancelEdit').style.display = 'none';
+    await loadJournal();
+  } catch (err) { $('journalMsg').textContent = err.message; }
+});
+$('journalImport').addEventListener('change', async e => {
+  const file = e.target.files[0]; if (!file) return;
+  try {
+    const csv = await file.text();
+    const r = await api('/api/journal/import', { method: 'POST', body: JSON.stringify({ csv }) });
+    $('journalMsg').textContent = `Imported ${r.imported} trades.`
+      + (r.errors.length ? ' Row errors: ' + r.errors.map(x => `row ${x.row}: ${x.error}`).join(' | ') : '');
+    await loadJournal();
+  } catch (err) { $('journalMsg').textContent = err.message; }
+});
+$('calcForm').addEventListener('submit', async e => {
+  e.preventDefault(); $('calcMsg').textContent = '';
+  try {
+    const r = await api('/api/tools/position-size', { method: 'POST', body: JSON.stringify({
+      balance: $('cBalance').value, riskPct: $('cRisk').value,
+      accountCurrency: $('cAccount').value, instrument: $('cInstrument').value,
+      entryPrice: $('cEntry').value || null, slDistance: $('cSl').value,
+      slUnit: $('cSlUnit').value, conversionRate: $('cRate').value || null,
+    }) });
+    $('calcResult').innerHTML = `<p><strong>${esc(r.lots)} lots</strong> (${esc(r.units)} units) · risk ${esc(r.riskAmount)} ${esc(r.accountCurrency)}
+      · SL ${esc(r.slPips ?? '—')} pips · pip value/lot ${esc(r.pipValuePerLot ?? '—')} ${esc(r.accountCurrency)}</p>
+      <p>${esc(r.example)}</p>${(r.warnings || []).map(w => `<div class="warn">⚠️ ${esc(w)}</div>`).join('')}
+      <p class="muted">${esc(r.note)}</p>`;
+  } catch (err) { $('calcMsg').textContent = err.message; }
+});
+$('riskBtn').onclick = async () => {
+  try {
+    const r = await api('/api/tools/portfolio-risk?riskPct=' + encodeURIComponent($('riskPct').value || 1));
+    $('riskBox').innerHTML = `<p>${esc(r.positionCount)} open positions · aggregate risk ≈ <strong>${esc(r.aggregateRiskPct)}%</strong> at ${esc(r.riskPctPerTrade)}%/trade</p>
+      <p>Currency exposure: ${esc(Object.entries(r.currencyExposure).map(([k, v]) => `${k} ${v > 0 ? '+' : ''}${v}`).join(' · ') || 'none')}
+      · Groups: ${esc(Object.entries(r.groups).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'none')}</p>
+      ${(r.warnings || []).map(w => `<div class="warn">⚠️ ${esc(w)}</div>`).join('')}
+      <p class="muted">${esc(r.note)}</p>`;
+  } catch (err) { $('riskBox').textContent = err.message; }
+};
+$('scannerBtn').onclick = async () => {
+  try {
+    const r = await api('/api/tools/scanner');
+    $('scannerBox').innerHTML = `<div class="tableWrap"><table><thead><tr><th>Instrument</th><th>Observation</th><th>Trend</th><th>Volatility</th><th>Data age</th></tr></thead><tbody>${
+      r.rows.map(x => x.available
+        ? `<tr><td>${esc(x.symbol)}<br><small>${esc(x.label)}</small></td><td>${esc(x.condition)} · last scan ${esc(x.lastScanDirection)}</td><td>${esc(x.trend)} · 4h ${esc(x.higherTrend)}</td><td>${esc(x.volatility)} · RSI ${esc(x.rsi ?? '—')}</td><td>${esc(x.dataAgeMinutes ?? '—')} min${x.stale ? ' ⚠️ stale' : ''}</td></tr>`
+        : `<tr><td>${esc(x.symbol)}</td><td colspan="4">${esc(x.condition)}</td></tr>`).join('')
+    }</tbody></table></div><p class="muted">${esc(r.note)}</p>`;
+  } catch (err) { $('scannerBox').textContent = err.message; }
+};
+$('researchBtn').onclick = async () => {
+  try {
+    const r = await api('/api/tools/research');
+    $('researchBox').innerHTML = `
+      <h3>Strategy versions</h3>${r.strategyVersions.map(v => `<p><strong>${esc(v.version)}:</strong> ${esc(v.summary)}</p>`).join('')}
+      <h3>Phase 4</h3><p>${esc(r.phase4.summary)} Majors test expectancy: ${esc(Object.entries(r.phase4.forexMajorsTestExpectancyR).map(([k, v]) => `${k} ${v}R`).join(' · '))}</p>
+      <p>Gold: ${esc(r.phase4.gold)} Crypto: ${esc(r.phase4.crypto)} Pooled: ${esc(r.phase4.pooledBaseline)}</p>
+      <h3>Phase 4b — all rejected</h3><p>${esc(r.phase4b.summary)}</p><ul>${r.phase4b.variants.map(v => `<li>${esc(v)}</li>`).join('')}</ul>
+      <h3>Hypotheses</h3>${r.hypotheses.map(h => `<p><strong>${esc(h.id)} ${esc(h.name)}</strong> — ${esc(h.status)}<br>${esc(h.rationale)}<br><small>${esc((h.references || []).join(' '))}</small></p>`).join('')}
+      <h3>Promotion gate</h3><p>${esc(r.promotionGate)}</p>
+      <h3>Methodology</h3><p>${esc(r.methodology)}</p>
+      <h3>Limitations</h3><ul>${r.limitations.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+  } catch (err) { $('researchBox').textContent = err.message; }
+};
+
+const calSel = $('calendarCcy');
+if (calSel) calSel.addEventListener('change', () => loadCalendar().catch(() => {}));
+const notifyBox = $('notifyInApp');
+if (notifyBox) notifyBox.addEventListener('change', async () => {
+  try {
+    await api('/api/tools/preferences', { method: 'PUT', body: JSON.stringify({
+      calendarCurrencies: calSel && calSel.value ? [calSel.value] : [],
+      notifyInApp: notifyBox.checked,
+    }) });
+  } catch { /* logged-out: preference applies after login */ }
+});
+const pubBtn = $('publishingBtn');
+if (pubBtn) pubBtn.onclick = async () => {
+  try {
+    const r = await adminApi('/api/admin/publishing');
+    $('backtestMsg').textContent = 'Telegram: ' + r.telegramInstruments.join(', ')
+      + ' · ' + Object.entries(r.modes).map(([k, v]) => k + ': ' + v).join(' · ')
+      + ' · ' + r.note;
+  } catch (e) { $('backtestMsg').textContent = e.message; }
+};
