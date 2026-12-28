@@ -76,7 +76,7 @@ async function loadSignals() {
       <span>Support / Resistance</span><b>${fmt(s.indicators?.support)} / ${fmt(s.indicators?.resistance)}</b>
       <span>Time</span><b>${esc(new Date(s.createdAt).toLocaleString())}</b>
     </div>
-    <ul class="reasons">${(s.reasons || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+    <details class="reasonsBox"><summary>Why? (reasons)</summary><ul class="reasons">${(s.reasons || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul></details>
   </article>`).join('');
 }
 
@@ -477,3 +477,19 @@ if (resetBtn) resetBtn.onclick = async () => {
     $('password').value = '';
   } catch (e) { msg.style.color = ''; msg.textContent = e.message; }
 };
+
+
+// --- Tab navigation (UI redesign; panels wrap existing sections, IDs unchanged) ---
+function showTab(name) {
+  document.querySelectorAll('.tabPanel').forEach(el => el.classList.toggle('hidden', el.id !== 'panel-' + name));
+  document.querySelectorAll('.tabBtn').forEach(btn => {
+    const active = btn.dataset.tab === name;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  try { history.replaceState(null, '', '#' + name); } catch {}
+  window.scrollTo({ top: 0 });
+}
+document.querySelectorAll('.tabBtn').forEach(btn => btn.addEventListener('click', () => showTab(btn.dataset.tab)));
+const initialTab = (location.hash || '').replace('#', '');
+if (['signals', 'journal', 'tools', 'calendar', 'more'].includes(initialTab)) showTab(initialTab);
