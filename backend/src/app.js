@@ -12,6 +12,7 @@ const { hashPassword, verifyPassword, newSessionToken, safeEqual } = require('./
 const { formatSignal, formatResolution, sendTelegram } = require('./telegram');
 const { loadCalendar, newsConfig, protectionFor, calendarStatus, publicEvent } = require('./calendar');
 const { sessionsAt } = require('./sessions');
+const { createBacktestJobRunner } = require('./backtest-job');
 
 // Frontend PWA lives in ../frontend relative to the repo root
 // (backend/src -> ../../frontend). FRONTEND_DIR overrides for other layouts.
@@ -62,7 +63,7 @@ function createApp({
   fetchCandlesImpl = null, fetchPriceImpl = null, // legacy test injection
   sendTelegramImpl = sendTelegram,
   instruments = null, marketData = null, env = process.env, nowFn = Date.now,
-  calendar = null,
+  calendar = null, backtestFetchImpl = null, // test injection for Phase 4 job
 } = {}) {
   const registry = instruments || loadInstruments(env);
   const market = marketData || createMarketData({
@@ -76,6 +77,11 @@ function createApp({
   // Phase 3: official-schedule calendar + news protection + sessions.
   const calendarProvider = calendar || loadCalendar(env);
   const newsCfg = newsConfig(env);
+  // Phase 4 admin backtest job: runs here, where TWELVEDATA_API_KEY lives.
+  const backtestJobs = createBacktestJobRunner({
+    store: db, registry, market, env, calendar: calendarProvider,
+    fetchHistoryImpl: backtestFetchImpl, nowFn,
+  });
 
   // Active signals inside a news window are flagged, never auto-closed:
   // the pause stops NEW signals; it does not protect open positions.
@@ -105,6 +111,11 @@ function createApp({
   async function init() {
     const status = await db.init();
     applyInstrumentOverrides();
+    // A backtest job still queued/running at startup died with the old
+    // process (Render free spin-down/restart): mark it interrupted,
+    // partial results intact, instead of pretending it is still running.
+    try { await backtestJobs.markInterruptedOnStartup(); }
+    catch (e) { console.error('backtest job startup check failed:', e.message); }
     try { await flushTelegramOutbox(); } catch (e) { console.error('telegram outbox flush at startup failed:', e.message); }
     return status;
   }
@@ -553,12 +564,43 @@ function createApp({
           sessions: sessionsAt(nowFn()),
         });
       }
-      if (p === '/api/scan' && req.method === 'POST') {
+      // Admin gate (constant-time compare; token never logged/echoed).
+      const requireAdmin = () => {
         const adminToken = env.ADMIN_TOKEN || process.env.ADMIN_TOKEN;
-        if (!adminToken) return sendJson(res, 503, { error: 'ADMIN_TOKEN is not set on the server. Set it in host env (never in chat/GitHub).' });
+        if (!adminToken) {
+          sendJson(res, 503, { error: 'ADMIN_TOKEN is not set on the server. Set it in host env (never in chat/GitHub).' });
+          return false;
+        }
         const provided = req.headers['x-admin-token'] || '';
-        if (!safeEqual(provided, adminToken)) return sendJson(res, 401, { error: 'Invalid admin token.' });
+        if (!safeEqual(provided, adminToken)) {
+          sendJson(res, 401, { error: 'Invalid admin token.' });
+          return false;
+        }
+        return true;
+      };
+      if (p === '/api/scan' && req.method === 'POST') {
+        if (!requireAdmin()) return;
         return sendJson(res, 200, await scan());
+      }
+      // Phase 4 backtest on the server (key stays in host env).
+      if (p === '/api/admin/backtest-phase4' && req.method === 'POST') {
+        if (!requireAdmin()) return;
+        const body = await readBody(req).catch(() => null);
+        if (body === null) return sendJson(res, 400, { error: 'Invalid JSON body.' });
+        const { status, body: out } = await backtestJobs.start(body);
+        return sendJson(res, status, out);
+      }
+      const backtestMatch = p.match(/^\/api\/admin\/backtest-phase4\/([^/]+)$/);
+      if (backtestMatch && req.method === 'GET') {
+        if (!requireAdmin()) return;
+        const job = await db.getBacktestJob(decodeURIComponent(backtestMatch[1]));
+        if (!job) return sendJson(res, 404, { error: 'Backtest job not found.' });
+        return sendJson(res, 200, { job: backtestJobs.publicJob(job) });
+      }
+      if (p === '/api/admin/backtest-phase4' && req.method === 'GET') {
+        if (!requireAdmin()) return;
+        const jobs = await db.listBacktestJobs(10);
+        return sendJson(res, 200, { jobs: jobs.map(j => backtestJobs.publicJob(j)) });
       }
       if ((p === '/api/auth/signup' || p === '/api/auth/login') && req.method === 'POST') {
         const limit = authRateLimited(req);
@@ -602,7 +644,7 @@ function createApp({
 
   return {
     server, scan, resolveActive, init, flushTelegramOutbox,
-    store: db, instruments: registry, marketData: market, calendar: calendarProvider,
+    store: db, instruments: registry, marketData: market, calendar: calendarProvider, backtestJobs,
   };
 }
 

@@ -127,6 +127,26 @@ CREATE TABLE IF NOT EXISTS latest_results (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Phase 4 admin backtest jobs (additive). Partial per-instrument results
+-- are written as each instrument completes so a restart/spin-down keeps
+-- finished work; a job still 'running' at startup is marked interrupted.
+CREATE TABLE IF NOT EXISTS backtest_jobs (
+  id TEXT PRIMARY KEY,
+  status TEXT NOT NULL DEFAULT 'queued'
+    CHECK (status IN ('queued','running','completed','failed','interrupted')),
+  params JSONB NOT NULL DEFAULT '{}'::jsonb,
+  progress JSONB NOT NULL DEFAULT '{}'::jsonb,
+  partial JSONB NOT NULL DEFAULT '{}'::jsonb,
+  result JSONB,
+  report_markdown TEXT,
+  error TEXT,
+  credits_used INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS backtest_jobs_created_idx ON backtest_jobs(created_at DESC);
+
 CREATE OR REPLACE FUNCTION signals_reject_creation_update() RETURNS trigger AS $$
 BEGIN
   IF NEW.creation IS DISTINCT FROM OLD.creation
@@ -174,7 +194,7 @@ CREATE TRIGGER signal_events_no_delete
 
 const TABLES = [
   'users', 'sessions', 'signals', 'signal_events', 'scan_runs',
-  'telegram_outbox', 'instrument_overrides', 'latest_results',
+  'telegram_outbox', 'instrument_overrides', 'latest_results', 'backtest_jobs',
 ];
 
 module.exports = { MIGRATION_SQL, TABLES };

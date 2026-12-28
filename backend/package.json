@@ -8,7 +8,8 @@
   "scripts": {
     "backtest": "node scripts/backtest.js",
     "start": "node server.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "backtest:phase4": "node scripts/backtest-phase4.js"
   },
   "version": "0.3.0",
   "optionalDependencies": {

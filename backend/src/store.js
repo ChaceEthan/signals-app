@@ -52,7 +52,7 @@ const CACHE_SIGNAL_FIELDS = [
 function emptyData() {
   return {
     users: [], sessions: [], signals: [], signalEvents: [], scanRuns: [],
-    telegramOutbox: [], instrumentOverrides: {}, latest: {},
+    telegramOutbox: [], instrumentOverrides: {}, latest: {}, backtestJobs: [],
   };
 }
 function clone(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
@@ -345,6 +345,37 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
       return counts;
     },
 
+    // Phase 4 admin backtest jobs. Partial per-instrument results are
+    // saved as each instrument finishes, so a Render free spin-down /
+    // restart loses at most the instrument in flight, never everything.
+    async createBacktestJob(job) {
+      assertReady();
+      const record = clone(job);
+      data.backtestJobs.push(record);
+      await persist('onCreateBacktestJob', () => {
+        data.backtestJobs = data.backtestJobs.filter(j => j !== record);
+      }, record);
+      return clone(record);
+    },
+    async updateBacktestJob(id, patch) {
+      assertReady();
+      const job = data.backtestJobs.find(j => j.id === id);
+      if (!job) throw new Error(`backtest job: unknown job ${id}`);
+      const previous = clone(job);
+      Object.assign(job, clone(patch), { updatedAt: new Date().toISOString() });
+      await persist('onUpdateBacktestJob', () => { Object.assign(job, previous); }, clone(job));
+      return clone(job);
+    },
+    async getBacktestJob(id) {
+      assertReady();
+      const job = data.backtestJobs.find(j => j.id === id);
+      return job ? clone(job) : null;
+    },
+    async listBacktestJobs(limit = 20) {
+      assertReady();
+      return [...data.backtestJobs].reverse().slice(0, limit).map(clone);
+    },
+
     async getInstrumentOverrides() {
       assertReady();
       return { ...data.instrumentOverrides };
@@ -416,6 +447,7 @@ function createStore(file = process.env.DATA_FILE || path.join(__dirname, '..', 
     onAppendSignalEvent: persistHook, onRecordScanRun: persistHook,
     onEnqueueTelegram: persistHook, onUpdateTelegram: persistHook,
     onSetInstrumentOverride: persistHook,
+    onCreateBacktestJob: persistHook, onUpdateBacktestJob: persistHook,
   };
   // persistent=false: JSON file does not survive a Render redeploy.
   storeRef = createCoreStore({ mode: 'json', persistent: false, hooks });

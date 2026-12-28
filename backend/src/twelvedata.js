@@ -119,7 +119,65 @@ function createTwelveDataProvider({
     return candles;
   }
 
-  return { name: 'twelvedata', configured, fetchHourlyCandles };
+  /**
+   * Paginated H1 history for the Phase 4 backtest (5000 bars/request,
+   * 1 credit each). Every page goes through the SAME RequestBudget as live
+   * scanning (daily cap + per-minute pacing + 429 cooldown), so a backtest
+   * can never silently exceed the free tier or starve the scanner beyond
+   * the shared pacing. onPage({symbol, page, creditsUsed, bars}) reports
+   * progress. The key stays in env; errors never include the URL.
+   */
+  async function fetchHistory(instrument, { years = 3, now = nowFn(), onPage = null, maxPages = 10 } = {}) {
+    const symbol = instrument.providers.twelvedata;
+    if (!configured) {
+      throw new MarketDataError(
+        `${instrument.symbol}: Twelve Data not configured (TWELVEDATA_API_KEY not set in host env) — backtest cannot fetch history`,
+        'provider_not_configured');
+    }
+    const target = now - years * 365.25 * 24 * HOUR_MS;
+    let endDate = null;
+    let all = [];
+    let credits = 0;
+    while (credits < maxPages) {
+      if (budget) await budget.acquire(); // shared daily cap + pacing
+      const params = new URLSearchParams({
+        symbol, interval: '1h', outputsize: '5000', timezone: 'UTC', apikey: String(apiKey),
+      });
+      if (endDate) params.set('end_date', endDate);
+      let res;
+      try {
+        res = await fetchWithTimeout(fetchImpl, `${baseUrl}/time_series?${params}`,
+          { headers: { accept: 'application/json' } }, Math.max(timeoutMs, 30000));
+      } catch (e) {
+        if (e.code === 'timeout') throw e;
+        throw new MarketDataError(`Twelve Data history request failed for ${symbol}: ${e.message}`, 'provider_error');
+      }
+      credits += 1;
+      let json = null;
+      try { json = await res.json(); } catch { /* handled below */ }
+      if (!res.ok || (json && json.status === 'error')) {
+        const code = (json && Number(json.code)) || res.status;
+        if (code === 429 && budget) {
+          const retryAfter = Number(res.headers && res.headers.get && res.headers.get('retry-after'));
+          budget.noteRateLimited(retryAfter > 0 ? retryAfter * 1000 : 60000);
+        }
+        throw new MarketDataError(
+          `Twelve Data error ${code} for ${symbol}: ${(json && json.message) || res.statusText || 'request failed'}`,
+          code === 429 ? 'rate_limited' : 'provider_error');
+      }
+      const candles = parseTimeSeries(json);
+      if (onPage) await onPage({ symbol, page: credits, creditsUsed: credits, bars: candles.length }); // awaited: caller pacing applies between pages
+      if (!candles.length) break;
+      all = candles.concat(all);
+      if (candles[0].openTime <= target || candles.length < 5000) break;
+      endDate = new Date(candles[0].openTime - HOUR_MS).toISOString().slice(0, 19).replace('T', ' ');
+    }
+    const seen = new Map(all.map(c => [c.openTime, c]));
+    const out = [...seen.values()].filter(c => c.openTime >= target).sort((a, b) => a.openTime - b.openTime);
+    return { candles: out, creditsUsed: credits };
+  }
+
+  return { name: 'twelvedata', configured, fetchHourlyCandles, fetchHistory };
 }
 
 module.exports = { createTwelveDataProvider, parseTimeSeries, parseDateTimeUtc };

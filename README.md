@@ -258,7 +258,60 @@ npm test          # no dependencies needed for tests/JSON mode (Node >= 18)
 npm install       # installs optional pg driver, needed only with DATABASE_URL
 npm start         # http://localhost:3000
 npm run backtest  # 3-year tuning vs out-of-sample report (network, ~1 min)
+TWELVEDATA_API_KEY=<env only> npm run backtest:phase4 -- --years=3  # Phase 4 forex/metals, writes docs/BACKTEST_PHASE4.md
 ```
+
+## Phase 4 backtest — run it in the app (admin)
+
+The full forex/metals backtest runs **on the server**, where
+`TWELVEDATA_API_KEY` already lives in Render env. The key never leaves
+Render — not in chat, not in GitHub, not in your browser.
+
+**Exact steps for Isaac (after this PR is merged and Render redeploys):**
+
+1. Open the app: https://signals-app-ww2o.onrender.com (wait ~50s if the
+   free instance was asleep).
+2. Scroll to the bottom: **🔐 Admin — Phase 4 backtest**.
+3. Type the **ADMIN_TOKEN you invented** (the same value you put in Render
+   env — type it only into this box, never send it in chat).
+4. Leave **3 years** selected, tap **Run Phase 4 backtest**.
+5. **Keep the page open** and watch progress (instruments done, credits
+   used). Expected: ~32 Twelve Data credits, roughly 6–12 minutes
+   (fetching is paced to protect live scanning; then simulation + grid).
+6. When it completes, the full report (per-instrument train/validation/
+   test, verdicts, markdown) appears under the button. Screenshot it or
+   copy it back to Muse for the enable/disable decision.
+
+How it behaves honestly:
+
+- One job at a time (second tap = 409). Partial results are saved to
+  Postgres after **each** instrument, so a spin-down loses nothing
+  finished; a job interrupted by a restart is marked `interrupted`,
+  never silently completed. Polling from the open page keeps Render free
+  awake.
+- Fetching shares the **same daily budget** as live scanning (700/day cap,
+  8/minute pacing, extra backtest pacing ~6/minute). It refuses to start
+  if estimated credits + a 150-credit reserve for live scanning do not fit
+  in today's remaining budget — the refusal is recorded on the job.
+- Without `DATABASE_URL` the job/report live in ephemeral JSON and are
+  lost on redeploy (the API says so in `storageWarning`).
+
+API equivalent (token placeholder only — never commit a real one):
+
+```bash
+curl -X POST https://signals-app-ww2o.onrender.com/api/admin/backtest-phase4 \
+  -H 'content-type: application/json' -H 'x-admin-token: <YOUR_ADMIN_TOKEN>' \
+  -d '{"years":3}'
+# -> 202 {job:{id,...}}  then poll:
+curl https://signals-app-ww2o.onrender.com/api/admin/backtest-phase4/<JOB_ID> \
+  -H 'x-admin-token: <YOUR_ADMIN_TOKEN>'
+```
+
+Optional body: `{"years":1-5, "instruments":["EUR/USD","XAU/USD"],
+"includeGrid":true}` (instruments limited to wave-1 forex/metals).
+Optional env: `BACKTEST_BUDGET_RESERVE` (default 150),
+`BACKTEST_PACE_MS` (default 10000).
+
 
 ## Environment variables (checklist)
 

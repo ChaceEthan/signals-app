@@ -23,3 +23,6 @@ button.secondary{background:#1e293b;color:#e8edf5}.row{display:flex;gap:10px;fle
 table{width:100%;border-collapse:collapse;min-width:720px}th,td{padding:10px 12px;text-align:left;border-bottom:1px solid #1e293b;font-size:14px}th{color:#94a3b8}
 .win{color:#86efac}.loss{color:#fca5a5}
 footer{text-align:center;color:#64748b;padding:24px;font-size:13px}
+select{padding:12px;border-radius:10px;border:1px solid #334155;background:#0b0f17;color:#e8edf5;font-size:16px}
+button:disabled{opacity:.5;cursor:wait}
+.report{white-space:pre-wrap;word-break:break-word;background:#0b0f17;border:1px solid #1e293b;border-radius:12px;padding:14px;font-size:12px;line-height:1.5;max-height:70vh;overflow:auto}

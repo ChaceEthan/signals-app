@@ -1,0 +1,267 @@
+{
+  "generatedAt": "2026-12-28T18:17:49.998Z",
+  "source": "Twelve Data demo trial symbol EUR/USD, single 5000-bar request (preliminary smoke run only — NOT a validation)",
+  "perInstrument": {
+    "EUR/USD": {
+      "bars": 5000,
+      "from": "2026-06-03T11:00:00.000Z",
+      "to": "2026-12-28T18:00:00.000Z",
+      "splitTrainEnd": "2026-09-15T14:30:00.000Z",
+      "splitValidationEnd": "2026-11-06T16:15:00.000Z",
+      "newsBlockedEntries": 0,
+      "buyHoldPct": -8.18,
+      "train": {
+        "trades": 25,
+        "winRate": 20,
+        "totalR": -1.66,
+        "expectancyR": -0.067,
+        "profitFactor": 0.91,
+        "maxDrawdownR": 14.52,
+        "sharpePerTrade": -0.034,
+        "sharpeAnnualizedApprox": -0.35,
+        "ci95": {
+          "low": -0.748,
+          "high": 0.764
+        }
+      },
+      "validation": {
+        "trades": 17,
+        "winRate": 29.41,
+        "totalR": -5.75,
+        "expectancyR": -0.338,
+        "profitFactor": 0.56,
+        "maxDrawdownR": 8.65,
+        "sharpePerTrade": -0.271,
+        "sharpeAnnualizedApprox": -3.27,
+        "ci95": {
+          "low": -0.866,
+          "high": 0.267
+        }
+      },
+      "test": {
+        "trades": 15,
+        "winRate": 26.67,
+        "totalR": 1.86,
+        "expectancyR": 0.124,
+        "profitFactor": 1.19,
+        "maxDrawdownR": 4.41,
+        "sharpePerTrade": 0.053,
+        "sharpeAnnualizedApprox": 0.55,
+        "ci95": {
+          "low": -0.8,
+          "high": 1.462
+        }
+      },
+      "testCost2x": {
+        "trades": 15,
+        "winRate": 26.67,
+        "totalR": 0.34,
+        "expectancyR": 0.023,
+        "profitFactor": 1.03,
+        "maxDrawdownR": 5.26,
+        "sharpePerTrade": 0.01,
+        "sharpeAnnualizedApprox": 0.1,
+        "ci95": {
+          "low": -0.888,
+          "high": 1.328
+        }
+      },
+      "testByDirection": {
+        "BUY": {
+          "trades": 2,
+          "winRate": 0,
+          "totalR": -1.86,
+          "expectancyR": -0.931,
+          "profitFactor": 0,
+          "maxDrawdownR": 1.86,
+          "sharpePerTrade": -4.363,
+          "sharpeAnnualizedApprox": -17.24,
+          "ci95": null
+        },
+        "SELL": {
+          "trades": 13,
+          "winRate": 30.77,
+          "totalR": 3.73,
+          "expectancyR": 0.287,
+          "profitFactor": 1.47,
+          "maxDrawdownR": 4.41,
+          "sharpePerTrade": 0.115,
+          "sharpeAnnualizedApprox": 1.22,
+          "ci95": {
+            "low": -0.743,
+            "high": 1.833
+          }
+        }
+      },
+      "testBySession": {
+        "London+New York": {
+          "trades": 4,
+          "winRate": 25,
+          "totalR": 0.25,
+          "expectancyR": 0.061,
+          "profitFactor": 1.11,
+          "maxDrawdownR": 2.32,
+          "sharpePerTrade": 0.036,
+          "sharpeAnnualizedApprox": 0.32,
+          "ci95": null
+        },
+        "London": {
+          "trades": 3,
+          "winRate": 0,
+          "totalR": -2.31,
+          "expectancyR": -0.77,
+          "profitFactor": 0,
+          "maxDrawdownR": 2.31,
+          "sharpePerTrade": -1.345,
+          "sharpeAnnualizedApprox": -13.4,
+          "ci95": null
+        },
+        "New York": {
+          "trades": 1,
+          "winRate": 100,
+          "totalR": 0.83,
+          "expectancyR": 0.835,
+          "profitFactor": null,
+          "maxDrawdownR": 0,
+          "sharpePerTrade": null,
+          "sharpeAnnualizedApprox": null,
+          "ci95": null
+        },
+        "Sydney+New York": {
+          "trades": 1,
+          "winRate": 100,
+          "totalR": 0.48,
+          "expectancyR": 0.484,
+          "profitFactor": null,
+          "maxDrawdownR": 0,
+          "sharpePerTrade": null,
+          "sharpeAnnualizedApprox": null,
+          "ci95": null
+        },
+        "Sydney+Tokyo": {
+          "trades": 4,
+          "winRate": 25,
+          "totalR": 4.8,
+          "expectancyR": 1.199,
+          "profitFactor": 2.62,
+          "maxDrawdownR": 2.96,
+          "sharpePerTrade": 0.274,
+          "sharpeAnnualizedApprox": 1.54,
+          "ci95": null
+        },
+        "Sydney": {
+          "trades": 1,
+          "winRate": 0,
+          "totalR": -1.11,
+          "expectancyR": -1.106,
+          "profitFactor": 0,
+          "maxDrawdownR": 1.11,
+          "sharpePerTrade": null,
+          "sharpeAnnualizedApprox": null,
+          "ci95": null
+        },
+        "Tokyo+London": {
+          "trades": 1,
+          "winRate": 0,
+          "totalR": -1.08,
+          "expectancyR": -1.082,
+          "profitFactor": 0,
+          "maxDrawdownR": 1.08,
+          "sharpePerTrade": null,
+          "sharpeAnnualizedApprox": null,
+          "ci95": null
+        }
+      },
+      "byYear": {
+        "2026": {
+          "trades": 57,
+          "winRate": 24.56,
+          "totalR": -5.55,
+          "expectancyR": -0.097,
+          "profitFactor": 0.87,
+          "maxDrawdownR": 16.79,
+          "sharpePerTrade": -0.052,
+          "sharpeAnnualizedApprox": -0.54,
+          "ci95": {
+            "low": -0.538,
+            "high": 0.423
+          }
+        }
+      },
+      "verdict": "insufficient data"
+    },
+    "GBP/USD": {
+      "data": "NO DATA",
+      "verdict": "insufficient data"
+    },
+    "USD/JPY": {
+      "data": "NO DATA",
+      "verdict": "insufficient data"
+    },
+    "USD/CHF": {
+      "data": "NO DATA",
+      "verdict": "insufficient data"
+    },
+    "USD/CAD": {
+      "data": "NO DATA",
+      "verdict": "insufficient data"
+    },
+    "AUD/USD": {
+      "data": "NO DATA",
+      "verdict": "insufficient data"
+    },
+    "NZD/USD": {
+      "data": "NO DATA",
+      "verdict": "insufficient data"
+    },
+    "XAU/USD": {
+      "data": "NO DATA",
+      "verdict": "insufficient data"
+    }
+  },
+  "portfolio": {
+    "train": {
+      "trades": 25,
+      "winRate": 20,
+      "totalR": -1.66,
+      "expectancyR": -0.067,
+      "profitFactor": 0.91,
+      "maxDrawdownR": 14.52,
+      "sharpePerTrade": -0.034,
+      "sharpeAnnualizedApprox": -0.35,
+      "ci95": {
+        "low": -0.748,
+        "high": 0.764
+      }
+    },
+    "validation": {
+      "trades": 17,
+      "winRate": 29.41,
+      "totalR": -5.75,
+      "expectancyR": -0.338,
+      "profitFactor": 0.56,
+      "maxDrawdownR": 8.65,
+      "sharpePerTrade": -0.271,
+      "sharpeAnnualizedApprox": -3.27,
+      "ci95": {
+        "low": -0.866,
+        "high": 0.267
+      }
+    },
+    "test": {
+      "trades": 15,
+      "winRate": 26.67,
+      "totalR": 1.86,
+      "expectancyR": 0.124,
+      "profitFactor": 1.19,
+      "maxDrawdownR": 4.41,
+      "sharpePerTrade": 0.053,
+      "sharpeAnnualizedApprox": 0.55,
+      "ci95": {
+        "low": -0.8,
+        "high": 1.462
+      }
+    }
+  },
+  "grid": null
+}
