@@ -12,11 +12,12 @@
 <body>
 <header class="top">
   <div class="brand"><span class="logo">📈</span><div><strong>Signals App</strong><small>Algorithm signals · TP / SL · public history</small></div></div>
-  <div id="authArea"></div>
+  <span class="paperPill">🧪 PAPER</span><div id="authArea"></div>
 </header>
 
 <main>
-  <section class="hero">
+<div class="tabPanel" id="panel-signals" role="tabpanel" aria-label="Signals">
+<section class="hero">
     <h1>Isoko rigiye he? Algorithm irabigereranya — ntibeshya.</h1>
     <p>The algorithm reads real market candles (EMA trend, RSI, MACD, ADX, ATR on completed 1h candles, confirmed by the 4h trend; crypto via Binance, gold/forex via Twelve Data — Phase 4/4b backtests found no edge on forex majors) and only gives BUY or SELL when indicators agree strongly. Otherwise it honestly says <strong>NO TRADE</strong>.</p>
     <div class="warn">⚠️ <strong>Trading ifite risk.</strong> No algorithm knows the future and there is <strong>no guaranteed profit</strong>. Confidence is a confluence score, not a promise. Never risk money you cannot afford to lose. Past results do not guarantee future results.</div>
@@ -25,14 +26,13 @@
     <div id="stats" class="stats"></div>
     <div id="groupStats" class="muted"></div>
   </section>
-
-  <section id="loginSection" class="card">
+<section id="loginSection" class="card">
     <h2>Login / Create account</h2>
     <p class="muted">Live signals are for logged-in users. History and stats below are public for everyone — wins <em>and</em> losses.</p>
     <p class="muted"><strong>New here?</strong> Type your email + a password (8+ characters), then tap <strong>Create account</strong>. Already created one? Tap <strong>Login</strong> with the same password.</p>
     <form id="authForm">
-      <input id="email" type="email" placeholder="Email" autocomplete="email" required>
-      <input id="password" type="password" placeholder="Password (8+ characters)" autocomplete="current-password" required>
+      <input id="email" type="email" placeholder="Email" autocomplete="email" required aria-label="Email">
+      <input id="password" type="password" placeholder="Password (8+ characters)" autocomplete="current-password" required aria-label="Password (8+ characters)">
       <label class="muted"><input type="checkbox" id="showPassword" style="width:auto"> Show password</label>
       <div class="row">
         <button type="submit" id="loginBtn">Login</button>
@@ -41,57 +41,46 @@
       <p id="authMsg" class="msg" role="status"></p>
     </form>
   </section>
-
-  <section id="signalsSection" class="hidden">
+<section id="signalsSection" class="hidden">
     <h2>Live signals</h2>
     <p class="muted" id="signalsMeta"></p>
     <div id="signals" class="grid"></div>
   </section>
-
-  <section class="card">
-    <h2>🗓️ Economic calendar &amp; sessions</h2>
-    <p class="muted" id="sessionsLine">Loading sessions…</p>
-    <div class="row"><select id="calendarCcy"><option value="">All currencies</option></select>
-<label class="muted"><input type="checkbox" id="notifyInApp" style="width:auto"> In-app news warnings (preference saved when logged in; no Telegram/email spam)</label></div>
-<div id="calendarBox" class="muted">Loading calendar…</div>
-    <p class="muted">Official release schedules only (Fed, BLS, ECB, BoE, BoJ, RBA, BoC, SNB, RBNZ). Forecast/actual are not shown — that is licensed data, never invented. Around high-impact news the algorithm says <strong>WAIT FOR NEWS</strong> instead of opening new signals; open signals are flagged, not auto-closed.</p>
-  </section>
-
-  <section>
+<section>
     <h2>Public history — wins and losses</h2>
     <div class="tableWrap"><table>
       <thead><tr><th>Pair</th><th>Direction</th><th>Entry</th><th>TP1</th><th>SL</th><th>Status</th><th>Result</th><th>Time</th></tr></thead>
       <tbody id="history"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
     </table></div>
   </section>
-
-
-  <section class="card" id="journalSection">
+</div>
+<div class="tabPanel hidden" id="panel-journal" role="tabpanel" aria-label="Journal">
+<section class="card" id="journalSection">
     <h2>📓 Trading journal</h2>
     <p class="muted">Your own manual trades (login required, only you see them). R needs a stop loss — without one we show P&amp;L only, never a guessed R. Screenshot = paste a link (upload storage not built yet).</p>
     <div id="journalStats" class="muted">Login to use the journal.</div>
     <form id="journalForm">
       <div class="row">
-        <input id="jInstrument" placeholder="Instrument e.g. EUR/USD or BTC/USD" required>
-        <select id="jDirection"><option>BUY</option><option>SELL</option></select>
+        <input id="jInstrument" placeholder="Instrument e.g. EUR/USD or BTC/USD" required aria-label="Instrument e.g. EUR/USD or BTC/USD">
+        <select id="jDirection" aria-label="Select option"><option>BUY</option><option>SELL</option></select>
       </div>
       <div class="row">
-        <input id="jEntry" type="number" step="any" placeholder="Entry price" required>
-        <input id="jExit" type="number" step="any" placeholder="Exit price (blank = open)">
-        <input id="jStop" type="number" step="any" placeholder="Stop loss (for R)">
+        <input id="jEntry" type="number" step="any" placeholder="Entry price" required aria-label="Entry price">
+        <input id="jExit" type="number" step="any" placeholder="Exit price (blank = open)" aria-label="Exit price (blank = open)">
+        <input id="jStop" type="number" step="any" placeholder="Stop loss (for R)" aria-label="Stop loss (for R)">
       </div>
       <div class="row">
-        <input id="jSize" type="number" step="any" placeholder="Size" required>
-        <select id="jSizeUnit"><option value="lots">lots</option><option value="units">units/coins</option></select>
-        <input id="jCosts" type="number" step="any" placeholder="Costs (spread/fees, quote ccy)">
+        <input id="jSize" type="number" step="any" placeholder="Size" required aria-label="Size">
+        <select id="jSizeUnit" aria-label="Select option"><option value="lots">lots</option><option value="units">units/coins</option></select>
+        <input id="jCosts" type="number" step="any" placeholder="Costs (spread/fees, quote ccy)" aria-label="Costs (spread/fees, quote ccy)">
       </div>
       <div class="row">
         <input id="jOpened" type="datetime-local" title="Opened">
         <input id="jClosed" type="datetime-local" title="Closed">
-        <select id="jPlan"><option value="">Followed plan? (self-tag)</option><option value="true">Yes</option><option value="false">No</option></select>
+        <select id="jPlan" aria-label="Select option"><option value="">Followed plan? (self-tag)</option><option value="true">Yes</option><option value="false">No</option></select>
       </div>
-      <input id="jNotes" placeholder="Notes — what was the plan, what happened?">
-      <input id="jScreenshot" placeholder="Screenshot link https://… (optional)">
+      <input id="jNotes" placeholder="Notes — what was the plan, what happened?" aria-label="Notes — what was the plan, what happened?">
+      <input id="jScreenshot" placeholder="Screenshot link https://… (optional)" aria-label="Screenshot link https://… (optional)">
       <div class="row">
         <button type="submit" id="journalSaveBtn">Add trade</button>
         <button type="button" class="secondary" id="journalCancelEdit" style="display:none">Cancel edit</button>
@@ -102,54 +91,63 @@
     </form>
     <div id="journalList" class="muted"></div>
   </section>
-
-  <section class="card">
+</div>
+<div class="tabPanel hidden" id="panel-tools" role="tabpanel" aria-label="Tools">
+<section class="card">
     <h2>🧮 Position size calculator</h2>
     <p class="muted">Arithmetic, not advice. Conversion rate is typed by you (no live FX feed at $0): account currency per 1 quote currency, e.g. USD account + USD/JPY at 150 → rate 0.00667.</p>
     <form id="calcForm">
       <div class="row">
-        <input id="cBalance" type="number" step="any" placeholder="Balance" required>
-        <input id="cRisk" type="number" step="any" placeholder="Risk %" value="1" required>
-        <input id="cAccount" placeholder="Account ccy" value="USD">
+        <input id="cBalance" type="number" step="any" placeholder="Balance" required aria-label="Balance">
+        <input id="cRisk" type="number" step="any" placeholder="Risk %" value="1" required aria-label="Risk %">
+        <input id="cAccount" placeholder="Account ccy" value="USD" aria-label="Account ccy">
       </div>
       <div class="row">
-        <input id="cInstrument" placeholder="Instrument e.g. USD/JPY, XAU/USD, BTC/USD" required>
-        <input id="cEntry" type="number" step="any" placeholder="Entry price (for % SL)">
+        <input id="cInstrument" placeholder="Instrument e.g. USD/JPY, XAU/USD, BTC/USD" required aria-label="Instrument e.g. USD/JPY, XAU/USD, BTC/USD">
+        <input id="cEntry" type="number" step="any" placeholder="Entry price (for % SL)" aria-label="Entry price (for % SL)">
       </div>
       <div class="row">
-        <input id="cSl" type="number" step="any" placeholder="SL distance" required>
-        <select id="cSlUnit"><option value="pips">pips</option><option value="price">price</option><option value="percent">percent</option></select>
-        <input id="cRate" type="number" step="any" placeholder="Conversion rate (if quote ≠ account)">
+        <input id="cSl" type="number" step="any" placeholder="SL distance" required aria-label="SL distance">
+        <select id="cSlUnit" aria-label="Select option"><option value="pips">pips</option><option value="price">price</option><option value="percent">percent</option></select>
+        <input id="cRate" type="number" step="any" placeholder="Conversion rate (if quote ≠ account)" aria-label="Conversion rate (if quote ≠ account)">
       </div>
       <button type="submit">Calculate</button>
       <p id="calcMsg" class="msg"></p>
       <div id="calcResult" class="muted"></div>
     </form>
   </section>
-
-  <section class="card">
+<section class="card">
     <h2>🛡️ Portfolio risk dashboard</h2>
     <p class="muted">From your open journal trades + active app paper signals. Analytics, not a recommendation. Shared currency legs = correlated, not independent bets.</p>
     <div class="row"><input id="riskPct" type="number" step="any" value="1" title="Assumed risk % per trade">
     <button type="button" id="riskBtn">Load risk</button></div>
     <div id="riskBox" class="muted">Login, then load.</div>
   </section>
-
-  <section class="card">
+<section class="card">
     <h2>🔭 Market scanner</h2>
     <p class="muted">Observations from the last scheduled scan only — <strong>not recommendations</strong>. Scanner spends no extra provider budget.</p>
     <button type="button" id="scannerBtn">Load scanner</button>
     <div id="scannerBox" class="muted">Login, then load.</div>
   </section>
-
-  <section class="card">
+</div>
+<div class="tabPanel hidden" id="panel-calendar" role="tabpanel" aria-label="Calendar">
+<section class="card">
+    <h2>🗓️ Economic calendar &amp; sessions</h2>
+    <p class="muted" id="sessionsLine">Loading sessions…</p>
+    <div class="row"><select id="calendarCcy" aria-label="Select option"><option value="">All currencies</option></select>
+<label class="muted"><input type="checkbox" id="notifyInApp" style="width:auto"> In-app news warnings (preference saved when logged in; no Telegram/email spam)</label></div>
+<div id="calendarBox" class="muted">Loading calendar…</div>
+    <p class="muted">Official release schedules only (Fed, BLS, ECB, BoE, BoJ, RBA, BoC, SNB, RBNZ). Forecast/actual are not shown — that is licensed data, never invented. Around high-impact news the algorithm says <strong>WAIT FOR NEWS</strong> instead of opening new signals; open signals are flagged, not auto-closed.</p>
+  </section>
+</div>
+<div class="tabPanel hidden" id="panel-more" role="tabpanel" aria-label="More">
+<section class="card">
     <h2>🔬 Research laboratory</h2>
     <p class="muted">Strategy versions, rejected variants, hypotheses and limitations — the honest record, including what failed.</p>
     <button type="button" id="researchBtn">Load research lab</button>
     <div id="researchBox" class="muted"></div>
   </section>
-
-  <section class="card">
+<section class="card">
     <h2>How it works</h2>
     <ul>
       <li><strong>Trend:</strong> EMA20 vs EMA50 on completed 1h candles, confirmed by the 4h trend, only when ADX ≥ 30 (real trend, not sideways chop).</li>
@@ -160,12 +158,12 @@
       <li><strong>News protection:</strong> 30 minutes before/after high-impact releases (NFP, CPI, FOMC…) no new signals — <strong>WAIT FOR NEWS</strong>. Sessions (Sydney/Tokyo/London/New York) are shown above and recorded per scan.</li>
     </ul>
   </section>
-  <section class="card" id="adminSection">
+<section class="card" id="adminSection">
     <h2>🔐 Admin — Phase 4 backtest</h2>
     <p class="muted">Owner only. Runs the 3-year forex/gold backtest <strong>on the server</strong>, where the Twelve Data key already lives in Render env — the key never leaves the server. Enter the <strong>ADMIN_TOKEN you invented</strong> (it is sent only to this app, never stored in the browser). Uses ~40 Twelve Data credits for all 8 instruments (~5 for one instrument, e.g. XAU/USD only). Keep this page open while it runs (Render free sleeps when idle; partial results are saved per instrument and reload with <strong>Load latest job</strong> after a refresh).</p>
     <div class="row">
-      <input id="adminToken" type="password" placeholder="ADMIN_TOKEN (yours, from Render env)" autocomplete="off">
-      <select id="backtestYears">
+      <input id="adminToken" type="password" placeholder="ADMIN_TOKEN (yours, from Render env)" autocomplete="off" aria-label="ADMIN_TOKEN (yours, from Render env)">
+      <select id="backtestYears" aria-label="Select option">
         <option value="1">1 year</option>
         <option value="3" selected>3 years</option>
         <option value="5">5 years</option>
@@ -202,8 +200,8 @@
     <h3>Reset a user password (owner only)</h3>
     <p class="muted">Forgot your account password? Enter your ADMIN_TOKEN above, the account email and a new password, then tap Reset password. Then Login with the new password. No email service exists at $0, so this admin reset is the recovery path.</p>
     <div class="row">
-      <input id="resetEmail" type="email" placeholder="Account email" autocomplete="off">
-      <input id="resetPassword" type="password" placeholder="New password (8+ characters)" autocomplete="new-password">
+      <input id="resetEmail" type="email" placeholder="Account email" autocomplete="off" aria-label="Account email">
+      <input id="resetPassword" type="password" placeholder="New password (8+ characters)" autocomplete="new-password" aria-label="New password (8+ characters)">
       <button type="button" id="resetPasswordBtn" class="secondary">Reset password</button>
     </div>
     <p id="resetMsg" class="msg" role="status"></p>
@@ -212,7 +210,9 @@
     <div id="backtest4bTable"></div>
     <pre id="backtestReport" class="report hidden"></pre>
   </section>
+</div>
 </main>
+<nav class="tabNav" aria-label="Main navigation" role="tablist"><button type="button" class="tabBtn active" data-tab="signals" role="tab" aria-selected="true" aria-controls="panel-signals"><span aria-hidden="true">📈</span>Signals</button><button type="button" class="tabBtn" data-tab="journal" role="tab" aria-selected="false" aria-controls="panel-journal"><span aria-hidden="true">📓</span>Journal</button><button type="button" class="tabBtn" data-tab="tools" role="tab" aria-selected="false" aria-controls="panel-tools"><span aria-hidden="true">🧮</span>Tools</button><button type="button" class="tabBtn" data-tab="calendar" role="tab" aria-selected="false" aria-controls="panel-calendar"><span aria-hidden="true">🗓️</span>Calendar</button><button type="button" class="tabBtn" data-tab="more" role="tab" aria-selected="false" aria-controls="panel-more"><span aria-hidden="true">•••</span>More</button></nav>
 <footer>Signals App · Educational tool, not financial advice · Data: Binance public API (crypto) · Twelve Data (gold+majors app-only research/paper)</footer>
 <script src="/app.js"></script>
 </body>
