@@ -302,12 +302,54 @@ Set these in **Render → your service → Environment**. See `backend/.env.exam
 4. Redeploy/restart on Render. The next BUY/SELL signal (and its close)
    will post automatically. NO_TRADE scans are not posted, to avoid spam.
 
+## Phase 3 — economic calendar, news protection, sessions
+
+- **Calendar provider abstraction** (`src/calendar.js`): normalized events
+  behind a provider interface. Default `OfficialScheduleProvider` reads
+  `config/calendar.json` — 11 series / 102 events seeded **only from official
+  publisher schedules** (Fed FOMC, BLS NFP/CPI/PPI, ECB, BoE, BoJ, RBA, BoC,
+  SNB, RBNZ; Dec 2026–Dec 2027), each series with its source URL and
+  `lastVerified` date. The Oct 26–27 2027 FOMC strategy meeting has no rate
+  decision and is deliberately excluded. BoJ publishes no fixed statement
+  time, so its window is a wide ±5h on decision day (flagged approximate).
+- **No Forex Factory / Investing.com data** (no official API; terms bar app
+  redistribution) and **no forecast/actual values** — consensus forecasts are
+  a licensed product, so they are `null` and shown as "—", never invented.
+  Impact ratings are our own judgement (PPI = medium, display-only by default).
+- **News protection:** default **30 min before / 30 min after** high-impact
+  events (FOMC/ECB +90 min for press conferences), configurable via
+  `NEWS_WINDOW_BEFORE_MINUTES` / `NEWS_WINDOW_AFTER_MINUTES`,
+  `NEWS_BLOCK_MEDIUM`, `NEWS_CRYPTO_EXEMPT` (crypto exempt by default),
+  `NEWS_PROTECTION_ENABLED`. An instrument is blocked by either currency
+  (EUR/USD by EUR *or* USD news; XAU/USD by USD). The decision is
+  **WAIT_FOR_NEWS**, distinct from NO_TRADE, recorded in `scan_runs` with the
+  events and active sessions; checked before fetching (saves Twelve Data
+  budget); **no Telegram message** for WAIT (no spam). Active signals inside
+  a window are flagged `newsRisk` in the API/app and **not auto-closed** —
+  the pause stops new signals, it does not protect open positions.
+  Unscheduled news: manual kill switch `NEWS_KILL_SWITCH_UNTIL=<ISO time>`.
+- **Sessions** (`src/sessions.js`): Sydney/Tokyo/London/New York defined in
+  local centre time, converted with `Intl` timeZone rules (DST-correct, no
+  hardcoded UTC offsets), overlaps reported. Recorded on every scan run and
+  shown in the app. **Record + display only — no session gate yet**: gating
+  without Phase 4 out-of-sample evidence would invent an edge.
+- **Staleness guard:** if the calendar's newest `lastVerified` is >35 days
+  old, `/api/status` + `/api/calendar` + the app warn it may be outdated
+  instead of silently claiming protection.
+- **Monthly refresh procedure:** open each series' `source` URL in
+  `config/calendar.json`, compare dates/times, add the next year's dates when
+  published, update `lastVerified`, run `npm test` in `backend/`, commit via
+  PR. Schedules can change (shutdowns, revisions) — that is why this exists.
+
+
 ## API
 
 | Endpoint | Auth | What |
 |---|---|---|
 | `GET /api/health`, `GET /api/status` | public | liveness, providers configured or not, budget usage (no secrets) |
 | `GET /api/instruments` | public | registry: pip/tick/contract/hours/sessions, enabled + validated flags, market open now |
+| `GET /api/calendar?days=14` | public | official-schedule events + protection windows, calendar staleness warning (forecast/actual null at $0) |
+| `GET /api/sessions` | public | Sydney/Tokyo/London/New York now, DST-correct, overlaps |
 | `GET /api/history`, `GET /api/stats` | public | all signals incl. losses, win rate, total R (net of cost assumption) |
 | `GET /api/history/:id/events`, `GET /api/scan-runs` | public | append-only audit ledger per signal; every scan decision incl. NO_TRADE |
 | `GET /api/signals` | login | latest scan per symbol + active signals |
@@ -349,6 +391,7 @@ backend/             Node API + algorithm + Telegram (Render rootDir)
   package.json       npm test / npm start / npm run backtest (run inside backend/)
   .env.example       env checklist (real values only in Render env)
   config/instruments.json  instrument registry (25 instruments, wave-1 enabled)
+  config/calendar.json     official-schedule calendar seed (11 series, source + lastVerified each)
   src/engine.js      v2 confluence + ADX gate, TP/SL/trailing stop (pure, tested)
   src/indicators.js  EMA, Wilder RSI/ATR/ADX, MACD, swing levels
   src/instruments.js registry loading/env overrides, pip math, hours/sessions, cost model
@@ -362,6 +405,8 @@ backend/             Node API + algorithm + Telegram (Render rootDir)
   src/resolution.js  conservative candle-based resolution + cost deduction
   src/auth.js        scrypt passwords, sessions, admin token compare
   src/telegram.js    message formatting + Bot API send
+  src/calendar.js    calendar provider, news protection (WAIT_FOR_NEWS), staleness guard
+  src/sessions.js    DST-correct session engine (Intl timeZone, record+display)
   scripts/backtest.js 3-year tuning vs out-of-sample backtest of the same engine
   test/              node --test suite
 frontend/            PWA (landing, login, signals, public history) — served by backend

@@ -12,7 +12,8 @@ async function api(path, opts = {}) {
 
 function badge(dir) {
   const cls = dir === 'BUY' ? 'buy' : dir === 'SELL' ? 'sell' : 'notrade';
-  return `<span class="badge ${cls}">${esc(dir.replace('_', ' '))}</span>`;
+  dir = dir.replace(/_/g, ' ');
+  return `<span class="badge ${cls}">${esc(dir)}</span>`;
 }
 
 async function loadStats() {
@@ -29,7 +30,7 @@ async function loadHistory() {
   $('history').innerHTML = signals.length ? signals.map(s => `<tr>
     <td>${esc(s.symbol)}</td><td>${badge(s.direction)}</td><td>${fmt(s.entry)}</td>
     <td>${fmt(s.takeProfit1)}</td><td>${fmt(s.trailingStop ?? s.stopLoss)}</td>
-    <td class="${s.resultR > 0 ? 'win' : s.resultR < 0 ? 'loss' : ''}">${esc((s.outcome || s.status).replace(/_/g, ' '))}</td>
+    <td class="${s.resultR > 0 ? 'win' : s.resultR < 0 ? 'loss' : ''}">${esc((s.outcome || s.status).replace(/_/g, ' '))}${s.newsRisk ? ' ⚠️ news risk' : ''}</td>
     <td>${s.resultR === undefined || s.resultR === null ? '-' : esc(s.resultR) + 'R'}</td>
     <td>${esc(new Date(s.createdAt).toLocaleString())}</td></tr>`).join('')
     : '<tr><td colspan="8" class="muted">No signals yet. The first scan will appear here — wins and losses.</td></tr>';
@@ -86,6 +87,21 @@ $('authForm').addEventListener('submit', e => { e.preventDefault(); auth('/api/a
 $('signupBtn').addEventListener('click', () => auth('/api/auth/signup'));
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+async function loadCalendar() {
+  const c = await api('/api/calendar?days=14');
+  const ses = await api('/api/sessions');
+  $('sessionsLine').innerHTML = 'Sessions now: <strong>' + esc(ses.active.join(' + ') || 'none (weekend/quiet hours)') + '</strong>'
+    + (ses.overlaps.length ? ' · overlap: ' + esc(ses.overlaps.join(', ')) : '');
+  const warn = c.calendarStale ? `<div class="warn">⚠️ ${esc(c.staleWarning)}</div>` : '';
+  const rows = (c.events || []).filter(e => new Date(e.at) >= new Date(Date.now() - 3600e3)).slice(0, 12).map(e =>
+    `<tr><td>${esc(e.currency)}</td><td>${esc(e.name)}${e.timeIsApproximate ? ' (time approx.)' : ''}</td>`
+    + `<td>${esc(new Date(e.at).toLocaleString())}</td><td>${esc(e.impact)}</td>`
+    + `<td>${e.inWindowNow ? '<strong>WAIT FOR NEWS window</strong>' : esc(new Date(e.windowStart).toLocaleString()) + ' → ' + esc(new Date(e.windowEnd).toLocaleTimeString())}</td></tr>`).join('');
+  $('calendarBox').innerHTML = warn + (rows
+    ? `<div class="tableWrap"><table><thead><tr><th>Ccy</th><th>Event</th><th>When (your time)</th><th>Impact</th><th>Protection window</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : 'No scheduled high/medium events in the next 14 days in the official seed.');
+}
+loadCalendar().catch(() => { $('calendarBox').textContent = 'Calendar unavailable.'; });
 loadStats().catch(() => {});
 loadHistory().catch(() => {});
 refreshAuth().catch(() => {});

@@ -43,6 +43,13 @@
     <div id="signals" class="grid"></div>
   </section>
 
+  <section class="card">
+    <h2>🗓️ Economic calendar &amp; sessions</h2>
+    <p class="muted" id="sessionsLine">Loading sessions…</p>
+    <div id="calendarBox" class="muted">Loading calendar…</div>
+    <p class="muted">Official release schedules only (Fed, BLS, ECB, BoE, BoJ, RBA, BoC, SNB, RBNZ). Forecast/actual are not shown — that is licensed data, never invented. Around high-impact news the algorithm says <strong>WAIT FOR NEWS</strong> instead of opening new signals; open signals are flagged, not auto-closed.</p>
+  </section>
+
   <section>
     <h2>Public history — wins and losses</h2>
     <div class="tableWrap"><table>
@@ -59,6 +66,7 @@
       <li><strong>Stop Loss:</strong> initial stop 2×ATR, then it trails 4×ATR behind the best price so a winning trend can run. Time stop closes the trade after 144h.</li>
       <li><strong>Take Profit milestones:</strong> TP1 ≈ 1.5R, TP2 ≈ 2.5R are reference levels recorded when reached; the trailing stop governs the actual close. Results are net of estimated trading costs, wins and losses public.</li>
       <li><strong>NO TRADE</strong> most of the time is normal and honest.</li>
+      <li><strong>News protection:</strong> 30 minutes before/after high-impact releases (NFP, CPI, FOMC…) no new signals — <strong>WAIT FOR NEWS</strong>. Sessions (Sydney/Tokyo/London/New York) are shown above and recorded per scan.</li>
     </ul>
   </section>
 </main>
