@@ -12,8 +12,9 @@ Telegram delivery** — built to be honest with users, not to promise profit.
 
 ## Uko ikora (how it works) — engine v2
 
-Every scan fetches real candles from the **Binance public API (no key,
-free)** for `BTCUSDT, ETHUSDT, SOLUSDT` (configurable). Signals come from
+Every scan fetches real candles per instrument: crypto (`BTCUSDT, ETHUSDT,
+SOLUSDT`) from the **Binance public API (no key, free)**, forex majors +
+gold from **Twelve Data** (free key, see Phase 2a below). Signals come from
 **completed 1h candles** (a still-forming candle is ignored), confirmed by
 the **4h trend**, and only when trend strength passes the regime filter:
 
@@ -48,7 +49,85 @@ its worst bucket, −0.60R/trade); score 7 was *worse* than score 4
 candle. v2 fixes each of those: 1h signals, threshold 5, ADX≥30 gate,
 trailing-stop exits, Wilder indicators, completed candles only.
 
-## Backtest — real numbers, tuning vs out-of-sample
+## Phase 2a — multi-asset infrastructure (forex/metals are PAPER / UNVALIDATED)
+
+> 🧪 **Forex and metals signals are paper/unvalidated.** The v2 parameters
+> were backtested on crypto only. Per-instrument forex/metals backtests are
+> Phase 4 and have **not** been done, so every forex/metals result carries
+> `validated: false` and a "PAPER / UNVALIDATED" label in the API, Telegram,
+> and the app. Do not trade real money on them. Crypto behaviour and the
+> backtest below are unchanged.
+
+**Instrument registry** — `config/instruments.json`, no code change to
+enable/disable/add instruments (env overrides: `INSTRUMENTS_ENABLED`,
+`INSTRUMENTS_DISABLED`, `INSTRUMENTS_JSON`, `INSTRUMENTS_CONFIG`; legacy
+`SYMBOLS` still restricts crypto). 25 instruments defined, each with
+provider symbol mappings (Binance/Twelve Data), pip size, tick size,
+contract size, precision, trading hours, typical spread/cost assumptions,
+asset class, sessions, and an enabled flag:
+
+| Group | Instruments | Enabled |
+|---|---|---|
+| Forex majors | EUR/USD GBP/USD USD/JPY USD/CHF USD/CAD AUD/USD NZD/USD | ✅ wave 1 |
+| Gold | XAU/USD | ✅ wave 1 |
+| Crypto | BTC/USD ETH/USD SOL/USD (Binance BTCUSDT…) | ✅ |
+| Forex crosses | EUR/GBP EUR/JPY GBP/JPY EUR/AUD GBP/AUD AUD/JPY EUR/CHF GBP/CHF CAD/JPY AUD/NZD NZD/JPY GBP/CAD EUR/CAD | ⏳ defined, disabled until the Twelve Data key test + Phase 4 |
+| Silver | XAG/USD | ⏳ defined, disabled (free-tier coverage unverified) |
+
+Pip convention: JPY pairs 1 pip = 0.01, other forex 0.0001, **XAU/USD
+1 pip = 0.10 USD** (some brokers quote 0.01 — ours is documented in the
+registry), XAG/USD 0.01 USD, crypto has no pip (distances in %). SL/TP
+distances are reported in pips (forex/metals) and % (crypto, also shown for
+forex), with an estimated round-trip cost from the registry cost model
+(assumed spread + slippage; Twelve Data's free tier has no bid/ask, so
+there is no live spread yet — the estimate is labelled as an assumption
+and is not deducted from live stats).
+
+**Market data layer** — provider-independent normalized UTC candles,
+completed candles only, validation/dedupe, stale detection (old candles
+while the market is open → NO_TRADE, never a signal), fetch timeouts, and
+per-instrument failure isolation (one instrument failing never aborts the
+scan; failures are reported as NO_TRADE with the reason). Binance adapter
+keeps its native 1h+4h fetches (backtest compatibility). Twelve Data
+adapter fetches **H1 only and derives H4 locally** by resampling into
+UTC-aligned 4h buckets (complete buckets only). Forex/metals fetches are
+skipped on the weekend (market approximated as Sun 22:00 → Fri 22:00 UTC;
+the real boundary is 17:00 New York time and shifts 1h with US daylight
+saving — the approximation fails closed). **Without `TWELVEDATA_API_KEY`,
+forex/metals are disabled with a clear status (`/api/status`,
+`/api/instruments`) and crypto still works.**
+
+**$0 request-budget math** (Twelve Data Basic free tier: 800 credits/day,
+8/minute, 1 credit per request regardless of bars):
+
+- Wave 1 (7 majors + XAU = 8 instruments), hourly, market hours only:
+  8 × 24 = **192 requests/day** ✅
+- All 22 forex/metals instruments enabled: 22 × 24 = **528/day** ✅
+  (fetching H4 separately would double this to 1,056/day ❌ — hence local
+  H4 derivation)
+- A same-UTC-hour candle cache means the 15-minute scan interval does
+  **not** multiply requests: completed 1h candles only change hourly.
+- Guardrails in code: daily budget cap (default **700/day**, headroom
+  under 800), per-minute pacing (default 8/min, so a 22-instrument scan
+  staggers over ~3 minutes), 429 cooldown/backoff, weekend skip. The
+  budget counter is in-memory and resets on restart (Render free sleeps);
+  persisting it belongs with Phase 2b Postgres.
+
+**Licensing (important):** the Twelve Data free tier is for **Isaac's own
+paper trading / track-record building only** — it does not license showing
+derived signals to other users or selling them. Before any public/paid
+distribution, a paid display licence is required (Twelve Data Venture
+from **$149/mo**; get written confirmation that Telegram-delivered signals
+are covered before paying). The $29/mo "Grow" tier buys rate limits, not
+distribution rights.
+
+**What is NOT validated / not done in Phase 2a:** forex/metals strategy
+parameters (Phase 4 backtests), live spread/bid-ask, economic calendar /
+news protection (Phase 3), sessions as a decision gate (session windows
+are in the registry, not yet a filter), Postgres persistence (Phase 2b —
+storage is still the ephemeral JSON file), and XAG/USD free-tier coverage.
+
+## Backtest — real numbers (crypto), tuning vs out-of-sample
 
 Method: 3 years of Binance candles (2023-12-29 → 2026-12-28), time-ordered
 split — **first 60% tuning** (config chosen here only), **last 40%
@@ -96,7 +175,8 @@ results — not a backtest — show the edge survives real execution.
 | Hosting: Render free web service | $0 (sleeps when idle; first request wakes it) |
 | Telegram Bot API | $0 |
 | Domain | $0 now (use the Render URL); optional later ~$10–15/year |
-| Paid hosting / data (forex, gold) | $0 now; optional later when revenue exists |
+| Twelve Data Basic (forex/gold H1) | $0 (800 req/day free tier; own paper trading only — see licensing above) |
+| Paid data licence for public/paid signals | $0 now; ~$149/mo (Venture) required before selling/redistributing |
 | Google Play | Not needed — this is a PWA (installable from the browser) |
 
 ## Run locally
@@ -114,7 +194,10 @@ Set these in **Render → your service → Environment**. See `.env.example`.
 
 | Name | Value |
 |---|---|
-| `SYMBOLS` | `BTCUSDT,ETHUSDT,SOLUSDT` (typed) |
+| `SYMBOLS` | `BTCUSDT,ETHUSDT,SOLUSDT` (typed; legacy crypto restriction) |
+| `TWELVEDATA_API_KEY` | from your free Twelve Data account (copied, **only in Render env, never in chat/GitHub**; without it forex/metals stay disabled) |
+| `INSTRUMENTS_ENABLED` / `INSTRUMENTS_DISABLED` | optional, e.g. `EUR/USD,XAU/USD,BTC/USD` (typed) |
+| `TWELVEDATA_DAILY_BUDGET` / `TWELVEDATA_PER_MINUTE` | optional guardrails, defaults `700` / `8` (typed) |
 | `SCAN_INTERVAL_MINUTES` | `15` (typed; `0` = scheduler off; signals only change on completed 1h candles, scans also update trailing stops) |
 | `SIGNAL_COOLDOWN_HOURS` | `4` (typed) |
 | `ADMIN_TOKEN` | invent a long random value (typed by you, only in Render) |
@@ -148,7 +231,8 @@ Set these in **Render → your service → Environment**. See `.env.example`.
 
 | Endpoint | Auth | What |
 |---|---|---|
-| `GET /api/health`, `GET /api/status` | public | liveness, config summary (no secrets) |
+| `GET /api/health`, `GET /api/status` | public | liveness, providers configured or not, budget usage (no secrets) |
+| `GET /api/instruments` | public | registry: pip/tick/contract/hours/sessions, enabled + validated flags, market open now |
 | `GET /api/history`, `GET /api/stats` | public | all signals incl. losses, win rate, total R |
 | `GET /api/signals` | login | latest scan per symbol + active signals |
 | `POST /api/auth/signup` / `login` / `logout`, `GET /api/me` | — | scrypt-hashed passwords, httpOnly session cookie |
@@ -160,8 +244,13 @@ Set these in **Render → your service → Environment**. See `.env.example`.
   and signal history are lost on redeploy/restart. Fine for $0 testing; before
   charging users, move the store module to **Supabase Postgres** (free tier).
   Persistence is not faked.
-- **Crypto only for now.** Forex/gold (XAUUSD etc.) needs a data source such
-  as a Twelve Data free API key — a later step, key only in Render env.
+- **Forex/metals are paper/unvalidated** (Phase 2a infrastructure only;
+  Phase 4 backtests pending) and need `TWELVEDATA_API_KEY` in Render env.
+  Free-tier data licences own paper trading only — no redistribution or
+  selling signals until a paid display licence is in place.
+- Forex/metals live resolution uses the last completed 1h close (a quote
+  request per scan would blow the free-tier budget); crypto uses the live
+  ticker. Both are sampled at scan time, not tick-by-tick.
 - **No payments yet** (Mobile Money / Pro plan is a later phase), and the
   backtest does not justify charging yet (see conclusion above).
 - Live resolution checks the current price at scan time (default every
@@ -177,6 +266,10 @@ Set these in **Render → your service → Environment**. See `.env.example`.
 server.js            entry + scheduler
 src/engine.js        v2 confluence + ADX gate, TP/SL/trailing stop (pure, tested)
 src/indicators.js    EMA, Wilder RSI/ATR/ADX, MACD, swing levels
+config/instruments.json  instrument registry (25 instruments, wave-1 enabled)
+src/instruments.js   registry loading/env overrides, pip math, hours/sessions, cost model
+src/marketdata.js    normalized candles, validation/stale/H4 derivation, budget+cache, provider layer
+src/twelvedata.js    Twelve Data adapter (key from env only, never logged)
 src/binance.js       public market data, paginated history (no key)
 src/app.js           HTTP API, auth gate, scan/trailing-stop lifecycle
 src/store.js         JSON store (swap for Postgres later)

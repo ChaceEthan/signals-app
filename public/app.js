@@ -43,8 +43,8 @@ async function loadSignals() {
     ? 'Latest 1h algorithm scan per pair (ADX trend filter on). NO TRADE means conditions are not strong enough — that is honest, not broken.'
     : 'No scan has run yet. Admin: POST /api/scan, or set SCAN_INTERVAL_MINUTES=15 on the host.';
   $('signals').innerHTML = data.latest.map(s => `<article class="signal">
-    <h3>${esc(s.symbol)} ${badge(s.direction)}</h3>
-    <div class="muted">Confluence score ${esc(s.score)}/7 · ${esc(s.confidence)}% (estimate, not a guarantee) · ADX ${esc(s.indicators?.adx ?? '-')}</div>
+    <h3>${esc(s.symbol)} ${badge(s.direction)}${s.validated === false ? ' <span class="badge notrade">PAPER / UNVALIDATED</span>' : ''}</h3>
+    <div class="muted">Confluence score ${esc(s.score)}/7 · ${esc(s.confidence)}% (estimate, not a guarantee) · ADX ${esc(s.indicators?.adx ?? '-')}${s.validated === false ? ' · forex/metals not backtested yet (Phase 4 pending) — do not trade real money on this' : ''}</div>
     <div class="meter"><i style="width:${esc(s.confidence)}%"></i></div>
     <div class="kv">
       <span>Entry</span><b>${fmt(s.entry)}</b>
@@ -52,6 +52,8 @@ async function loadSignals() {
       <span>TP2 (milestone)</span><b>${fmt(s.takeProfit2)}${s.riskReward2 ? ' (' + esc(s.riskReward2) + 'R)' : ''}</b>
       <span>Initial Stop Loss</span><b>${fmt(s.stopLoss)}</b>
       <span>Trailing stop</span><b>${fmt(s.trailingStop)} (4xATR behind best price)</b>
+      ${s.stopLossPips !== null && s.stopLossPips !== undefined ? `<span>Distances</span><b>SL ${esc(s.stopLossPips)} pips · TP1 ${esc(s.takeProfit1Pips)} pips · TP2 ${esc(s.takeProfit2Pips)} pips</b>` : ''}
+      ${s.estimatedRoundTripCost ? `<span>Est. round-trip cost</span><b>${s.estimatedRoundTripCost.pips !== null && s.estimatedRoundTripCost.pips !== undefined ? esc(s.estimatedRoundTripCost.pips) + ' pips / ' : ''}${esc(s.estimatedRoundTripCost.pct)}%</b>` : ''}
       <span>RSI</span><b>${esc(s.indicators?.rsi ?? '-')}</b>
       <span>Support / Resistance</span><b>${fmt(s.indicators?.support)} / ${fmt(s.indicators?.resistance)}</b>
       <span>Time</span><b>${esc(new Date(s.createdAt).toLocaleString())}</b>
