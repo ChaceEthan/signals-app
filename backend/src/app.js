@@ -14,6 +14,7 @@ const { loadCalendar, newsConfig, protectionFor, calendarStatus, publicEvent } =
 const { sessionsAt } = require('./sessions');
 const { createBacktestJobRunner } = require('./backtest-job');
 const { telegramAllowed, telegramAllowlist, paperTradingStatus, statsSplit } = require('./paper-focus');
+const tools = require('./tools');
 
 // Frontend PWA lives in ../frontend relative to the repo root
 // (backend/src -> ../../frontend). FRONTEND_DIR overrides for other layouts.
@@ -492,10 +493,10 @@ function createApp({
     res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', ...extraHeaders });
     res.end(JSON.stringify(obj));
   }
-  function readBody(req) {
+  function readBody(req, maxBytes = 100_000) {
     return new Promise((resolve, reject) => {
       let body = '';
-      req.on('data', chunk => { body += chunk; if (body.length > 100_000) req.destroy(new Error('body too large')); });
+      req.on('data', chunk => { body += chunk; if (body.length > maxBytes) req.destroy(new Error('body too large')); });
       req.on('end', () => { try { resolve(body ? JSON.parse(body) : {}); } catch { reject(new Error('invalid JSON')); } });
       req.on('error', reject);
     });
@@ -585,7 +586,7 @@ function createApp({
         return sendJson(res, 200, {
           ...calendarStatus(calendarProvider, newsCfg, now),
           events: calendarProvider.eventsBetween(now - 24 * 3600 * 1000, now + days * 24 * 3600 * 1000)
-            .map(e => publicEvent(e, newsCfg, now)),
+            .map(e => ({ ...publicEvent(e, newsCfg, now), explanation: tools.explainEvent(e.name) })),
           note: 'Official release schedules only. forecast/actual are null at $0 (licensed data, never invented). WAIT_FOR_NEWS pauses new signals in the window; open signals are flagged, not auto-closed.',
         });
       }
@@ -645,6 +646,116 @@ function createApp({
           paperTrading: paperTradingStatus(db.data.signals, { now: nowFn(), env }),
         });
       }
+
+      // ---- Phase 6 tools (journal/calculator/risk/scanner/research) ----
+      // Frozen paper strategy, crypto-only Telegram and gold/majors
+      // app-only policy are untouched by everything below.
+      if (p === '/api/tools/position-size' && req.method === 'POST') {
+        const body = await readBody(req).catch(() => null);
+        if (!body) return sendJson(res, 400, { error: 'Invalid JSON body.' });
+        const instrument = findInstrument(registry, body.instrument || '');
+        const result = tools.positionSize({ ...body, instrument });
+        return sendJson(res, result.ok ? 200 : 400, result);
+      }
+      if (p === '/api/tools/research' && req.method === 'GET') {
+        let hypotheses = [];
+        try {
+          const raw = fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'HYPOTHESIS_REGISTRY.json'), 'utf8');
+          hypotheses = JSON.parse(raw).hypotheses || [];
+        } catch { hypotheses = []; }
+        return sendJson(res, 200, tools.researchLab({
+          hypotheses,
+          paperTrading: paperTradingStatus(db.data.signals, { now: nowFn(), env }),
+          stats: statsFrom(db.data.signals),
+        }));
+      }
+      if (p.startsWith('/api/journal') || p === '/api/tools/portfolio-risk'
+        || p === '/api/tools/scanner' || p === '/api/tools/preferences') {
+        const user = await sessionUser(req);
+        if (!user) return sendJson(res, 401, { error: 'Login required for journal and personal tools.' });
+        if (p === '/api/journal' && req.method === 'GET') {
+          const trades = await db.listJournalTrades(user.id);
+          return sendJson(res, 200, {
+            trades: trades.map(t => ({ ...t, result: tools.journalTradeResult(t) })),
+            stats: tools.journalStats(trades),
+          });
+        }
+        if (p === '/api/journal' && req.method === 'POST') {
+          const body = await readBody(req).catch(() => null);
+          if (!body) return sendJson(res, 400, { error: 'Invalid JSON body.' });
+          const { errors, trade } = tools.validateJournalTrade(body, registry);
+          if (errors.length) return sendJson(res, 400, { error: errors.join('; '), errors });
+          const saved = await db.createJournalTrade(user.id, trade);
+          return sendJson(res, 201, { trade: { ...saved, result: tools.journalTradeResult(saved) } });
+        }
+        if (p === '/api/journal/export.csv' && req.method === 'GET') {
+          const trades = await db.listJournalTrades(user.id);
+          res.writeHead(200, {
+            'content-type': 'text/csv; charset=utf-8',
+            'content-disposition': 'attachment; filename="trading-journal.csv"',
+          });
+          return res.end(tools.journalToCsv(trades));
+        }
+        if (p === '/api/journal/import' && req.method === 'POST') {
+          const body = await readBody(req, 1_000_000).catch(() => null);
+          if (!body || typeof body.csv !== 'string') {
+            return sendJson(res, 400, { error: 'Send JSON {csv: "..."} with header instrument,direction,entryPrice,size,...' });
+          }
+          const { trades, errors } = tools.journalFromCsv(body.csv, registry);
+          let imported = 0;
+          for (const t of trades) { await db.createJournalTrade(user.id, t); imported++; }
+          return sendJson(res, 200, { imported, errors });
+        }
+        const journalMatch = p.match(/^\/api\/journal\/([^/]+)$/);
+        if (journalMatch && req.method === 'PUT') {
+          const body = await readBody(req).catch(() => null);
+          if (!body) return sendJson(res, 400, { error: 'Invalid JSON body.' });
+          const { errors, trade } = tools.validateJournalTrade(body, registry);
+          if (errors.length) return sendJson(res, 400, { error: errors.join('; '), errors });
+          const saved = await db.updateJournalTrade(user.id, decodeURIComponent(journalMatch[1]), trade);
+          if (!saved) return sendJson(res, 404, { error: 'Journal trade not found.' });
+          return sendJson(res, 200, { trade: { ...saved, result: tools.journalTradeResult(saved) } });
+        }
+        if (journalMatch && req.method === 'DELETE') {
+          const deleted = await db.deleteJournalTrade(user.id, decodeURIComponent(journalMatch[1]));
+          if (!deleted) return sendJson(res, 404, { error: 'Journal trade not found.' });
+          return sendJson(res, 200, { ok: true, deleted: true });
+        }
+        if (p === '/api/tools/portfolio-risk' && req.method === 'GET') {
+          const trades = await db.listJournalTrades(user.id);
+          const openJournal = trades.filter(t => tools.journalTradeResult(t).status === 'open');
+          const activeSignals = db.data.signals.filter(s2 => s2.status === 'active');
+          return sendJson(res, 200, tools.portfolioRisk({
+            openJournal, activeSignals, registry,
+            riskPctPerTrade: Number(url.searchParams.get('riskPct') || 1),
+          }));
+        }
+        if (p === '/api/tools/scanner' && req.method === 'GET') {
+          return sendJson(res, 200, {
+            rows: tools.scannerRows({
+              registry, latest: db.data.latest,
+              sessions: sessionsAt(nowFn()), now: nowFn(),
+            }),
+            note: 'Market observations from the last scheduled scan only — not recommendations. No extra provider budget is spent. NO TRADE / ranging is an honest observation, not a signal.',
+          });
+        }
+        if (p === '/api/tools/preferences' && req.method === 'GET') {
+          return sendJson(res, 200, { preferences: await db.getUserPreferences(user.id) });
+        }
+        if (p === '/api/tools/preferences' && req.method === 'PUT') {
+          const body = await readBody(req).catch(() => null);
+          if (!body) return sendJson(res, 400, { error: 'Invalid JSON body.' });
+          const prefs = {
+            calendarCurrencies: Array.isArray(body.calendarCurrencies)
+              ? body.calendarCurrencies.map(c => String(c).toUpperCase()).slice(0, 12) : [],
+            notifyInApp: Boolean(body.notifyInApp),
+            note: 'In-app only. No Telegram/email/push notifications are sent (not built; no spam).',
+          };
+          return sendJson(res, 200, { preferences: await db.setUserPreferences(user.id, prefs) });
+        }
+        return sendJson(res, 404, { error: 'Not found' });
+      }
+
       // Admin gate (constant-time compare; token never logged/echoed).
       const requireAdmin = () => {
         const adminToken = env.ADMIN_TOKEN || process.env.ADMIN_TOKEN;
@@ -659,6 +770,25 @@ function createApp({
         }
         return true;
       };
+
+      // Admin publishing controls (display only in Phase 6): the allowlist
+      // itself stays env-controlled (TELEGRAM_INSTRUMENTS) so a UI bug can
+      // never start redistributing licensed data.
+      if (p === '/api/admin/publishing' && req.method === 'GET') {
+        if (!requireAdmin()) return;
+        return sendJson(res, 200, {
+          telegramInstruments: telegramAllowlist(env),
+          telegramConfigured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
+          modes: {
+            crypto: 'paper signals to Telegram + app',
+            gold: 'app-only research/paper (Twelve Data licensing)',
+            forexMajors: 'app-only research (no edge Phase 4/4b + licensing)',
+            crossesXag: 'registered, disabled',
+          },
+          newsKillSwitchUntil: newsCfg.killSwitchUntil || null,
+          note: 'Change publishing via TELEGRAM_INSTRUMENTS in host env only. UI toggles deliberately not built in Phase 6.',
+        });
+      }
       if (p === '/api/scan' && req.method === 'POST') {
         if (!requireAdmin()) return;
         return sendJson(res, 200, await scan());

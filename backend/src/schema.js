@@ -194,6 +194,24 @@ CREATE TABLE IF NOT EXISTS backtest_checkpoints (
 CREATE INDEX IF NOT EXISTS backtest_checkpoints_kind_idx
   ON backtest_checkpoints(kind, years, variant_id);
 
+-- Phase 6 trading journal + per-user preferences (additive). Journal rows
+-- are the user's own manual trades (not signals): editable/deletable by
+-- their owner only; user_id FK + app-level scoping on every query.
+CREATE TABLE IF NOT EXISTS journal_trades (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  trade JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS journal_trades_user_idx ON journal_trades(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS user_preferences (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  prefs JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE OR REPLACE FUNCTION signals_reject_creation_update() RETURNS trigger AS $$
 BEGIN
   IF NEW.creation IS DISTINCT FROM OLD.creation
@@ -242,7 +260,7 @@ CREATE TRIGGER signal_events_no_delete
 const TABLES = [
   'users', 'sessions', 'signals', 'signal_events', 'scan_runs',
   'telegram_outbox', 'instrument_overrides', 'latest_results', 'backtest_jobs',
-  'candle_cache', 'backtest_checkpoints',
+  'candle_cache', 'backtest_checkpoints', 'journal_trades', 'user_preferences',
 ];
 
 module.exports = { MIGRATION_SQL, TABLES };

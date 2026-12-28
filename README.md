@@ -539,6 +539,7 @@ backend/             Node API + algorithm + Telegram (Render rootDir)
   src/telegram.js    message formatting + Bot API send
   src/calendar.js    calendar provider, news protection (WAIT_FOR_NEWS), staleness guard
   src/sessions.js    DST-correct session engine (Intl timeZone, record+display)
+  src/tools.js       Phase 6 pure tools: journal math/CSV, calculator, portfolio risk, scanner, research lab
   scripts/backtest.js 3-year tuning vs out-of-sample backtest of the same engine
   test/              node --test suite
 frontend/            PWA (landing, login, signals, public history) — served by backend
@@ -562,3 +563,50 @@ card. On startup an interrupted Phase 4b job auto-resumes at most 3
 times (recorded in `params.autoResumeCount`, disable with
 `BACKTEST_AUTO_RESUME=0`), then waits for a manual Run — an OOM loop can
 never crash-loop the live scanner.
+
+## Phase 6 — commercial trading tools (not signal selling)
+
+The product is tools + honest research, not unproven signals. Frozen v2
+paper strategy, crypto-only Telegram, and gold/majors app-only are unchanged.
+
+- **Trading journal** (logged-in, user-scoped): manual trades CRUD
+  (`/api/journal`), entry/exit/stop/size/costs/dates/notes/screenshot
+  **link** (no upload storage yet), realized P&L + R (R is null without a
+  stop — never guessed), win rate / expectancy / total R / profit factor /
+  max drawdown in R / trades-per-week / avg hold / self-tagged plan
+  adherence, CSV export (`/api/journal/export.csv`) + import with row
+  errors (`POST /api/journal/import`). Postgres `journal_trades` +
+  JSON fallback; every query filters by user.
+- **Position size calculator** (`POST /api/tools/position-size`): balance,
+  risk %, SL distance in pips/price/percent, pip value + contract size from
+  the instrument registry (JPY/gold/crypto handled), user-entered conversion
+  rate (no live FX feed at $0 — required when quote ≠ account currency).
+- **Portfolio risk dashboard** (`GET /api/tools/portfolio-risk?riskPct=1`):
+  open journal trades + active app paper signals, currency-exposure
+  decomposition, correlated grouping (USD majors, crypto), aggregate open
+  risk %, concentration warnings. Structural correlation only — measured
+  rolling correlation is missing (needs price history per position).
+- **Economic intelligence**: existing official-schedule calendar with
+  currency filter, per-event explanations, forecast/actual honestly null,
+  in-app notification preference stored per user (`/api/tools/preferences`).
+  No Telegram/email/push notifications are sent.
+- **Market scanner** (`GET /api/tools/scanner`, logged-in): condition /
+  trend / volatility / session / data age from the **last scheduled scan
+  only** — zero extra provider budget, labelled observation, not a
+  recommendation. No scan yet = "unavailable", never invented.
+- **Research laboratory** (`GET /api/tools/research`): strategy versions,
+  Phase 4/4b rejected results, hypotheses H01–H05 from
+  `docs/HYPOTHESIS_REGISTRY.json`, promotion gate, methodology, limitations.
+- **Admin publishing controls**: `GET /api/admin/publishing` displays the
+  Telegram allowlist + per-asset modes. Changing publishing stays
+  env-only (`TELEGRAM_INSTRUMENTS`) on purpose — a UI toggle must never be
+  able to start redistributing licensed Twelve Data signals.
+
+### Phase 6 missing / not built yet
+
+Screenshot upload storage (link only), real notifications
+(Telegram/email/push), live FX conversion rates, measured rolling
+correlations, money-weighted exposure, broker CSV formats (MT4/MT5
+auto-import), multi-currency P&L conversion in journal totals, admin UI
+toggles for publishing/research-only (display only), payments/subscription
+(Phase 7 validation first: 20 user interviews before charging anything).

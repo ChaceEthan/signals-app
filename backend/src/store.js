@@ -53,6 +53,7 @@ function emptyData() {
   return {
     users: [], sessions: [], signals: [], signalEvents: [], scanRuns: [],
     telegramOutbox: [], instrumentOverrides: {}, latest: {}, backtestJobs: [],
+    journalTrades: [], userPreferences: {},
     backtestCheckpoints: {},
   };
 }
@@ -447,6 +448,55 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
         .map(clone);
     },
 
+
+    // Phase 6 trading journal: user-scoped manual trades. Every method
+    // filters by userId — one user can never read/edit another's journal.
+    async listJournalTrades(userId) {
+      assertReady();
+      return data.journalTrades.filter(t => t.userId === userId).map(clone);
+    },
+    async createJournalTrade(userId, trade) {
+      assertReady();
+      const record = { id: crypto.randomUUID(), userId, ...clone(trade),
+        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+      data.journalTrades.push(record);
+      await persist('onCreateJournalTrade', () => {
+        data.journalTrades = data.journalTrades.filter(t => t !== record);
+      }, clone(record));
+      return clone(record);
+    },
+    async updateJournalTrade(userId, id, trade) {
+      assertReady();
+      const record = data.journalTrades.find(t => t.id === id && t.userId === userId);
+      if (!record) return null;
+      const previous = clone(record);
+      Object.assign(record, clone(trade), { id, userId, updatedAt: new Date().toISOString() });
+      await persist('onUpdateJournalTrade', () => { Object.assign(record, previous); }, clone(record));
+      return clone(record);
+    },
+    async deleteJournalTrade(userId, id) {
+      assertReady();
+      const record = data.journalTrades.find(t => t.id === id && t.userId === userId);
+      if (!record) return false;
+      data.journalTrades = data.journalTrades.filter(t => t !== record);
+      await persist('onDeleteJournalTrade', () => { data.journalTrades.push(record); }, userId, id);
+      return true;
+    },
+    async getUserPreferences(userId) {
+      assertReady();
+      return clone(data.userPreferences[userId] || {});
+    },
+    async setUserPreferences(userId, prefs) {
+      assertReady();
+      const previous = data.userPreferences[userId];
+      data.userPreferences[userId] = clone(prefs);
+      await persist('onSetUserPreferences', () => {
+        if (previous === undefined) delete data.userPreferences[userId];
+        else data.userPreferences[userId] = previous;
+      }, userId, clone(prefs));
+      return clone(prefs);
+    },
+
     async getInstrumentOverrides() {
       assertReady();
       return { ...data.instrumentOverrides };
@@ -519,6 +569,8 @@ function createStore(file = process.env.DATA_FILE || path.join(__dirname, '..', 
     onEnqueueTelegram: persistHook, onUpdateTelegram: persistHook,
     onSetInstrumentOverride: persistHook,
     onCreateBacktestJob: persistHook, onUpdateBacktestJob: persistHook,
+    onCreateJournalTrade: persistHook, onUpdateJournalTrade: persistHook,
+    onDeleteJournalTrade: persistHook, onSetUserPreferences: persistHook,
     onPersistCheckpoint: persistHook,
   };
   // persistent=false: JSON file does not survive a Render redeploy.
