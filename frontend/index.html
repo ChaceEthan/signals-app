@@ -90,12 +90,23 @@
         <option value="AUD/USD">AUD/USD only (~5 credits)</option>
         <option value="NZD/USD">NZD/USD only (~5 credits)</option>
       </select>
+      <select id="backtestVariant" title="Phase 4b variant">
+        <option value="" selected>All variants (resume from checkpoints)</option>
+        <option value="V0-baseline">V0 baseline only</option>
+        <option value="V1-h4-d1">V1 H4+D1 only</option>
+        <option value="V2-adx40">V2 ADX≥40 only</option>
+        <option value="V3-score6">V3 score≥6 only</option>
+        <option value="V4-london-ny">V4 London+NY only</option>
+        <option value="V5-wide-stop-trail">V5 wide stop/trail only</option>
+        <option value="V6-mean-reversion">V6 mean-reversion only</option>
+        <option value="V7-gold-session">V7 gold session only</option>
+      </select>
       <button type="button" id="runBacktestBtn">Run Phase 4 backtest</button>
-      <button type="button" id="runBacktest4bBtn">Run Phase 4b variants</button>
+      <button type="button" id="runBacktest4bBtn">Run / Resume Phase 4b</button>
       <button type="button" id="loadLatestJobBtn">Load latest job</button>
       <button type="button" id="testTelegramBtn">Test Telegram</button>
     </div>
-    <p class="muted">Phase 4b tests 8 pre-registered variants (H4/D1, ADX≥40, score≥6, London+NY, wider stop/trail, mean-reversion majors, gold-session) against the baseline, with a promotion gate defined before running. History is cached in Postgres after the first fetch, so repeat runs use ~0 credits. Live signals are <strong>not</strong> changed by a Phase 4b run.</p>
+    <p class="muted">Phase 4b tests 8 pre-registered variants (H4/D1, ADX≥40, score≥6, London+NY, wider stop/trail, mean-reversion majors, gold-session) against the baseline, with a promotion gate defined before running. History is cached in Postgres after the first fetch, so repeat runs use ~0 credits. Each variant+instrument pair is checkpointed in Postgres as it finishes: if Render restarts mid-run, tapping <strong>Run / Resume Phase 4b</strong> continues where it stopped (resumed pairs are skipped and counted), and an interrupted run auto-resumes up to 3 times on startup. A single variant can be run alone to fit Render free comfortably. Live signals are <strong>not</strong> changed by a Phase 4b run.</p>
     <p id="telegramTestMsg" class="msg"></p>
     <p id="backtestMsg" class="msg"></p>
     <div id="backtest4bTable"></div>

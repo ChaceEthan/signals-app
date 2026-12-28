@@ -116,6 +116,14 @@ function createApp({
     // partial results intact, instead of pretending it is still running.
     try { await backtestJobs.markInterruptedOnStartup(); }
     catch (e) { console.error('backtest job startup check failed:', e.message); }
+    // Guarded auto-resume of an interrupted Phase 4b job (max 3, recorded;
+    // checkpoints make it continue where it stopped). Delayed so live
+    // scanning settles first; BACKTEST_AUTO_RESUME=0 disables.
+    const autoResumeTimer = setTimeout(() => {
+      backtestJobs.autoResumeInterrupted()
+        .catch(e => console.error('backtest auto-resume failed:', e.message));
+    }, Number(env.BACKTEST_AUTO_RESUME_DELAY_MS || 15000));
+    if (autoResumeTimer.unref) autoResumeTimer.unref();
     try { await flushTelegramOutbox(); } catch (e) { console.error('telegram outbox flush at startup failed:', e.message); }
     return status;
   }

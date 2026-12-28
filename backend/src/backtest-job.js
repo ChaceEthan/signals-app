@@ -19,11 +19,25 @@
  *    reason instead of starving the scanner.
  *  - CPU chunks yield to the event loop between instruments/configs so
  *    scans and API stay responsive.
+ *  - Phase 4b memory/resume (after two interrupted runs on Render free
+ *    512MB): instruments are processed ONE at a time — candles are loaded
+ *    from the cache for a single instrument, all selected variants run on
+ *    it, then candles + signal cache are released (gc hint) before the
+ *    next instrument. Nothing holds all 8 instruments or all variant
+ *    trades in RAM; checkpoints store summaries + compact trade rows.
+ *    Each variant+instrument result is checkpointed to Postgres the
+ *    moment it finishes; a new run with the same years/instruments
+ *    resumes by skipping checkpointed pairs (reported as resumed count).
+ *    A single variant can be run alone from the Admin UI. On startup an
+ *    interrupted Phase 4b job auto-resumes at most MAX_AUTO_RESUMES times
+ *    (recorded in params), then waits for a manual Run — so an OOM loop
+ *    can never crash-loop the live scanner forever.
  */
 const crypto = require('crypto');
 const { WAVE1, analyzeInstrumentAsync, portfolioFrom, gridSearch, buildMarkdownReport } = require('./backtest-report');
 const {
-  VARIANTS, PROMOTION_GATE, evaluateVariant, selectVariant, promotionVerdict, buildPhase4bMarkdown,
+  VARIANTS, PROMOTION_GATE, evaluateVariantInstrument, assembleVariant,
+  variantInstruments, selectVariant, promotionVerdict, buildPhase4bMarkdown,
 } = require('./backtest4b');
 
 const HOUR = 3600000;
@@ -48,6 +62,23 @@ function cacheEntryFresh(meta, nowMs, maxAgeMs) {
   return nowMs - Date.parse(meta.fetchedAt) <= maxAgeMs;
 }
 
+const MAX_AUTO_RESUMES = 3;
+// Checkpoint identity: same years + variant + instrument + data fingerprint
+// (bars/range of the candle set). If history is refetched with a different
+// range, the fingerprint changes and the pair is recomputed — a checkpoint
+// is never silently reused against different data.
+function checkpointKey({ years, variantId, symbol, dataFingerprint }) {
+  return `phase4b|${years}y|${variantId}|${symbol}|${dataFingerprint || 'unknown'}`;
+}
+function dataFingerprint(candles) {
+  if (!candles || !candles.length) return 'empty';
+  return `${candles.length}:${candles[0].openTime}:${candles[candles.length - 1].openTime}`;
+}
+function heapMb() {
+  try { return Math.round(process.memoryUsage().heapUsed / 1048576); } catch { return null; }
+}
+function gcHint() { if (typeof global.gc === 'function') { try { global.gc(); } catch { /* optional */ } } }
+
 function validateParams(body = {}, registry, kind = 'phase4') {
   const years = body.years === undefined ? 3 : Number(body.years);
   if (!Number.isInteger(years) || years < 1 || years > 5) {
@@ -66,10 +97,27 @@ function validateParams(body = {}, registry, kind = 'phase4') {
   }
   const instruments = symbols.map(s => registry.find(i => i.symbol === s)).filter(Boolean);
   if (instruments.length !== symbols.length) return { error: 'instrument not found in registry' };
+  // Phase 4b variant selector: undefined = all 8 (resume-all default);
+  // a single id (e.g. 'V1-h4-d1') runs only that variant so each run
+  // comfortably fits Render free. Selection/promotion verdicts in a
+  // single-variant run are computed over the variants present and the
+  // report says so — run all/resume-all for the final verdict table.
+  let variants = null;
+  if (kind === 'phase4b' && body.variants !== undefined) {
+    const list = Array.isArray(body.variants) ? body.variants : [body.variants];
+    variants = [...new Set(list.map(v => String(v).trim()))].filter(Boolean);
+    const known = VARIANTS.map(v => v.id);
+    const bad = variants.filter(v => !known.includes(v));
+    if (!variants.length || bad.length) {
+      return { error: `variants must be a non-empty subset of (${known.join(', ')}); got: ${bad.join(', ') || '(empty)'}` };
+    }
+    variants = known.filter(id => variants.includes(id)); // canonical order
+  }
   return {
     params: {
       kind: kind === 'phase4b' ? 'phase4b' : 'phase4',
       years, instruments: symbols,
+      ...(kind === 'phase4b' ? { variants: variants || VARIANTS.map(v => v.id) } : {}),
       includeGrid: body.includeGrid === undefined ? true : Boolean(body.includeGrid),
       forceRefresh: Boolean(body.forceRefresh),
     },
@@ -113,7 +161,7 @@ function createBacktestJobRunner({
     return market && market.budget ? market.budget.status(nowFn()) : null;
   }
 
-  async function start(body = {}, kind = 'phase4') {
+  async function start(body = {}, kind = 'phase4', internal = {}) {
     const validated = validateParams(body, registry, kind);
     if (validated.error) return { status: 400, body: { error: validated.error } };
     const { params, instruments } = validated;
@@ -146,6 +194,8 @@ function createBacktestJobRunner({
     }
     const estimate = estimatedCredits(params.years, cacheMisses.length);
     params.cachePlan = { hits: cacheHits, misses: cacheMisses };
+    if (internal.autoResumeCount) params.autoResumeCount = internal.autoResumeCount;
+    if (internal.resumeOfJobId) params.resumeOfJobId = internal.resumeOfJobId;
     const nowIso = new Date(nowFn()).toISOString();
     const job = {
       id: crypto.randomUUID(), status: 'queued', params,
@@ -281,82 +331,135 @@ function createBacktestJobRunner({
       };
     }
 
-    // Phase 4b: fetch/cache history once, then evaluate the pre-registered
-    // variants sequentially (shared per-bar signal cache across variants),
-    // persisting each variant result as it completes.
+    // Phase 4b, memory-light + resumable: ONE instrument at a time.
+    // Load its candles from cache/fetch, run every selected variant on
+    // it (checkpointing each variant+instrument pair to Postgres the
+    // moment it finishes), then release candles + signal cache before
+    // the next instrument. A restart/OOM loses at most the pair in
+    // flight; the next run skips checkpointed pairs (resumed count).
     async function runPhase4b() {
+      const selectedVariants = VARIANTS.filter(v => (job.params.variants || []).includes(v.id));
+      const variantsToRun = selectedVariants.length ? selectedVariants : VARIANTS;
+      // Existing checkpoints for this years value, keyed for O(1) skip.
+      let existing = [];
+      try { existing = await store.listBacktestCheckpoints({ kind: 'phase4b', years }); }
+      catch (e) { log(`checkpoint list failed (continuing without resume): ${e.message}`); }
+      const checkpointByKey = new Map(existing.map(c => [c.checkpointKey, c]));
+      const perVariantInstrument = {}; // variantId -> { symbol: checkpointResult }
+      for (const v of variantsToRun) perVariantInstrument[v.id] = {};
+      let resumed = 0;
+      let computed = 0;
+      const totalPairs = variantsToRun.reduce(
+        (n, v) => n + variantInstruments(v, instruments).length, 0);
+      let pairsDone = 0;
+
+      const partialVariantsNow = () => {
+        const out = {};
+        for (const v of variantsToRun) {
+          const doneSymbols = Object.keys(perVariantInstrument[v.id]);
+          if (!doneSymbols.length) continue;
+          const assembled = assembleVariant(v, instruments, perVariantInstrument[v.id]);
+          out[v.id] = {
+            name: v.name, candidate: v.candidate,
+            trainValidation: assembled.trainValidation, test: assembled.pooled.test,
+            instrumentsDone: doneSymbols.length,
+            instrumentsTotal: variantInstruments(v, instruments).length,
+          };
+        }
+        return out;
+      };
+
       for (let idx = 0; idx < instruments.length; idx++) {
         const inst = instruments[idx];
+        const scopedVariants = variantsToRun.filter(
+          v => variantInstruments(v, instruments).some(i => i.symbol === inst.symbol));
         const base = {
           currentInstrument: inst.symbol,
           instrumentsDone: idx, instrumentsTotal: instruments.length,
           creditsEstimated: job.progress.creditsEstimated, creditsUsed,
+          variantsTotal: variantsToRun.length, resumed, computed,
+          pairsDone, pairsTotal: totalPairs, heapMb: heapMb(),
         };
+        let candles = null;
         try {
           const fetched = await fetchInstrumentCached(inst, base);
           creditsUsed += fetched.creditsUsed || 0;
-          dataBySymbol[inst.symbol] = fetched.candles;
-          await setProgress({
-            ...base, phase: 'fetching', instrumentsDone: idx + 1, creditsUsed,
-            detail: `${inst.symbol} data ready (${fetched.candles.length} bars, cache ${fetched.cache})`,
-          }, { creditsUsed, partial: { cache: cacheInfo } });
-        } catch (e) {
-          cacheInfo[inst.symbol] = 'failed';
-          await setProgress({
-            ...base, phase: 'fetching', instrumentsDone: idx + 1, creditsUsed,
-            detail: `${inst.symbol} fetch failed (recorded, continuing): ${e.message}`,
-            lastError: `${inst.symbol}: ${e.message}`,
-          }, { creditsUsed, partial: { cache: cacheInfo } });
-          if (e.code === 'budget_exceeded' || e.code === 'rate_limited') {
-            throw new Error(`Aborted at ${inst.symbol}: ${e.message} Cached/finished data is saved; rerun to continue from cache.`);
-          }
-        }
-      }
-
-      const signalCache = new Map();
-      const variantResults = [];
-      const partialVariants = {};
-      for (let vi = 0; vi < VARIANTS.length; vi++) {
-        const variant = VARIANTS[vi];
-        const base = {
-          instrumentsDone: instruments.length, instrumentsTotal: instruments.length,
-          creditsEstimated: job.progress.creditsEstimated, creditsUsed,
-          variant: variant.id, variantsDone: vi, variantsTotal: VARIANTS.length,
-        };
-        await setProgress({
-          ...base, phase: 'variants',
-          detail: `variant ${vi + 1}/${VARIANTS.length} ${variant.id} (${variant.name}) starting`,
-        });
-        let lastHeartbeatBar = 0;
-        const result = await evaluateVariant(variant, instruments, dataBySymbol, calendar, {
-          signalCache,
-          onProgress: (info) => {
-            if (info.done) {
-              setProgress({
-                ...base, phase: 'variants', currentInstrument: info.instrument,
-                detail: `variant ${variant.id} · ${info.instrument} done`,
-              }).catch(() => {});
-            } else if (info.bar - lastHeartbeatBar >= 4000) {
-              lastHeartbeatBar = info.bar;
-              setProgress({
-                ...base, phase: 'variants', currentInstrument: info.instrument,
-                detail: `variant ${variant.id} · ${info.instrument} — bar ${info.bar}/${info.bars}`,
-              }).catch(() => {});
+          candles = fetched.candles;
+          const fingerprint = dataFingerprint(candles);
+          // Signal cache lives only for this instrument, then is dropped.
+          const signalCache = new Map();
+          for (const variant of scopedVariants) {
+            const key = checkpointKey({
+              years, variantId: variant.id, symbol: inst.symbol, dataFingerprint: fingerprint,
+            });
+            const hit = checkpointByKey.get(key);
+            if (hit && hit.result) {
+              perVariantInstrument[variant.id][inst.symbol] = hit.result;
+              resumed += 1; pairsDone += 1;
+              await setProgress({
+                ...base, phase: 'variants', variant: variant.id, creditsUsed,
+                resumed, computed, pairsDone, heapMb: heapMb(),
+                detail: `resumed checkpoint ${variant.id} · ${inst.symbol} (skipped, ${resumed} resumed so far)`,
+              }, { creditsUsed, partial: { cache: cacheInfo, variants: partialVariantsNow(), checkpoints: { resumed, computed } } });
+              continue;
             }
-          },
-        });
-        variantResults.push(result);
-        partialVariants[variant.id] = {
-          name: result.name, candidate: result.candidate,
-          trainValidation: result.trainValidation, test: result.pooled.test,
-        };
+            let lastHeartbeatBar = 0;
+            const result = await evaluateVariantInstrument(variant, inst, candles, calendar, {
+              signalCache,
+              onProgress: (info) => {
+                if (info.bar - lastHeartbeatBar >= 4000) {
+                  lastHeartbeatBar = info.bar;
+                  setProgress({
+                    ...base, phase: 'variants', variant: variant.id, creditsUsed,
+                    resumed, computed, pairsDone, heapMb: heapMb(),
+                    detail: `variant ${variant.id} · ${inst.symbol} — bar ${info.bar}/${info.bars} (heap ${heapMb()}MB)`,
+                  }).catch(() => {});
+                }
+              },
+            });
+            // Checkpoint FIRST, then count it: if the process dies right
+            // after, the pair is still resumable.
+            try {
+              await store.putBacktestCheckpoint({
+                checkpointKey: key, kind: 'phase4b', variantId: variant.id,
+                symbol: inst.symbol, years, dataFingerprint: fingerprint,
+                result, createdAt: new Date(nowFn()).toISOString(),
+              });
+            } catch (e) {
+              log(`checkpoint write failed for ${variant.id} ${inst.symbol}: ${e.message}`);
+            }
+            perVariantInstrument[variant.id][inst.symbol] = result;
+            computed += 1; pairsDone += 1;
+            await setProgress({
+              ...base, phase: 'variants', variant: variant.id, creditsUsed,
+              resumed, computed, pairsDone, heapMb: heapMb(),
+              detail: `checkpointed ${variant.id} · ${inst.symbol} (${pairsDone}/${totalPairs} pairs, ${resumed} resumed, heap ${heapMb()}MB)`,
+            }, { creditsUsed, partial: { cache: cacheInfo, variants: partialVariantsNow(), checkpoints: { resumed, computed } } });
+          }
+          signalCache.clear();
+        } catch (e) {
+          cacheInfo[inst.symbol] = cacheInfo[inst.symbol] || 'failed';
+          await setProgress({
+            ...base, phase: 'variants', creditsUsed, resumed, computed, pairsDone,
+            detail: `${inst.symbol} failed (recorded, continuing): ${e.message}`,
+            lastError: `${inst.symbol}: ${e.message}`,
+          }, { creditsUsed, partial: { cache: cacheInfo, variants: partialVariantsNow(), checkpoints: { resumed, computed } } });
+          if (e.code === 'budget_exceeded' || e.code === 'rate_limited') {
+            throw new Error(`Aborted at ${inst.symbol}: ${e.message} Checkpoints saved so far resume on the next run.`);
+          }
+        } finally {
+          candles = null; // release before next instrument
+          gcHint();
+        }
         await setProgress({
-          ...base, phase: 'variants', variantsDone: vi + 1,
-          detail: `variant ${variant.id} done: test ${result.pooled.test.trades} trades, `
-            + `exp ${result.pooled.test.expectancyR}R (train+validation exp ${result.trainValidation.expectancyR}R)`,
-        }, { partial: { cache: cacheInfo, variants: partialVariants }, creditsUsed });
+          ...base, phase: 'variants', instrumentsDone: idx + 1, creditsUsed,
+          resumed, computed, pairsDone, heapMb: heapMb(),
+          detail: `${inst.symbol} done (${pairsDone}/${totalPairs} pairs, ${resumed} resumed, ${computed} computed, heap ${heapMb()}MB)`,
+        }, { creditsUsed, partial: { cache: cacheInfo, variants: partialVariantsNow(), checkpoints: { resumed, computed } } });
       }
 
+      const variantResults = variantsToRun.map(
+        v => assembleVariant(v, instruments, perVariantInstrument[v.id]));
       const selectedVariantId = selectVariant(variantResults);
       for (const result of variantResults) {
         result.verdict = promotionVerdict(result, selectedVariantId);
@@ -366,29 +469,36 @@ function createBacktestJobRunner({
         generatedAt: new Date(nowFn()).toISOString(),
         source: `Twelve Data free Basic, H1, ${years} years (candle cache first; own research only; key never left host env)`,
         cache: cacheSummary(cacheInfo),
+        checkpoints: { resumed, computed, totalPairs },
+        variantsRun: variantsToRun.map(v => v.id),
         creditsUsed,
         promotionGate: PROMOTION_GATE,
         selectedVariantId,
         variants: variantResults,
-        note: 'Live signal config NOT changed by this run. A PROMOTE verdict is a candidate for Isaac decision + paper trading, not proof of future profit.',
+        note: 'Live signal config NOT changed by this run. A PROMOTE verdict is a candidate for Isaac decision + paper trading, not proof of future profit.'
+          + (variantsToRun.length < VARIANTS.length
+            ? ' Single/subset-variant run: selection and verdicts cover only the variants present — run all (resume) for the final table; checkpointed pairs are skipped.'
+            : ''),
       };
       await store.updateBacktestJob(job.id, {
         status: 'completed',
         progress: {
           phase: 'completed', instrumentsDone: instruments.length,
           instrumentsTotal: instruments.length,
-          variantsDone: VARIANTS.length, variantsTotal: VARIANTS.length,
+          variantsDone: variantsToRun.length, variantsTotal: variantsToRun.length,
           creditsEstimated: job.progress.creditsEstimated, creditsUsed,
+          resumed, computed, pairsDone, pairsTotal: totalPairs, heapMb: heapMb(),
           heartbeatAt: new Date(nowFn()).toISOString(),
-          detail: `completed — selected on train+validation: ${selectedVariantId || 'none'}`,
+          detail: `completed — ${resumed} pair(s) resumed from checkpoints, ${computed} computed; `
+            + `selected on train+validation: ${selectedVariantId || 'none'}`,
         },
-        partial: { cache: cacheInfo, variants: partialVariants },
+        partial: { cache: cacheInfo, variants: partialVariantsNow(), checkpoints: { resumed, computed } },
         result: report,
         reportMarkdown: buildPhase4bMarkdown(report),
         creditsUsed,
         finishedAt: new Date(nowFn()).toISOString(),
       });
-      log(`job ${job.id.slice(0, 8)} phase4b completed (credits ${creditsUsed}, selected ${selectedVariantId})`);
+      log(`job ${job.id.slice(0, 8)} phase4b completed (credits ${creditsUsed}, resumed ${resumed}, computed ${computed}, selected ${selectedVariantId})`);
       return report;
     }
 
@@ -500,21 +610,61 @@ function createBacktestJobRunner({
     return report;
   }
 
-  /** Startup: a job still queued/running means the process died mid-run. */
+  /** Startup: a job still queued/running means the process died mid-run.
+   * The last phase/detail/heartbeat are preserved in progress + error so
+   * the interruption point (e.g. 'variant V1-h4-d1 · EUR/USD — bar
+   * 12000/20949') is never lost. Returns the interrupted jobs. */
   async function markInterruptedOnStartup() {
     const jobs = await store.listBacktestJobs(50);
-    let marked = 0;
+    const interrupted = [];
     for (const job of jobs) {
       if (job.status === 'running' || job.status === 'queued') {
+        const last = job.progress || {};
+        const lastDetail = [last.phase, last.detail].filter(Boolean).join(' · ');
         await store.updateBacktestJob(job.id, {
           status: 'interrupted',
-          error: 'Server restarted/spun down during the run. Partial per-instrument results saved on this job are intact; start a new job to finish.',
+          error: 'Server restarted/spun down during the run'
+            + (lastDetail ? ` (last phase: ${lastDetail})` : '')
+            + '. Checkpoints/partials saved are intact; the next Phase 4b run resumes from them.',
+          progress: {
+            ...last, interruptedAt: new Date(nowFn()).toISOString(),
+            interruptedDetail: lastDetail || null,
+          },
           finishedAt: new Date(nowFn()).toISOString(),
         });
-        marked += 1;
+        interrupted.push({ ...job, status: 'interrupted' });
       }
     }
-    return marked;
+    return interrupted;
+  }
+
+  /**
+   * Guarded auto-resume: if the latest Phase 4b job was interrupted and
+   * it has auto-resumed fewer than MAX_AUTO_RESUMES times, start a resume
+   * run with identical params (checkpoints make it continue, ~0 credits
+   * when the candle cache is fresh). After the cap it waits for Isaac's
+   * manual Run, so an OOM loop cannot crash-loop the live scanner.
+   * Disable with BACKTEST_AUTO_RESUME=0.
+   */
+  async function autoResumeInterrupted() {
+    if (String(env.BACKTEST_AUTO_RESUME ?? '1') === '0') return { resumed: false, reason: 'disabled' };
+    if (runningJobId) return { resumed: false, reason: 'job already running' };
+    const jobs = await store.listBacktestJobs(20);
+    const latest = jobs.find(j => j.params && j.params.kind === 'phase4b');
+    if (!latest || latest.status !== 'interrupted') {
+      return { resumed: false, reason: 'no interrupted phase4b job' };
+    }
+    const count = Number(latest.params.autoResumeCount || 0);
+    if (count >= MAX_AUTO_RESUMES) {
+      log(`auto-resume cap reached (${count}/${MAX_AUTO_RESUMES}) for job ${latest.id.slice(0, 8)} — waiting for manual Run`);
+      return { resumed: false, reason: `auto-resume cap ${MAX_AUTO_RESUMES} reached` };
+    }
+    const { kind, cachePlan, autoResumeCount, resumeOfJobId, ...body } = latest.params;
+    log(`auto-resuming interrupted phase4b job ${latest.id.slice(0, 8)} (attempt ${count + 1}/${MAX_AUTO_RESUMES})`);
+    const out = await start(body, 'phase4b', {
+      autoResumeCount: count + 1, resumeOfJobId: latest.id,
+    });
+    return { resumed: out.status === 202, status: out.status, job: out.body && out.body.job };
   }
 
   function withTimeout(promise, ms, symbol) {
@@ -544,7 +694,7 @@ function createBacktestJobRunner({
       && heartbeatAgeSeconds !== null && heartbeatAgeSeconds > 180
       ? `No heartbeat for ${Math.round(heartbeatAgeSeconds / 60)} min — the job may be stuck or the server restarted. `
         + 'Check Render dashboard → signals-app → Logs for [backtest] lines; partial results below are saved. '
-        + 'You can run a single instrument (e.g. XAU/USD only, ~5 credits) to finish the missing piece.'
+        + 'Run Phase 4b again to resume from checkpoints (~0 credits with fresh cache), or run a single variant/instrument to finish a piece.'
       : null;
     return {
       ...job,
@@ -558,12 +708,12 @@ function createBacktestJobRunner({
   }
 
   return {
-    start, markInterruptedOnStartup, publicJob,
+    start, markInterruptedOnStartup, autoResumeInterrupted, publicJob,
     get runningJobId() { return runningJobId; },
   };
 }
 
 module.exports = {
   createBacktestJobRunner, validateParams, estimatedCredits, WAVE1,
-  candleCacheKey, cacheEntryFresh,
+  candleCacheKey, cacheEntryFresh, checkpointKey, dataFingerprint, MAX_AUTO_RESUMES,
 };

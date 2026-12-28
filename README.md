@@ -337,7 +337,7 @@ signal config is not changed by a Phase 4b run.**
 
 **Exact steps for Isaac (after merge + Render redeploy):** same Admin card
 as Phase 4 → enter your `ADMIN_TOKEN` (only in that box) → leave 3 years +
-All 8 instruments → tap **Run Phase 4b variants** → keep the page open and
+All 8 instruments → tap **Run / Resume Phase 4b** → keep the page open and
 watch variant progress/heartbeat; partial variant results appear in the
 table as each finishes (refresh-safe via **Load latest job**) → screenshot
 or copy the finished report back for the promote/reject decision.
@@ -346,7 +346,8 @@ History is cached in Postgres (`candle_cache`) after the first fetch:
 first run ≈40 credits, repeat runs within
 `BACKTEST_CACHE_MAX_AGE_DAYS` (default 7) ≈0 credits. API equivalent:
 `POST /api/admin/backtest-phase4b` with `x-admin-token` header, body
-`{"years":3}` (optional `"forceRefresh":true` bypasses the cache), then
+`{"years":3}` (optional `instruments`, `variants:["V1-h4-d1"]` single
+variant, `"forceRefresh":true` bypasses the cache), then
 poll `GET /api/admin/backtest-phase4b/<JOB_ID>`. If no variant passes the
 gate, live stays paper/unvalidated and majors should be considered for
 disabling from the Telegram channel.
@@ -514,3 +515,19 @@ mobile-flutter/      old Flutter placeholder (kept, not the product)
 render.yaml          Render Blueprint (one service, rootDir: backend)
 README.md / LICENSE
 ```
+
+### Phase 4b checkpoint/resume (Render free survival)
+
+Two Phase 4b runs were interrupted mid-variant on Render free (512MB):
+the old runner held all 8 instruments' candles plus a per-bar signal
+cache for every variant in RAM. Now instruments are processed one at a
+time (candles + signal cache released between instruments, heap shown in
+progress), and **each variant+instrument pair is checkpointed to
+Postgres** (`backtest_checkpoints`, summaries + compact trade rows) the
+moment it finishes. Tapping **Run / Resume Phase 4b** again skips
+checkpointed pairs and reports the resumed count (~0 credits while the
+candle cache is fresh). A single variant can be selected in the Admin
+card. On startup an interrupted Phase 4b job auto-resumes at most 3
+times (recorded in `params.autoResumeCount`, disable with
+`BACKTEST_AUTO_RESUME=0`), then waits for a manual Run — an OOM loop can
+never crash-loop the live scanner.

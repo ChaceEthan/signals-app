@@ -165,6 +165,26 @@ CREATE TABLE IF NOT EXISTS candle_cache (
 );
 CREATE INDEX IF NOT EXISTS candle_cache_symbol_idx ON candle_cache(symbol, interval);
 
+-- Phase 4b variant checkpoints (additive). One row per variant+instrument
+-- pair, written as soon as that pair finishes simulating, so a Render free
+-- restart/OOM mid-run loses at most the pair in flight and the next run
+-- resumes by skipping checkpointed pairs. Result holds per-period
+-- summaries + compact trade rows ([atMs, netR, direction, session,
+-- period]) + a capped sample — kilobytes, never candles or full trades.
+CREATE TABLE IF NOT EXISTS backtest_checkpoints (
+  checkpoint_key TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  variant_id TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  years INTEGER NOT NULL,
+  data_fingerprint TEXT,
+  result JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS backtest_checkpoints_kind_idx
+  ON backtest_checkpoints(kind, years, variant_id);
+
 CREATE OR REPLACE FUNCTION signals_reject_creation_update() RETURNS trigger AS $$
 BEGIN
   IF NEW.creation IS DISTINCT FROM OLD.creation
@@ -213,7 +233,7 @@ CREATE TRIGGER signal_events_no_delete
 const TABLES = [
   'users', 'sessions', 'signals', 'signal_events', 'scan_runs',
   'telegram_outbox', 'instrument_overrides', 'latest_results', 'backtest_jobs',
-  'candle_cache',
+  'candle_cache', 'backtest_checkpoints',
 ];
 
 module.exports = { MIGRATION_SQL, TABLES };

@@ -53,6 +53,7 @@ function emptyData() {
   return {
     users: [], sessions: [], signals: [], signalEvents: [], scanRuns: [],
     telegramOutbox: [], instrumentOverrides: {}, latest: {}, backtestJobs: [],
+    backtestCheckpoints: {},
   };
 }
 function clone(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
@@ -401,6 +402,39 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
       return [...candleCacheMemory.values()].map(({ candles, ...meta }) => clone(meta));
     },
 
+    // Phase 4b variant checkpoints: one compact result per
+    // variant+instrument pair. Postgres: durable rows queried on demand
+    // (never bulk-loaded at init). JSON mode: persisted in the JSON file
+    // (checkpoints are kilobytes, unlike candles).
+    async getBacktestCheckpoint(checkpointKey) {
+      assertReady();
+      if (hooks.onGetBacktestCheckpoint) return hooks.onGetBacktestCheckpoint(checkpointKey);
+      const entry = (data.backtestCheckpoints || {})[checkpointKey];
+      return entry ? clone(entry) : null;
+    },
+    async putBacktestCheckpoint(entry) {
+      assertReady();
+      const record = clone(entry);
+      if (hooks.onPutBacktestCheckpoint) await hooks.onPutBacktestCheckpoint(record);
+      else {
+        if (!data.backtestCheckpoints) data.backtestCheckpoints = {};
+        const previous = data.backtestCheckpoints[record.checkpointKey];
+        data.backtestCheckpoints[record.checkpointKey] = record;
+        await persist('onPersistCheckpoint', () => {
+          if (previous === undefined) delete data.backtestCheckpoints[record.checkpointKey];
+          else data.backtestCheckpoints[record.checkpointKey] = previous;
+        }, record);
+      }
+      return { checkpointKey: record.checkpointKey };
+    },
+    async listBacktestCheckpoints({ kind = 'phase4b', years = null } = {}) {
+      assertReady();
+      if (hooks.onListBacktestCheckpoints) return hooks.onListBacktestCheckpoints({ kind, years });
+      return Object.values(data.backtestCheckpoints || {})
+        .filter(e => e.kind === kind && (years === null || e.years === years))
+        .map(clone);
+    },
+
     async getInstrumentOverrides() {
       assertReady();
       return { ...data.instrumentOverrides };
@@ -473,6 +507,7 @@ function createStore(file = process.env.DATA_FILE || path.join(__dirname, '..', 
     onEnqueueTelegram: persistHook, onUpdateTelegram: persistHook,
     onSetInstrumentOverride: persistHook,
     onCreateBacktestJob: persistHook, onUpdateBacktestJob: persistHook,
+    onPersistCheckpoint: persistHook,
   };
   // persistent=false: JSON file does not survive a Render redeploy.
   storeRef = createCoreStore({ mode: 'json', persistent: false, hooks });
