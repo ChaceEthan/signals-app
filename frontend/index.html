@@ -71,7 +71,7 @@
   </section>
   <section class="card" id="adminSection">
     <h2>🔐 Admin — Phase 4 backtest</h2>
-    <p class="muted">Owner only. Runs the 3-year forex/gold backtest <strong>on the server</strong>, where the Twelve Data key already lives in Render env — the key never leaves the server. Enter the <strong>ADMIN_TOKEN you invented</strong> (it is sent only to this app, never stored in the browser). Uses ~32 Twelve Data credits. Keep this page open while it runs (Render free sleeps when idle; partial results are saved per instrument).</p>
+    <p class="muted">Owner only. Runs the 3-year forex/gold backtest <strong>on the server</strong>, where the Twelve Data key already lives in Render env — the key never leaves the server. Enter the <strong>ADMIN_TOKEN you invented</strong> (it is sent only to this app, never stored in the browser). Uses ~40 Twelve Data credits for all 8 instruments (~5 for one instrument, e.g. XAU/USD only). Keep this page open while it runs (Render free sleeps when idle; partial results are saved per instrument and reload with <strong>Load latest job</strong> after a refresh).</p>
     <div class="row">
       <input id="adminToken" type="password" placeholder="ADMIN_TOKEN (yours, from Render env)" autocomplete="off">
       <select id="backtestYears">
@@ -79,7 +79,19 @@
         <option value="3" selected>3 years</option>
         <option value="5">5 years</option>
       </select>
+      <select id="backtestInstrument" title="Instruments">
+        <option value="" selected>All 8 instruments (~40 credits)</option>
+        <option value="XAU/USD">XAU/USD only (~5 credits)</option>
+        <option value="EUR/USD">EUR/USD only (~5 credits)</option>
+        <option value="GBP/USD">GBP/USD only (~5 credits)</option>
+        <option value="USD/JPY">USD/JPY only (~5 credits)</option>
+        <option value="USD/CHF">USD/CHF only (~5 credits)</option>
+        <option value="USD/CAD">USD/CAD only (~5 credits)</option>
+        <option value="AUD/USD">AUD/USD only (~5 credits)</option>
+        <option value="NZD/USD">NZD/USD only (~5 credits)</option>
+      </select>
       <button type="button" id="runBacktestBtn">Run Phase 4 backtest</button>
+      <button type="button" id="loadLatestJobBtn">Load latest job</button>
       <button type="button" id="testTelegramBtn">Test Telegram</button>
     </div>
     <p id="telegramTestMsg" class="msg"></p>

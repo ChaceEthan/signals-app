@@ -21,12 +21,15 @@
  *    scans and API stay responsive.
  */
 const crypto = require('crypto');
-const { WAVE1, analyzeInstrument, portfolioFrom, gridSearch, buildMarkdownReport } = require('./backtest-report');
+const { WAVE1, analyzeInstrumentAsync, portfolioFrom, gridSearch, buildMarkdownReport } = require('./backtest-report');
 
 const HOUR = 3600000;
-// ~6,250 H1 bars/year for forex (24x5), 5,000 bars per credit.
+// ~7,000 H1 bars/year for forex/metals (Sun evening–Fri evening week),
+// 5,000 bars per credit. Live evidence 2026-12-28: 7 instruments used
+// 35 credits = 5 pages each for 3 years, so the old 6,250/yr estimate
+// (32 total) understated it; 3y x 8 is ~40, one instrument ~5.
 function estimatedCredits(years, instrumentCount) {
-  const pagesPerInstrument = Math.max(1, Math.ceil((years * 6250) / 5000));
+  const pagesPerInstrument = Math.max(1, Math.ceil((years * 7000) / 5000));
   return pagesPerInstrument * instrumentCount;
 }
 
@@ -68,6 +71,12 @@ function createBacktestJobRunner({
   // credits/minute, leaving headroom in the 8/min window for live scans.
   const paceMs = Number(env.BACKTEST_PACE_MS || 10000);
   const reserve = Number(env.BACKTEST_BUDGET_RESERVE || 150);
+  // Hard per-instrument fetch ceiling: a stalled provider/body/budget wait
+  // is recorded as FETCH FAILED for that instrument and the job moves on,
+  // instead of looking stuck forever. Simulation is chunked/async, so it
+  // heartbeats rather than needing a kill switch.
+  const fetchTimeoutMs = Number(env.BACKTEST_FETCH_TIMEOUT_MS || 240000);
+  const log = (...a) => console.log('[backtest]', ...a);
 
   const fetchHistory = fetchHistoryImpl || (async (instrument, years, { onPage }) => {
     let lastPageAt = 0;
@@ -90,13 +99,19 @@ function createBacktestJobRunner({
     const validated = validateParams(body, registry);
     if (validated.error) return { status: 400, body: { error: validated.error } };
     const { params, instruments } = validated;
-    if (runningJobId) {
-      return { status: 409, body: { error: 'A Phase 4 backtest job is already running.', jobId: runningJobId } };
-    }
     const existing = (await store.listBacktestJobs(5))
       .find(j => j.status === 'running' || j.status === 'queued');
-    if (existing) {
-      return { status: 409, body: { error: 'A Phase 4 backtest job is already running.', jobId: existing.id } };
+    if (runningJobId || existing) {
+      const job = existing || await store.getBacktestJob(runningJobId);
+      return {
+        status: 409,
+        body: {
+          error: 'A Phase 4 backtest job is already running — showing that job instead of starting a second one. '
+            + 'Keep this page open; if its heartbeat is old, check Render Logs.',
+          jobId: job ? job.id : runningJobId,
+          job: job ? publicJob(job) : null,
+        },
+      };
     }
 
     const estimate = estimatedCredits(params.years, instruments.length);
@@ -146,10 +161,19 @@ function createBacktestJobRunner({
 
   async function run(job, instruments) {
     const { years, includeGrid } = job.params;
-    await store.updateBacktestJob(job.id, {
-      status: 'running',
-      progress: { ...job.progress, phase: 'fetching', startedAt: new Date(nowFn()).toISOString() },
-    });
+    // Every progress write carries a heartbeat + human detail, so the UI
+    // (and Isaac) can tell 'slow on Render free' from 'actually stuck'.
+    const setProgress = async (progress, patch = {}) => {
+      const full = { ...progress, heartbeatAt: new Date(nowFn()).toISOString() };
+      log(`job ${job.id.slice(0, 8)} ${full.phase}`
+        + (full.currentInstrument ? ` ${full.currentInstrument}` : '')
+        + (full.detail ? ` — ${full.detail}` : '')
+        + ` (${full.instrumentsDone}/${full.instrumentsTotal}, credits ${full.creditsUsed ?? 0})`);
+      await store.updateBacktestJob(job.id, { ...patch, progress: full });
+    };
+    await setProgress(
+      { ...job.progress, phase: 'fetching', startedAt: new Date(nowFn()).toISOString(), detail: 'starting' },
+      { status: 'running' });
     const perInstrument = {};
     const tradesList = [];
     const dataBySymbol = {};
@@ -157,18 +181,24 @@ function createBacktestJobRunner({
 
     for (let idx = 0; idx < instruments.length; idx++) {
       const inst = instruments[idx];
-      await store.updateBacktestJob(job.id, {
-        progress: {
-          phase: 'fetching', currentInstrument: inst.symbol,
-          instrumentsDone: idx, instrumentsTotal: instruments.length,
-          creditsEstimated: job.progress.creditsEstimated, creditsUsed,
-        },
-      });
+      const base = {
+        currentInstrument: inst.symbol,
+        instrumentsDone: idx, instrumentsTotal: instruments.length,
+        creditsEstimated: job.progress.creditsEstimated, creditsUsed,
+      };
+      await setProgress({ ...base, phase: 'fetching', detail: `fetching ${inst.symbol} history (page 1…)` });
       let fetched;
       try {
-        fetched = await fetchHistory(inst, years, {
-          onPage: () => {},
-        });
+        fetched = await withTimeout(fetchHistory(inst, years, {
+          onPage: async (info) => {
+            await setProgress({
+              ...base, phase: 'fetching',
+              detail: `fetching ${inst.symbol} page ${info.page} done (${info.barsTotal ?? info.bars} bars so far`
+                + `${info.oldest ? `, oldest ${info.oldest.slice(0, 10)}` : ''}); pacing before next page`,
+              fetchPage: info.page, barsSoFar: info.barsTotal ?? info.bars,
+            });
+          },
+        }), fetchTimeoutMs, inst.symbol);
       } catch (e) {
         // One instrument failing (budget exhausted mid-run, 429, provider
         // error) is recorded honestly; finished instruments stay saved.
@@ -176,15 +206,11 @@ function createBacktestJobRunner({
           data: `FETCH FAILED: ${e.message}`, verdict: 'insufficient data',
         };
         tradesList.push({ train: [], validation: [], test: [] });
-        await store.updateBacktestJob(job.id, {
-          partial: { perInstrument }, creditsUsed,
-          progress: {
-            phase: 'fetching', currentInstrument: inst.symbol,
-            instrumentsDone: idx + 1, instrumentsTotal: instruments.length,
-            creditsEstimated: job.progress.creditsEstimated, creditsUsed,
-            lastError: `${inst.symbol}: ${e.message}`,
-          },
-        });
+        await setProgress({
+          ...base, phase: 'fetching', instrumentsDone: idx + 1,
+          detail: `${inst.symbol} fetch failed (recorded, continuing): ${e.message}`,
+          lastError: `${inst.symbol}: ${e.message}`,
+        }, { partial: { perInstrument }, creditsUsed });
         if (e.code === 'budget_exceeded' || e.code === 'rate_limited') {
           throw new Error(`Aborted at ${inst.symbol}: ${e.message} Partial results for finished instruments are saved on this job.`);
         }
@@ -192,42 +218,51 @@ function createBacktestJobRunner({
       }
       creditsUsed += fetched.creditsUsed || 0;
       dataBySymbol[inst.symbol] = fetched.candles;
-      await store.updateBacktestJob(job.id, {
-        creditsUsed,
-        progress: {
-          phase: 'simulating', currentInstrument: inst.symbol,
-          instrumentsDone: idx, instrumentsTotal: instruments.length,
-          creditsEstimated: job.progress.creditsEstimated, creditsUsed,
-          bars: fetched.candles.length,
+      base.creditsUsed = creditsUsed;
+      await setProgress({
+        ...base, phase: 'simulating', bars: fetched.candles.length,
+        detail: `simulating ${inst.symbol} (${fetched.candles.length} bars)`,
+      }, { creditsUsed });
+      let lastHeartbeatChunk = 0;
+      const { result, tradesByPeriod } = await analyzeInstrumentAsync(inst, fetched.candles, calendar, {
+        onChunk: (i) => {
+          // Heartbeat at most every ~2,000 bars: visible life without
+          // hammering Postgres from the simulation loop.
+          if (i - lastHeartbeatChunk >= 2000) {
+            lastHeartbeatChunk = i;
+            setProgress({
+              ...base, phase: 'simulating', bars: fetched.candles.length,
+              detail: `simulating ${inst.symbol} — bar ${i}/${fetched.candles.length}`,
+            }).catch(() => {});
+          }
         },
       });
-      await sleepFn(0); // yield: keep API/scans responsive
-      const { result, tradesByPeriod } = analyzeInstrument(inst, fetched.candles, calendar);
       perInstrument[inst.symbol] = result;
       tradesList.push(tradesByPeriod);
       // Partial save per instrument — spin-down loses nothing finished.
-      await store.updateBacktestJob(job.id, {
-        partial: { perInstrument }, creditsUsed,
-        progress: {
-          phase: 'fetching', currentInstrument: inst.symbol,
-          instrumentsDone: idx + 1, instrumentsTotal: instruments.length,
-          creditsEstimated: job.progress.creditsEstimated, creditsUsed,
-        },
-      });
-      await sleepFn(0);
+      await setProgress({
+        ...base, phase: 'fetching', instrumentsDone: idx + 1,
+        detail: `${inst.symbol} done: ${result.verdict}`,
+      }, { partial: { perInstrument }, creditsUsed });
     }
 
     let grid = null;
     if (includeGrid) {
-      await store.updateBacktestJob(job.id, {
-        progress: {
-          phase: 'grid', instrumentsDone: instruments.length,
-          instrumentsTotal: instruments.length,
-          creditsEstimated: job.progress.creditsEstimated, creditsUsed,
-        },
-      });
+      const gridBase = {
+        instrumentsDone: instruments.length, instrumentsTotal: instruments.length,
+        creditsEstimated: job.progress.creditsEstimated, creditsUsed,
+      };
+      await setProgress({ ...gridBase, phase: 'grid', detail: 'parameter grid (train only) starting — this is the slowest phase on Render free' });
+      let lastGridLog = '';
       grid = await gridSearch(instruments, dataBySymbol, calendar, {
-        onProgress: () => {},
+        onProgress: (info) => {
+          const detail = `grid config ${info.configIndex}/${info.configTotal}`
+            + (info.instrument ? ` · ${info.instrument}` : '');
+          if (detail === lastGridLog) return;
+          lastGridLog = detail;
+          setProgress({ ...gridBase, phase: 'grid', detail, gridConfig: info.configIndex, gridConfigTotal: info.configTotal })
+            .catch(() => {});
+        },
       });
     }
 
@@ -245,6 +280,7 @@ function createBacktestJobRunner({
         phase: 'completed', instrumentsDone: instruments.length,
         instrumentsTotal: instruments.length,
         creditsEstimated: job.progress.creditsEstimated, creditsUsed,
+        heartbeatAt: new Date(nowFn()).toISOString(), detail: 'completed',
       },
       partial: { perInstrument },
       result: report,
@@ -252,6 +288,7 @@ function createBacktestJobRunner({
       creditsUsed,
       finishedAt: new Date(nowFn()).toISOString(),
     });
+    log(`job ${job.id.slice(0, 8)} completed (credits ${creditsUsed})`);
     return report;
   }
 
@@ -272,10 +309,39 @@ function createBacktestJobRunner({
     return marked;
   }
 
+  function withTimeout(promise, ms, symbol) {
+    if (!ms || ms <= 0) return promise;
+    let timer = null;
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const e = new Error(
+            `${symbol}: history fetch timed out after ${Math.round(ms / 1000)}s `
+            + '(provider/body/budget wait stalled) — recorded as FETCH FAILED, job continues with other instruments. '
+            + 'Note: the underlying request may still consume a Twelve Data credit.');
+          e.code = 'fetch_timeout';
+          reject(e);
+        }, ms);
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
   function publicJob(job) {
     if (!job) return job;
+    const heartbeatAt = job.progress && job.progress.heartbeatAt;
+    const heartbeatAgeSeconds = heartbeatAt
+      ? Math.max(0, Math.round((nowFn() - Date.parse(heartbeatAt)) / 1000)) : null;
+    const staleWarning = (job.status === 'running' || job.status === 'queued')
+      && heartbeatAgeSeconds !== null && heartbeatAgeSeconds > 180
+      ? `No heartbeat for ${Math.round(heartbeatAgeSeconds / 60)} min — the job may be stuck or the server restarted. `
+        + 'Check Render dashboard → signals-app → Logs for [backtest] lines; partial results below are saved. '
+        + 'You can run a single instrument (e.g. XAU/USD only, ~5 credits) to finish the missing piece.'
+      : null;
     return {
       ...job,
+      heartbeatAgeSeconds,
+      staleWarning,
       storageWarning: store.status && store.status().mode === 'json'
         ? 'JSON storage (no DATABASE_URL): job/report are EPHEMERAL on Render free and lost on redeploy. Set DATABASE_URL in host env for Postgres persistence.'
         : null,

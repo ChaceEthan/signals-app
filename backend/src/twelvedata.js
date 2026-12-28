@@ -19,6 +19,21 @@
 const { MarketDataError, fetchWithTimeout } = require('./fetchutil');
 
 const BASE = 'https://api.twelvedata.com';
+
+/** res.json() with a hard timeout: headers can arrive while the body
+ * stalls, and an untimed body read would hang a scan/backtest forever. */
+async function readJsonWithTimeout(res, timeoutMs) {
+  let timer = null;
+  try {
+    return await Promise.race([
+      res.json(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new MarketDataError(
+          `fetch timed out after ${timeoutMs}ms reading response body`, 'timeout')), timeoutMs);
+      }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
 const HOUR_MS = 3600000;
 
 /**
@@ -103,7 +118,7 @@ function createTwelveDataProvider({
       throw new MarketDataError(`Twelve Data request failed for ${symbol}: ${e.message}`, 'provider_error');
     }
     let json = null;
-    try { json = await res.json(); } catch { /* handled below */ }
+    try { json = await readJsonWithTimeout(res, timeoutMs); } catch (e) { if (e.code === 'timeout') throw e; /* handled below */ }
     if (!res.ok || (json && json.status === 'error')) {
       const code = (json && Number(json.code)) || res.status;
       if (code === 429 && budget) {
@@ -138,6 +153,7 @@ function createTwelveDataProvider({
     let endDate = null;
     let all = [];
     let credits = 0;
+    let prevOldest = Infinity;
     while (credits < maxPages) {
       if (budget) await budget.acquire(); // shared daily cap + pacing
       const params = new URLSearchParams({
@@ -154,7 +170,7 @@ function createTwelveDataProvider({
       }
       credits += 1;
       let json = null;
-      try { json = await res.json(); } catch { /* handled below */ }
+      try { json = await readJsonWithTimeout(res, Math.max(timeoutMs, 30000)); } catch (e) { if (e.code === 'timeout') throw e; /* handled below */ }
       if (!res.ok || (json && json.status === 'error')) {
         const code = (json && Number(json.code)) || res.status;
         if (code === 429 && budget) {
@@ -166,8 +182,22 @@ function createTwelveDataProvider({
           code === 429 ? 'rate_limited' : 'provider_error');
       }
       const candles = parseTimeSeries(json);
-      if (onPage) await onPage({ symbol, page: credits, creditsUsed: credits, bars: candles.length }); // awaited: caller pacing applies between pages
+      if (onPage) await onPage({
+        symbol, page: credits, creditsUsed: credits, bars: candles.length,
+        barsTotal: all.length + candles.length,
+        oldest: candles.length ? new Date(candles[0].openTime).toISOString() : null,
+      }); // awaited: caller pacing applies between pages
       if (!candles.length) break;
+      // No-progress guard: if end_date pagination stops moving backwards
+      // (provider ignoring end_date), stop instead of burning credits on
+      // the same page until maxPages — recorded, never an infinite loop.
+      if (candles[0].openTime >= prevOldest) {
+        throw new MarketDataError(
+          `Twelve Data history pagination made no progress for ${symbol} at page ${credits} `
+          + `(oldest bar ${new Date(candles[0].openTime).toISOString()} did not move backwards)`,
+          'provider_error');
+      }
+      prevOldest = candles[0].openTime;
       all = candles.concat(all);
       if (candles[0].openTime <= target || candles.length < 5000) break;
       endDate = new Date(candles[0].openTime - HOUR_MS).toISOString().slice(0, 19).replace('T', ' ');

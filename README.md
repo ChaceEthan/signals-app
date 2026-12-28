@@ -274,17 +274,30 @@ Render — not in chat, not in GitHub, not in your browser.
 2. Scroll to the bottom: **🔐 Admin — Phase 4 backtest**.
 3. Type the **ADMIN_TOKEN you invented** (the same value you put in Render
    env — type it only into this box, never send it in chat).
-4. Leave **3 years** selected, tap **Run Phase 4 backtest**.
-5. **Keep the page open** and watch progress (instruments done, credits
-   used). Expected: ~32 Twelve Data credits, roughly 6–12 minutes
-   (fetching is paced to protect live scanning; then simulation + grid).
+4. Leave **3 years** + **All 8 instruments** selected (or pick one
+   instrument, e.g. **XAU/USD only**, to finish a missing piece for
+   ~5 credits), tap **Run Phase 4 backtest**.
+5. **Keep the page open** and watch progress: phase, detail (fetch page,
+   simulating bar, grid config), heartbeat age, credits used. Expected:
+   ~40 Twelve Data credits for all 8 (~5 each), and on Render free the
+   simulation + grid can take much longer than the fetching — the
+   heartbeat/detail line is how you tell slow from stuck. If you refresh,
+   re-enter the token and tap **Load latest job** to get the partials
+   back. Tapping Run while a job is already running shows that job
+   instead of starting a second one.
 6. When it completes, the full report (per-instrument train/validation/
    test, verdicts, markdown) appears under the button. Screenshot it or
    copy it back to Muse for the enable/disable decision.
 
 How it behaves honestly:
 
-- One job at a time (second tap = 409). Partial results are saved to
+- One job at a time (second tap = 409 + the running job is shown).
+  Every progress step heartbeats (fetch page, simulating bar, grid
+  config) and logs a `[backtest]` line — if the heartbeat goes stale
+  (>3 min) the app says so; check **Render dashboard → signals-app →
+  Logs** for the last `[backtest]` line. A per-instrument fetch that
+  stalls >4 minutes is recorded FETCH FAILED and the job continues.
+  Partial results are saved to
   Postgres after **each** instrument, so a spin-down loses nothing
   finished; a job interrupted by a restart is marked `interrupted`,
   never silently completed. Polling from the open page keeps Render free

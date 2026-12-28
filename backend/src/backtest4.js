@@ -75,7 +75,7 @@ function costR(instrument, entry, risk, nights, multiplier = 1) {
  * Simulate one instrument. options: {config, calendar (provider|null),
  * cooldownHours, costMultiplier}. Returns trades with period labels.
  */
-function simulateInstrument(instrument, candles, options = {}) {
+function* simulateInstrumentGen(instrument, candles, options = {}) {
   const config = options.config || {};
   const cfg = { ...DEFAULTS, ...config };
   const cooldownMs = (options.cooldownHours ?? 4) * HOUR;
@@ -85,6 +85,9 @@ function simulateInstrument(instrument, candles, options = {}) {
   let openUntilIdx = -1, lastSignalTime = -Infinity, higherIdx = -1, newsBlocked = 0;
   const newsCfg = newsConfig({});
   for (let i = 300; i < candles.length - 1; i++) {
+    // Chunk boundary: the async wrapper yields to the event loop here so a
+    // long simulation on Render free never blocks API/polling for minutes.
+    if (i % 250 === 0) yield i;
     while (higherIdx + 1 < higher.length && higher[higherIdx + 1].closeTime <= candles[i].closeTime) higherIdx++;
     if (i <= openUntilIdx) continue;
     if (candles[i].closeTime - lastSignalTime < cooldownMs) continue;
@@ -139,6 +142,25 @@ function simulateInstrument(instrument, candles, options = {}) {
     openUntilIdx = exitIdx;
   }
   return { trades, splits, newsBlocked };
+}
+
+function simulateInstrument(instrument, candles, options = {}) {
+  const gen = simulateInstrumentGen(instrument, candles, options);
+  let step = gen.next();
+  while (!step.done) step = gen.next();
+  return step.value;
+}
+
+/** Same simulation, yielding to the event loop between chunks. */
+async function simulateInstrumentAsync(instrument, candles, options = {}, { onChunk = null } = {}) {
+  const gen = simulateInstrumentGen(instrument, candles, options);
+  let step = gen.next();
+  while (!step.done) {
+    if (onChunk) onChunk(step.value);
+    await new Promise(r => setImmediate(r));
+    step = gen.next();
+  }
+  return step.value;
 }
 
 // Seeded RNG so bootstrap CIs are reproducible.
@@ -212,6 +234,6 @@ for (const threshold of [5, 6]) for (const adxMinimum of [25, 30, 35]) for (cons
 }
 
 module.exports = {
-  deriveH4, splitTimes, periodOf, rolloverNights, costR, simulateInstrument,
+  deriveH4, splitTimes, periodOf, rolloverNights, costR, simulateInstrument, simulateInstrumentAsync,
   summarize, breakdown, verdict, bootstrapCI, CONFIG_GRID, SWAP_PIPS_PER_NIGHT,
 };
