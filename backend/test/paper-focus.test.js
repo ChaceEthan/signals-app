@@ -10,9 +10,9 @@ const { formatSignal, formatResolution } = require('../src/telegram');
 
 const T0 = Date.parse('2026-12-28T20:00:00Z');
 
-test('allowlist default is gold+crypto only; majors suppressed', () => {
-  assert.deepEqual(telegramAllowlist({}), ['XAU/USD', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT']);
-  assert.equal(telegramAllowed({ symbol: 'XAU/USD', instrument: 'XAU/USD' }, {}), true);
+test('allowlist default is crypto only; gold+majors suppressed', () => {
+  assert.deepEqual(telegramAllowlist({}), ['BTCUSDT', 'ETHUSDT', 'SOLUSDT']);
+  assert.equal(telegramAllowed({ symbol: 'XAU/USD', instrument: 'XAU/USD' }, {}), false);
   assert.equal(telegramAllowed({ symbol: 'BTCUSDT', instrument: 'BTC/USD' }, {}), true);
   assert.equal(telegramAllowed({ symbol: 'ETHUSDT', instrument: 'ETH/USD' }, {}), true);
   assert.equal(telegramAllowed({ symbol: 'SOLUSDT', instrument: 'SOL/USD' }, {}), true);
@@ -27,10 +27,10 @@ test('env override replaces allowlist; aliases accepted; empty means default', (
   assert.equal(telegramAllowed({ symbol: 'EUR/USD' }, env), true);
   assert.equal(telegramAllowed({ symbol: 'XAU/USD' }, env), false);
   assert.deepEqual(telegramAllowlist({ TELEGRAM_INSTRUMENTS: '  ' }),
-    ['XAU/USD', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT']);
+    ['BTCUSDT', 'ETHUSDT', 'SOLUSDT']);
 });
 
-test('flush suppresses pending majors (signal+resolution), sends gold/crypto', async () => {
+test('flush suppresses pending gold+majors (signal+resolution), sends crypto', async () => {
   const store = createStore(':memory:');
   store.data.signals.push(
     { id: 'eur1', symbol: 'EUR/USD', instrument: 'EUR/USD', assetClass: 'forex', status: 'closed', resultR: -1 },
@@ -40,6 +40,7 @@ test('flush suppresses pending majors (signal+resolution), sends gold/crypto', a
   await store.enqueueTelegram({ dedupeKey: 'signal:eur1', kind: 'signal', signalId: 'eur1', text: 'EUR signal', now: T0 });
   await store.enqueueTelegram({ dedupeKey: 'resolution:eur1', kind: 'resolution', signalId: 'eur1', text: 'EUR resolution', now: T0 });
   await store.enqueueTelegram({ dedupeKey: 'signal:xau1', kind: 'signal', signalId: 'xau1', text: 'XAU signal', now: T0 });
+  await store.enqueueTelegram({ dedupeKey: 'resolution:xau1', kind: 'resolution', signalId: 'xau1', text: 'XAU resolution', now: T0 });
   await store.enqueueTelegram({ dedupeKey: 'signal:btc1', kind: 'signal', signalId: 'btc1', text: 'BTC signal', now: T0 });
 
   const sent = [];
@@ -50,18 +51,18 @@ test('flush suppresses pending majors (signal+resolution), sends gold/crypto', a
     sendTelegramImpl: async text => { sent.push(text); return { sent: true }; },
   });
   await app.flushTelegramOutbox();
-  assert.deepEqual(sent.sort(), ['BTC signal', 'XAU signal']);
+  assert.deepEqual(sent.sort(), ['BTC signal']);
   assert.deepEqual(await store.telegramOutboxCounts(),
-    { pending: 0, sent: 2, failed: 0, suppressed: 2 });
+    { pending: 0, sent: 1, failed: 0, suppressed: 4 });
   const suppressed = store.data.telegramOutbox.filter(o => o.status === 'suppressed');
   assert.ok(suppressed.every(o => /telegram_allowlist/.test(o.lastError)));
   assert.ok(suppressed.every(o => o.attempts === 0), 'nothing was attempted');
-  // Existing majors signal remains in history, resolved honestly.
+  // Existing gold/majors signals remain in history, resolved honestly.
   assert.equal(store.data.signals.find(s => s.id === 'eur1').status, 'closed');
   app.server.close();
 });
 
-test('stats split gold/crypto/majors-research + paper clock', () => {
+test('stats split crypto-telegram/gold-app/majors-research + paper clock', () => {
   const signals = [
     { symbol: 'XAU/USD', assetClass: 'metals', status: 'closed', resultR: 1.5 },
     { symbol: 'XAU/USD', assetClass: 'metals', status: 'active' },
@@ -73,8 +74,8 @@ test('stats split gold/crypto/majors-research + paper clock', () => {
   assert.equal(categoryOf(signals[2]), 'crypto');
   assert.equal(categoryOf(signals[3]), 'majorsResearch');
   const split = statsSplit(signals);
-  assert.equal(split.gold.resolved, 1); assert.equal(split.gold.totalR, 1.5);
-  assert.equal(split.crypto.resolved, 1); assert.equal(split.crypto.losses, 1);
+  assert.equal(split.goldApp.resolved, 1); assert.equal(split.goldApp.totalR, 1.5);
+  assert.equal(split.cryptoTelegram.resolved, 1); assert.equal(split.cryptoTelegram.losses, 1);
   assert.equal(split.majorsResearch.resolved, 2); assert.equal(split.majorsResearch.totalR, -0.5);
   assert.equal(split.goldCrypto.resolved, 2);
 
@@ -82,8 +83,10 @@ test('stats split gold/crypto/majors-research + paper clock', () => {
   assert.equal(pt.startDate, '2026-12-28');
   assert.equal(pt.daysElapsed, 30);
   assert.deepEqual(pt.reviewWindow, { from: '2027-02-26', to: '2027-03-28' });
-  assert.equal(pt.goldCryptoResolved, 2);
-  assert.match(pt.banner, /Paper trading focus: Gold \+ Crypto/);
+  assert.equal(pt.cryptoTelegramResolved, 1);
+  assert.equal(pt.goldAppResolved, 1);
+  assert.match(pt.banner, /Paper trading focus: Crypto signals to Telegram/);
+  assert.match(pt.banner, /Gold \+ forex majors: app-only/);
   assert.match(pt.banner, /not sent to Telegram/);
 });
 
@@ -94,7 +97,7 @@ test('telegram messages keep PAPER/UNVALIDATED label', () => {
     riskReward1: 1.5, riskReward2: 2.5, reasons: [], indicators: { adx: 35 },
   };
   assert.match(formatSignal(sig), /PAPER \/ UNVALIDATED/);
-  assert.match(formatSignal(sig), /no edge on forex majors/);
+  assert.match(formatSignal(sig), /crypto-only paper trading/);
   assert.match(formatResolution({ ...sig, resultR: -1, resolvedPrice: 3612.4 }),
     /PAPER \/ UNVALIDATED/);
 });
@@ -110,15 +113,16 @@ test('status/stats expose paper focus honestly', async () => {
   const base = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const status = await (await fetch(base + '/api/status')).json();
-    assert.deepEqual(status.telegramInstruments, ['XAU/USD', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT']);
-    assert.match(status.paperTrading.banner, /research only/);
+    assert.deepEqual(status.telegramInstruments, ['BTCUSDT', 'ETHUSDT', 'SOLUSDT']);
+    assert.match(status.paperTrading.banner, /app-only research\/paper/);
     assert.equal(status.paperTrading.startDate, '2026-12-28');
-    assert.equal(status.paperTrading.goldCryptoResolved, 1);
+    assert.equal(status.paperTrading.goldAppResolved, 1);
+    assert.equal(status.paperTrading.cryptoTelegramResolved, 0);
     const stats = await (await fetch(base + '/api/stats')).json();
-    assert.equal(stats.groups.gold.totalR, 2);
+    assert.equal(stats.groups.goldApp.totalR, 2);
     assert.equal(stats.groups.majorsResearch.totalR, -1);
     const home = await (await fetch(base + '/')).text();
-    assert.match(home, /Paper trading focus: Gold \+ Crypto/);
+    assert.match(home, /Paper trading focus: Crypto signals to Telegram/);
     assert.match(home, /not sent to Telegram/);
   } finally { app.server.close(); }
 });

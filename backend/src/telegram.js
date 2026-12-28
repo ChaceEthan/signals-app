@@ -21,7 +21,7 @@ function formatSignal(sig) {
   ];
   // Every Telegram message is paper trading until forward evidence +
   // licensing exist — label always, even for crypto (small-sample edge).
-  lines.push('🧪 <b>PAPER / UNVALIDATED</b> — paper-trading focus gold+crypto only (Phase 4/4b: no edge on forex majors). Do not trade real money on this.');
+  lines.push('🧪 <b>PAPER / UNVALIDATED</b> — crypto-only paper trading (Phase 4/4b: no proven edge; gold+majors app-only). Do not trade real money on this.');
   if (sig.direction !== 'NO_TRADE') {
     lines.push(
       `Entry: <b>${fmt(sig.entry)}</b>`,

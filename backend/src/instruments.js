@@ -252,7 +252,7 @@ function publicInstrument(instrument, now = Date.now()) {
     validated: instrument.validated,
     validationLabel: instrument.validated
       ? 'backtested (crypto v2, see README) — still not a guarantee'
-      : 'paper/unvalidated — Phase 4/4b: no forex edge; gold+crypto paper focus',
+      : 'paper/unvalidated — Phase 4/4b: no forex edge; crypto-only Telegram, gold+majors app-only',
   };
 }
 
