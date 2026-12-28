@@ -312,6 +312,14 @@ Optional body: `{"years":1-5, "instruments":["EUR/USD","XAU/USD"],
 Optional env: `BACKTEST_BUDGET_RESERVE` (default 150),
 `BACKTEST_PACE_MS` (default 10000).
 
+**Test Telegram:** in the same Admin card, tap **Test Telegram** to send
+one clearly-labelled test message (`🧪 TEST — Signals App connected.
+Paper trading only, this is not a signal.`) to `TELEGRAM_CHAT_ID` through
+the outbox — verifying bot token, channel admin rights, and env without
+waiting for a real signal. Admin-token protected, max 1 per 5 minutes;
+the result (sent, or Telegram's error description) is recorded in the
+outbox and shown under the button.
+
 
 ## Environment variables (checklist)
 
