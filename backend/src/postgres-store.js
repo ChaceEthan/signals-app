@@ -59,6 +59,18 @@ function outboxFromRow(row) {
     updatedAt: iso(row.updated_at), sentAt: iso(row.sent_at),
   };
 }
+function backtestJobFromRow(row) {
+  const json = v => (typeof v === 'string' ? JSON.parse(v) : v);
+  return {
+    id: row.id, status: row.status, params: json(row.params) || {},
+    progress: json(row.progress) || {}, partial: json(row.partial) || {},
+    result: row.result ? json(row.result) : null,
+    reportMarkdown: row.report_markdown, error: row.error,
+    creditsUsed: Number(row.credits_used || 0),
+    createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
+    finishedAt: iso(row.finished_at),
+  };
+}
 function scanRunFromRow(row) {
   const details = typeof row.details === 'string' ? JSON.parse(row.details) : (row.details || {});
   return {
@@ -165,7 +177,7 @@ function createPostgresStore({
         err.code = 'postgres_unavailable';
         throw err;
       }
-      const [users, sessions, signals, events, scanRuns, outbox, overrides, latest] = await Promise.all([
+      const [users, sessions, signals, events, scanRuns, outbox, overrides, latest, backtestJobs] = await Promise.all([
         p.query('SELECT id, email, password_hash, created_at FROM users ORDER BY created_at'),
         p.query('SELECT token_hash, user_id, expires_at, created_at FROM sessions WHERE expires_at > now()'),
         p.query('SELECT * FROM signals ORDER BY created_at'),
@@ -174,6 +186,7 @@ function createPostgresStore({
         p.query('SELECT * FROM telegram_outbox ORDER BY created_at'),
         p.query('SELECT symbol, enabled FROM instrument_overrides'),
         p.query('SELECT symbol, result FROM latest_results'),
+        p.query('SELECT * FROM backtest_jobs ORDER BY created_at DESC LIMIT 50'),
       ]);
       return {
         users: users.rows.map(r => ({
@@ -191,6 +204,7 @@ function createPostgresStore({
         latest: Object.fromEntries(latest.rows.map(r => [
           r.symbol, typeof r.result === 'string' ? JSON.parse(r.result) : r.result,
         ])),
+        backtestJobs: backtestJobs.rows.map(backtestJobFromRow).reverse(),
       };
     },
     async close() { if (pool && pool.end) await pool.end(); pool = null; },
@@ -304,6 +318,31 @@ function createPostgresStore({
           entry.nextAttemptAt ? new Date(entry.nextAttemptAt).toISOString() : null,
           entry.lastError, entry.updatedAt, entry.sentAt]);
     },
+    async onCreateBacktestJob(job) {
+      const p = await loadPool();
+      await p.query(
+        `INSERT INTO backtest_jobs (id, status, params, progress, partial, result,
+           report_markdown, error, credits_used, created_at, updated_at, finished_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [job.id, job.status, JSON.stringify(job.params || {}),
+          JSON.stringify(job.progress || {}), JSON.stringify(job.partial || {}),
+          job.result ? JSON.stringify(job.result) : null, job.reportMarkdown || null,
+          job.error || null, job.creditsUsed || 0,
+          job.createdAt || new Date().toISOString(),
+          job.updatedAt || new Date().toISOString(), job.finishedAt || null]);
+    },
+    async onUpdateBacktestJob(job) {
+      const p = await loadPool();
+      await p.query(
+        `UPDATE backtest_jobs SET status=$2, params=$3, progress=$4, partial=$5,
+           result=$6, report_markdown=$7, error=$8, credits_used=$9,
+           updated_at=$10, finished_at=$11 WHERE id=$1`,
+        [job.id, job.status, JSON.stringify(job.params || {}),
+          JSON.stringify(job.progress || {}), JSON.stringify(job.partial || {}),
+          job.result ? JSON.stringify(job.result) : null, job.reportMarkdown || null,
+          job.error || null, job.creditsUsed || 0,
+          job.updatedAt || new Date().toISOString(), job.finishedAt || null]);
+    },
     async onSetInstrumentOverride(symbol, enabled) {
       const p = await loadPool();
       await p.query(
@@ -316,4 +355,4 @@ function createPostgresStore({
   return createCoreStore({ mode: 'postgres', persistent: true, hooks, requireInit: true });
 }
 
-module.exports = { createPostgresStore, signalFromRow, eventFromRow, outboxFromRow };
+module.exports = { createPostgresStore, signalFromRow, eventFromRow, outboxFromRow, backtestJobFromRow };

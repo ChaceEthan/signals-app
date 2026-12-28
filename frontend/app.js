@@ -105,3 +105,60 @@ loadCalendar().catch(() => { $('calendarBox').textContent = 'Calendar unavailabl
 loadStats().catch(() => {});
 loadHistory().catch(() => {});
 refreshAuth().catch(() => {});
+
+// Admin Phase 4 backtest: token lives only in this input + request header.
+// Never localStorage, never logged. Polling keeps Render free awake.
+let backtestPoll = null;
+async function adminApi(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: { 'content-type': 'application/json', 'x-admin-token': $('adminToken').value, ...(opts.headers || {}) },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok && !data.job) throw new Error(data.error || ('HTTP ' + res.status));
+  return { status: res.status, data };
+}
+function showBacktestJob(job) {
+  const p = job.progress || {};
+  $('backtestMsg').textContent =
+    `Job ${job.status} · phase ${p.phase || '-'} · instruments ${p.instrumentsDone ?? 0}/${p.instrumentsTotal ?? 8}`
+    + (p.currentInstrument ? ` · now ${p.currentInstrument}` : '')
+    + ` · credits used ${job.creditsUsed ?? 0} (est. ${p.creditsEstimated ?? 32})`
+    + (job.error ? ` · ${job.error}` : '')
+    + (job.storageWarning ? ` · ⚠️ ${job.storageWarning}` : '');
+  if (job.reportMarkdown) {
+    $('backtestReport').textContent = job.reportMarkdown;
+    $('backtestReport').classList.remove('hidden');
+  } else if (job.partial && job.partial.perInstrument) {
+    const done = Object.entries(job.partial.perInstrument)
+      .map(([sym, r]) => `${sym}: ${r.verdict}${r.test ? ` (test ${r.test.trades} trades, exp ${r.test.expectancyR}R)` : ''}`).join('\n');
+    if (done) { $('backtestReport').textContent = 'Partial results so far:\n' + done; $('backtestReport').classList.remove('hidden'); }
+  }
+}
+$('runBacktestBtn').addEventListener('click', async () => {
+  $('backtestMsg').textContent = 'Starting…';
+  $('runBacktestBtn').disabled = true;
+  try {
+    const { data } = await adminApi('/api/admin/backtest-phase4', {
+      method: 'POST',
+      body: JSON.stringify({ years: Number($('backtestYears').value) }),
+    });
+    const job = data.job;
+    showBacktestJob(job);
+    if (['completed', 'failed', 'interrupted'].includes(job.status)) { $('runBacktestBtn').disabled = false; return; }
+    clearInterval(backtestPoll);
+    backtestPoll = setInterval(async () => {
+      try {
+        const { data: d } = await adminApi('/api/admin/backtest-phase4/' + job.id);
+        showBacktestJob(d.job);
+        if (['completed', 'failed', 'interrupted'].includes(d.job.status)) {
+          clearInterval(backtestPoll);
+          $('runBacktestBtn').disabled = false;
+        }
+      } catch (e) { $('backtestMsg').textContent = e.message; }
+    }, 5000);
+  } catch (e) {
+    $('backtestMsg').textContent = e.message;
+    $('runBacktestBtn').disabled = false;
+  }
+});

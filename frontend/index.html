@@ -69,6 +69,21 @@
       <li><strong>News protection:</strong> 30 minutes before/after high-impact releases (NFP, CPI, FOMC…) no new signals — <strong>WAIT FOR NEWS</strong>. Sessions (Sydney/Tokyo/London/New York) are shown above and recorded per scan.</li>
     </ul>
   </section>
+  <section class="card" id="adminSection">
+    <h2>🔐 Admin — Phase 4 backtest</h2>
+    <p class="muted">Owner only. Runs the 3-year forex/gold backtest <strong>on the server</strong>, where the Twelve Data key already lives in Render env — the key never leaves the server. Enter the <strong>ADMIN_TOKEN you invented</strong> (it is sent only to this app, never stored in the browser). Uses ~32 Twelve Data credits. Keep this page open while it runs (Render free sleeps when idle; partial results are saved per instrument).</p>
+    <div class="row">
+      <input id="adminToken" type="password" placeholder="ADMIN_TOKEN (yours, from Render env)" autocomplete="off">
+      <select id="backtestYears">
+        <option value="1">1 year</option>
+        <option value="3" selected>3 years</option>
+        <option value="5">5 years</option>
+      </select>
+      <button type="button" id="runBacktestBtn">Run Phase 4 backtest</button>
+    </div>
+    <p id="backtestMsg" class="msg"></p>
+    <pre id="backtestReport" class="report hidden"></pre>
+  </section>
 </main>
 <footer>Signals App · Educational tool, not financial advice · Data: Binance public API (crypto) · Twelve Data (forex/gold, paper/unvalidated)</footer>
 <script src="/app.js"></script>
