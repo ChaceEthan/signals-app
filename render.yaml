@@ -1,4 +1,5 @@
 # Optional Render Blueprint. You can also create the Web Service by hand:
+# One service: backend/ is the root dir, it also serves ../frontend (PWA).
 # Runtime: Node, Build command: npm install (installs the optional pg driver;
 # do NOT use --omit=optional or DATABASE_URL mode will fail closed), Start: npm start
 services:
@@ -6,6 +7,7 @@ services:
     name: signals-app
     runtime: node
     plan: free
+    rootDir: backend
     buildCommand: npm install
     startCommand: npm start
     envVars:

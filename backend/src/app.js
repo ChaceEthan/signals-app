@@ -11,11 +11,15 @@ const { evaluateResolution } = require('./resolution');
 const { hashPassword, verifyPassword, newSessionToken, safeEqual } = require('./auth');
 const { formatSignal, formatResolution, sendTelegram } = require('./telegram');
 
-const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+// Frontend PWA lives in ../frontend relative to the repo root
+// (backend/src -> ../../frontend). FRONTEND_DIR overrides for other layouts.
+const PUBLIC_DIR = process.env.FRONTEND_DIR
+  ? path.resolve(process.env.FRONTEND_DIR)
+  : path.join(__dirname, '..', '..', 'frontend');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.json': 'application/json' };
 
 // Legacy helper (pre-Phase-2a): crypto pairs from SYMBOLS env. The registry
-// in config/instruments.json is now the source of truth for what scans.
+// in backend/config/instruments.json is now the source of truth for what scans.
 function symbolsFromEnv() {
   return (process.env.SYMBOLS || 'BTCUSDT,ETHUSDT,SOLUSDT').split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
 }
