@@ -30,7 +30,7 @@ function badge(dir) {
 async function loadStats() {
   const s = await api('/api/stats');
   $('stats').innerHTML = [
-    ['Win rate', s.winRate === null ? '—' : s.winRate + '%'],
+    ['Win rate', s.winRateLabel || (s.winRate === null ? 'N/A (0 resolved)' : s.winRate + '%')],
     ['Resolved', s.resolved], ['Wins', s.wins], ['Losses', s.losses],
     ['Total R', s.totalR], ['Active', s.active],
   ].map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)} (losses included)</span></div>`).join('');
@@ -60,24 +60,34 @@ async function loadSignals() {
   $('signalsMeta').textContent = data.latest.length
     ? 'Latest 1h algorithm scan per pair (ADX trend filter on). NO TRADE means conditions are not strong enough — that is honest, not broken.'
     : 'No scan has run yet. Admin: POST /api/scan, or set SCAN_INTERVAL_MINUTES=15 on the host.';
-  $('signals').innerHTML = data.latest.map(s => `<article class="signal">
-    <h3>${esc(s.symbol)} ${badge(s.direction)}${s.validated === false ? ' <span class="badge notrade">PAPER / UNVALIDATED</span>' : ''}</h3>
-    <div class="muted">Confluence score ${esc(s.score)}/7 · ${esc(s.confidence)}% (estimate, not a guarantee) · ADX ${esc(s.indicators?.adx ?? '-')}${s.validated === false ? ' · paper/unvalidated — Phase 4/4b: no forex edge; gold+majors app-only, crypto-only Telegram' : ''}</div>
-    <div class="meter"><i style="width:${esc(s.confidence)}%"></i></div>
+  $('signals').innerHTML = data.latest.map(s => {
+    const approved = s.approvedSignal === true;
+    const statusLabel = (s.status || s.direction || '').replace(/_/g, ' ');
+    const confluence = s.confluence || { label: 'Confluence: ' + Math.abs(s.score ?? 0) + '/7 indicators' };
+    const meterPct = Math.min(100, Math.round(Math.abs(s.score ?? 0) / 7 * 100));
+    return `<article class="signal">
+    <h3>${esc(s.symbol)} ${badge(approved ? s.direction : statusLabel)}${s.validated === false ? ' <span class="badge notrade">PAPER / UNVALIDATED</span>' : ''}</h3>
+    <div class="muted"><strong>${esc(s.presentationLabel || (approved ? 'Approved experimental paper signal' : 'Market observation — not an approved signal'))}</strong>
+    · Market bias: ${esc(s.marketBias || 'neutral')} · ${esc(confluence.label)} (not a probability of winning)
+    · ADX ${esc(s.indicators?.adx ?? '-')}${s.validated === false ? ' · paper/unvalidated — Phase 4/4b: no forex edge; gold+majors app-only, crypto-only Telegram' : ''}</div>
+    <div class="meter" role="img" aria-label="${esc(confluence.label)}"><i style="width:${meterPct}%"></i></div>
     <div class="kv">
-      <span>Entry</span><b>${fmt(s.entry)}</b>
+      ${approved ? `<span>Entry</span><b>${fmt(s.entry)}</b>
       <span>TP1 (milestone)</span><b>${fmt(s.takeProfit1)}${s.riskReward1 ? ' (' + esc(s.riskReward1) + 'R)' : ''}</b>
       <span>TP2 (milestone)</span><b>${fmt(s.takeProfit2)}${s.riskReward2 ? ' (' + esc(s.riskReward2) + 'R)' : ''}</b>
       <span>Initial Stop Loss</span><b>${fmt(s.stopLoss)}</b>
       <span>Trailing stop</span><b>${fmt(s.trailingStop)} (4xATR behind best price)</b>
-      ${s.stopLossPips !== null && s.stopLossPips !== undefined ? `<span>Distances</span><b>SL ${esc(s.stopLossPips)} pips · TP1 ${esc(s.takeProfit1Pips)} pips · TP2 ${esc(s.takeProfit2Pips)} pips</b>` : ''}
+      ${s.stopLossPips !== null && s.stopLossPips !== undefined ? `<span>Distances</span><b>SL ${esc(s.stopLossPips)} pips · TP1 ${esc(s.takeProfit1Pips)} pips · TP2 ${esc(s.takeProfit2Pips)} pips</b>` : ''}`
+      : `<span>Reference Price</span><b>${fmt(s.referencePrice)}</b>
+      <span>Decision</span><b>${esc(statusLabel)} — no approved entry, TP or SL</b>`}
       ${s.estimatedRoundTripCost ? `<span>Est. round-trip cost</span><b>${s.estimatedRoundTripCost.pips !== null && s.estimatedRoundTripCost.pips !== undefined ? esc(s.estimatedRoundTripCost.pips) + ' pips / ' : ''}${esc(s.estimatedRoundTripCost.pct)}%</b>` : ''}
       <span>RSI</span><b>${esc(s.indicators?.rsi ?? '-')}</b>
       <span>Support / Resistance</span><b>${fmt(s.indicators?.support)} / ${fmt(s.indicators?.resistance)}</b>
       <span>Time</span><b>${esc(new Date(s.createdAt).toLocaleString())}</b>
     </div>
     <details class="reasonsBox"><summary>Why? (reasons)</summary><ul class="reasons">${(s.reasons || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul></details>
-  </article>`).join('');
+  </article>`;
+  }).join('');
 }
 
 async function refreshAuth() {
@@ -321,7 +331,7 @@ async function loadJournal() {
   const data = await api('/api/journal');
   const st = data.stats;
   $('journalStats').innerHTML = `<div class="stats">${[
-    ['Closed', st.closedTrades], ['Win rate', st.winRate === null ? '—' : st.winRate + '%'],
+    ['Closed', st.closedTrades], ['Win rate', st.winRateLabel || (st.winRate === null ? 'N/A (0 resolved)' : st.winRate + '%')],
     ['Expectancy', st.expectancyR === null ? '—' : st.expectancyR + 'R'],
     ['Total R', st.totalR ?? '—'], ['Profit factor', st.profitFactor ?? '—'],
     ['Max DD (R)', st.maxDrawdownR ?? '—'], ['Open', st.openTrades],
@@ -420,7 +430,7 @@ $('scannerBtn').onclick = async () => {
     const r = await api('/api/tools/scanner');
     $('scannerBox').innerHTML = `<div class="tableWrap"><table><thead><tr><th>Instrument</th><th>Observation</th><th>Trend</th><th>Volatility</th><th>Data age</th></tr></thead><tbody>${
       r.rows.map(x => x.available
-        ? `<tr><td>${esc(x.symbol)}<br><small>${esc(x.label)}</small></td><td>${esc(x.condition)} · last scan ${esc(x.lastScanDirection)}</td><td>${esc(x.trend)} · 4h ${esc(x.higherTrend)}</td><td>${esc(x.volatility)} · RSI ${esc(x.rsi ?? '—')}</td><td>${esc(x.dataAgeMinutes ?? '—')} min${x.stale ? ' ⚠️ stale' : ''}</td></tr>`
+        ? `<tr><td>${esc(x.symbol)}<br><small>${esc(x.presentationLabel || x.label)}</small></td><td>${esc((x.status || '').replace(/_/g, ' '))} · ${esc(x.condition)} · bias ${esc(x.marketBias || 'neutral')} · ${esc(x.confluence ? x.confluence.label : '')}</td><td>${esc(x.trend)} · 4h ${esc(x.higherTrend)}</td><td>${esc(x.volatility)} · RSI ${esc(x.rsi ?? '—')}</td><td>${esc(x.dataAgeMinutes ?? '—')} min${x.stale ? ' ⚠️ stale' : ''}</td></tr>`
         : `<tr><td>${esc(x.symbol)}</td><td colspan="4">${esc(x.condition)}</td></tr>`).join('')
     }</tbody></table></div><p class="muted">${esc(r.note)}</p>`;
   } catch (err) { $('scannerBox').textContent = err.message; }

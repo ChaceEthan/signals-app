@@ -59,7 +59,8 @@ test('strong uptrend on 1h+4h with ADX>=30 -> BUY, trailing stop, ordered TP/SL'
   assert.equal(s.trailingStop, s.stopLoss);
   assert.ok(s.trailDistance > Math.abs(s.entry - s.stopLoss), 'trail (4xATR) wider than initial stop (2xATR)');
   assert.ok(s.indicators.adx >= 30);
-  assert.ok(s.confidence > 50 && s.reasons.length >= 4);
+  assert.ok(Math.abs(s.score) >= 5 && s.reasons.length >= 4);
+  assert.equal(s.confidence, undefined, 'confidence % removed (PR-B presentation honesty)');
 });
 
 test('strong downtrend on 1h+4h -> SELL with ordered TP/SL', () => {
