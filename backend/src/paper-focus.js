@@ -76,6 +76,10 @@ function groupStats(signals) {
     wins,
     losses: resolved.length - wins,
     winRate: resolved.length ? Math.round(wins / resolved.length * 1000) / 10 : null,
+    sampleSize: resolved.length,
+    winRateLabel: resolved.length
+      ? `${Math.round(wins / resolved.length * 1000) / 10}% (n=${resolved.length} resolved)`
+      : 'N/A (0 resolved)',
     totalR: Math.round(totalR * 100) / 100,
     avgR: resolved.length ? Math.round(totalR / resolved.length * 1000) / 1000 : null,
   };

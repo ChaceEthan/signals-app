@@ -63,7 +63,7 @@ function analyze({ symbol, candles, higherCandles = [], config = {}, now = Date.
   const roundPrice = n => round(n, inst && inst.assetClass === 'crypto' ? 6 : pricePrecision);
   const validated = inst ? inst.validated : false;
   const base = {
-    symbol, direction: 'NO_TRADE', score: 0, confidence: 0, reasons: [],
+    symbol, direction: 'NO_TRADE', score: 0, reasons: [],
     entry: null, stopLoss: null, takeProfit1: null, takeProfit2: null,
     trailingStop: null, trailDistance: null, maxHoldHours: cfg.maxHoldHours,
     riskReward1: null, riskReward2: null, indicators: {},
@@ -144,7 +144,6 @@ function analyze({ symbol, candles, higherCandles = [], config = {}, now = Date.
       : `ADX is ${adxValue.toFixed(0)}: market is chopping sideways, trend signals whipsaw here.`);
   }
 
-  const confidence = Math.min(100, Math.round(Math.abs(score) / cfg.maxScore * 100));
   const indicators = {
     ema20: round(emaFast), ema50: round(emaSlow), rsi: r === null ? null : round(r, 1),
     macdHistogram: m ? round(m.histogram) : null, atr: round(a),
@@ -167,7 +166,7 @@ function analyze({ symbol, candles, higherCandles = [], config = {}, now = Date.
     }
     if (!validated) reasons.push(`${base.validationLabel}.`);
     return {
-      ...base, score, confidence, reasons, entry: roundPrice(entry), indicators,
+      ...base, score, reasons, entry: roundPrice(entry), indicators,
       estimatedRoundTripCost: inst ? estimatedRoundTripCost(inst, entry) : null,
       costAssumptions: inst ? estimatedRoundTripCost(inst, entry) : null,
     };
@@ -189,7 +188,7 @@ function analyze({ symbol, candles, higherCandles = [], config = {}, now = Date.
   reasons.push(`Time stop: if neither stop is hit within ${cfg.maxHoldHours}h the trade closes at market.`);
   if (!validated) reasons.push(`${base.validationLabel}.`);
   return {
-    ...base, direction, score, confidence, reasons,
+    ...base, direction, score, reasons,
     entry: roundPrice(entry), stopLoss: roundPrice(stopLoss),
     takeProfit1: roundPrice(tp1), takeProfit2: roundPrice(tp2),
     trailingStop: roundPrice(stopLoss), trailDistance: round(cfg.trailAtrMultiplier * a, 8),

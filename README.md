@@ -4,9 +4,9 @@ Algorithm trading signals with **real TP/SL, a public win/loss history, and
 Telegram delivery** — built to be honest with users, not to promise profit.
 
 > ⚠️ **Trading ifite risk. Nta nyungu yizewe (no guaranteed profit).**
-> No algorithm knows the future. This app estimates *probability* from
-> indicators; when conditions are not strong enough it says **NO TRADE**.
-> Confidence is a confluence score, never a promise. Past/backtest results
+> No algorithm knows the future. Confluence is an indicator count
+> (**x/7 indicators**), not a probability of winning; when conditions are
+> not strong enough it says **NO TRADE**. Past/backtest results
 > do not guarantee future results. This is an educational tool, not
 > financial advice.
 
@@ -404,6 +404,16 @@ gaps are measurable. Admin card → **Load diagnostics** shows the
 24h/7d/30d funnel per instrument + Telegram health. Frozen V2 thresholds
 (score ≥5/7, ADX ≥30) and crypto-only Telegram are unchanged.
 
+**Presentation honesty (PR-B, stacked on PR-A):** market bias is labelled
+separately from approved signals ("Market observation — not an approved
+signal" vs "Approved experimental paper signal"). NO_TRADE / blocked /
+data-unavailable cards show **Reference Price** with no entry/TP/SL fields.
+Confluence is shown as **x/7 indicators + direction** everywhere (app +
+Telegram); the old confidence percentage is removed. Win rate shows
+**N/A (0 resolved)** with sample size instead of 0%. Distinct statuses in
+API + UI: `APPROVED_EXPERIMENTAL_SIGNAL`, `NO_TRADE`, `WAIT_FOR_NEWS`,
+`DATA_UNAVAILABLE`, `MARKET_CLOSED`.
+
 
 ## Environment variables (checklist)
 
@@ -556,6 +566,7 @@ backend/             Node API + algorithm + Telegram (Render rootDir)
   src/sessions.js    DST-correct session engine (Intl timeZone, record+display)
   src/tools.js       Phase 6 pure tools: journal math/CSV, calculator, portfolio risk, scanner, research lab
   src/diagnostics.js rejection reason codes, funnel aggregation, Telegram health (observes frozen V2, never changes it)
+  src/presentation.js honest public view: statuses, Reference Price, confluence x/7, N/A win rate
   scripts/backtest.js 3-year tuning vs out-of-sample backtest of the same engine
   test/              node --test suite
 frontend/            PWA (landing, login, signals, public history) — served by backend

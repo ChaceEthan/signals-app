@@ -61,7 +61,13 @@ test('auth gate: signals require login; history/stats public; scan needs admin t
     const signals = await fetch(base + '/api/signals', { headers: { cookie } });
     assert.equal(signals.status, 200);
     const body = await signals.json();
-    assert.equal(body.latest.length, 3);
+    // PR-B: latest includes every enabled instrument; forex/metals without
+    // a Twelve Data key (or on a weekend) show DATA_UNAVAILABLE /
+    // MARKET_CLOSED instead of vanishing or pretending NO_TRADE.
+    assert.equal(body.latest.length, 11);
+    assert.equal(body.latest.filter(r => r.approvedSignal).length, 3);
+    assert.ok(body.latest.filter(r => !r.approvedSignal)
+      .every(r => ['DATA_UNAVAILABLE', 'MARKET_CLOSED'].includes(r.status) && r.entry === null));
     assert.equal(body.active.length, 3);
 
     // Second scan must dedupe (active signal per symbol+direction), not spam.

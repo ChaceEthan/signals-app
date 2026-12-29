@@ -16,6 +16,7 @@ const { createBacktestJobRunner } = require('./backtest-job');
 const { telegramAllowed, telegramAllowlist, paperTradingStatus, statsSplit } = require('./paper-focus');
 const tools = require('./tools');
 const { buildDiagnostics, diagnosticsFunnel, telegramHealth, WINDOWS } = require('./diagnostics');
+const { presentLatest, presentSignal, winRatePresentation } = require('./presentation');
 
 // Frontend PWA lives in ../frontend relative to the repo root
 // (backend/src -> ../../frontend). FRONTEND_DIR overrides for other layouts.
@@ -47,7 +48,7 @@ function statsFrom(signals) {
     totalSignals: signals.length,
     active: signals.filter(s => s.status === 'active').length,
     resolved: resolved.length, wins, losses,
-    winRate: resolved.length ? Math.round(wins / resolved.length * 1000) / 10 : null,
+    ...winRatePresentation({ wins, resolved: resolved.length }),
     totalR: Math.round(totalR * 100) / 100,
     avgR: resolved.length ? Math.round(totalR / resolved.length * 1000) / 1000 : null,
     note: 'Losses are included. resultR is net of the recorded round-trip cost assumption. Past results do not guarantee future results.',
@@ -56,9 +57,8 @@ function statsFrom(signals) {
 
 // API view: creation record is mirrored in top-level fields; don't send it twice.
 function publicSignal(signal) {
-  if (!signal) return signal;
-  const { creation, ...rest } = signal;
-  return rest;
+  // Strips creation record + legacy confidence %; adds honest labels.
+  return presentSignal(signal);
 }
 
 function createApp({
@@ -356,7 +356,7 @@ function createApp({
       if (protection.blocked) {
         const wait = {
           symbol, instrument: instrument.symbol, assetClass: instrument.assetClass,
-          direction: 'WAIT_FOR_NEWS', score: 0, confidence: 0,
+          direction: 'WAIT_FOR_NEWS', status: 'WAIT_FOR_NEWS', score: 0,
           reasons: [protection.reason],
           entry: null, stopLoss: null, takeProfit1: null, takeProfit2: null,
           validated: instrument.validated,
@@ -388,11 +388,22 @@ function createApp({
             now, symbol, instrument, result: null,
             decision: `skipped_${e.code}`, details: { reason: e.message, sessions: sessionState.active, sessionOverlaps: sessionState.overlaps },
           });
+          await db.setLatest(symbol, {
+            symbol, instrument: instrument.symbol, assetClass: instrument.assetClass,
+            direction: e.code === 'market_closed' ? 'MARKET_CLOSED' : 'DATA_UNAVAILABLE',
+            status: e.code === 'market_closed' ? 'MARKET_CLOSED' : 'DATA_UNAVAILABLE',
+            score: null, reasons: [e.message], entry: null, stopLoss: null,
+            takeProfit1: null, takeProfit2: null, validated: instrument.validated,
+            signalCreated: false, createdAt: new Date(now).toISOString(),
+            indicators: {}, sourceCandleCloseTime: null, error: e.code,
+            diagnostics: entry.diagnostics,
+            sessions: sessionState.active, sessionOverlaps: sessionState.overlaps,
+          });
         } else {
           console.error('scan fetch failed', symbol, e.message);
           const failed = {
             symbol, instrument: instrument.symbol, assetClass: instrument.assetClass,
-            direction: 'NO_TRADE', score: 0, confidence: 0,
+            direction: 'NO_TRADE', status: 'DATA_UNAVAILABLE', score: 0,
             reasons: [`Market data unavailable (${e.code || 'error'}): ${e.message} — NO TRADE.`],
             entry: null, stopLoss: null, takeProfit1: null, takeProfit2: null,
             validated: instrument.validated,
@@ -506,7 +517,7 @@ function createApp({
           sessions: sessionState.active, sessionOverlaps: sessionState.overlaps,
         },
       });
-      result = { ...result, diagnostics };
+      result = { ...result, diagnostics, signalCreated: Boolean(created), blockedReason };
       await db.setLatest(symbol, result);
       results.push({ ...result, signalCreated: Boolean(created), blockedReason });
     }
@@ -643,7 +654,7 @@ function createApp({
             ? 'Postgres persistence via DATABASE_URL (value never shown); immutable signal ledger + append-only events.'
             : 'JSON file (ephemeral on Render free — set DATABASE_URL in host env for Postgres before charging users)',
           licensing: 'Twelve Data free tier is for own paper trading only — no redistribution/selling of signals until a paid display licence (Venture $149/mo) is in place.',
-          disclaimer: 'Algorithm estimates probability from indicators. It cannot know the future. No guaranteed profit.',
+          disclaimer: 'Confluence is an indicator count (x/7), not a probability. The algorithm cannot know the future. No guaranteed profit.',
         });
       }
       if (p === '/api/calendar' && req.method === 'GET') {
@@ -705,7 +716,7 @@ function createApp({
         const user = await sessionUser(req);
         if (!user) return sendJson(res, 401, { error: 'Login required to see live signals. History and stats are public.' });
         return sendJson(res, 200, {
-          latest: Object.values(db.data.latest),
+          latest: Object.values(db.data.latest).map(presentLatest),
           active: db.data.signals.filter(s => s.status === 'active').map(s => withNewsRisk(s)),
           calendar: calendarStatus(calendarProvider, newsCfg, nowFn()),
           sessions: sessionsAt(nowFn()),

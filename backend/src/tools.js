@@ -7,6 +7,7 @@
  * number is invented: missing inputs produce null + an honest note.
  */
 const { findInstrument } = require('./instruments');
+const { presentLatest, winRatePresentation } = require('./presentation');
 
 const round = (n, d = 4) => (n === null || n === undefined || !Number.isFinite(n)
   ? null : Math.round(n * 10 ** d) / 10 ** d);
@@ -183,7 +184,7 @@ function journalStats(trades) {
     openTrades: trades.length - closed.length,
     closedTrades: closed.length,
     wins, losses: closed.length - wins,
-    winRate: closed.length ? round(wins / closed.length * 100, 1) : null,
+    ...winRatePresentation({ wins, resolved: closed.length }),
     totalPnl: round(closed.reduce((s, x) => s + x.r.pnl, 0), 2),
     tradesWithR: withR.length,
     totalR: withR.length ? round(totalR, 2) : null,
@@ -318,6 +319,8 @@ function scannerRows({ registry = [], latest = {}, sessions = null, now = Date.n
     if (!l) {
       return {
         symbol: inst.symbol, assetClass: inst.assetClass, available: false,
+        status: 'DATA_UNAVAILABLE', approvedSignal: false,
+        presentationLabel: 'Market observation — not an approved signal',
         condition: 'unavailable — no scan result yet (scanner reuses the last scheduled scan; it never burns extra provider budget)',
         validated: inst.validated,
       };
@@ -326,13 +329,21 @@ function scannerRows({ registry = [], latest = {}, sessions = null, now = Date.n
     const ageMin = l.createdAt ? Math.round((now - Date.parse(l.createdAt)) / 60000) : null;
     const trend = ind.ema20 && ind.ema50
       ? (ind.ema20 > ind.ema50 ? 'EMA20 above EMA50 (up)' : 'EMA20 below EMA50 (down)') : 'unknown';
-    const volatility = ind.atr && l.entry
-      ? `${round(ind.atr / l.entry * 100, 2)}% ATR(14) of price` : 'unknown';
-    const condition = l.direction === 'WAIT_FOR_NEWS' ? 'news window — WAIT FOR NEWS'
-      : ind.adx === null || ind.adx === undefined ? 'unknown'
-        : ind.adx >= 30 ? `trending (ADX ${ind.adx})` : `ranging/chop (ADX ${ind.adx})`;
+    const presented = presentLatest(l);
+    const refPrice = presented.approvedSignal ? l.entry : presented.referencePrice;
+    const volatility = ind.atr && refPrice
+      ? `${round(ind.atr / refPrice * 100, 2)}% ATR(14) of price` : 'unknown';
+    const condition = presented.status === 'WAIT_FOR_NEWS' ? 'news window — WAIT FOR NEWS'
+      : presented.status === 'MARKET_CLOSED' ? 'market closed'
+        : presented.status === 'DATA_UNAVAILABLE' ? 'data unavailable'
+          : ind.adx === null || ind.adx === undefined ? 'unknown'
+            : ind.adx >= 30 ? `trending (ADX ${ind.adx})` : `ranging/chop (ADX ${ind.adx})`;
     return {
       symbol: inst.symbol, assetClass: inst.assetClass, available: true,
+      status: presented.status, approvedSignal: presented.approvedSignal,
+      presentationLabel: presented.presentationLabel,
+      marketBias: presented.marketBias, confluence: presented.confluence,
+      referencePrice: presented.referencePrice,
       lastScanDirection: l.direction, score: l.score ?? null,
       trend, higherTrend: ind.higherTrend || 'unknown',
       condition, volatility, rsi: ind.rsi ?? null,

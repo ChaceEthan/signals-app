@@ -17,7 +17,7 @@ function formatSignal(sig) {
   const arrow = sig.direction === 'BUY' ? '🟢 BUY' : sig.direction === 'SELL' ? '🔴 SELL' : '⚪ NO TRADE';
   const lines = [
     `<b>${esc(sig.symbol)} — ${arrow}</b> (1h, ADX ${esc(sig.indicators?.adx ?? '-')})`,
-    `Confluence score: ${esc(sig.score)}/7 (${esc(sig.confidence)}%) — estimate, not a guarantee`,
+    `Confluence: ${esc(Math.abs(sig.score ?? 0))}/7 indicators · direction ${esc(sig.direction)} — indicator count, not a probability of winning`,
   ];
   // Every Telegram message is paper trading until forward evidence +
   // licensing exist — label always, even for crypto (small-sample edge).
