@@ -15,6 +15,7 @@ const { sessionsAt } = require('./sessions');
 const { createBacktestJobRunner } = require('./backtest-job');
 const { telegramAllowed, telegramAllowlist, paperTradingStatus, statsSplit } = require('./paper-focus');
 const tools = require('./tools');
+const { buildDiagnostics, diagnosticsFunnel, telegramHealth, WINDOWS } = require('./diagnostics');
 
 // Frontend PWA lives in ../frontend relative to the repo root
 // (backend/src -> ../../frontend). FRONTEND_DIR overrides for other layouts.
@@ -197,7 +198,9 @@ function createApp({
       return entry;
     }
     if (created) await flushTelegramOutbox();
-    return entry;
+    // Return the post-flush record: diagnostics need the real delivery
+    // status (sent/pending/failed), not the pre-flush pending clone.
+    return (db.data.telegramOutbox || []).find(o => o.id === entry.id) || entry;
   }
 
   // Admin Telegram connectivity test: ONE clearly-labelled message through
@@ -205,7 +208,7 @@ function createApp({
   // can verify bot + channel admin + env without waiting for a real signal.
   // Rate-limited to 1 per 5 minutes (checked against recorded test entries,
   // so it survives restarts) to prevent channel spam.
-  const TELEGRAM_TEST_TEXT = '🧪 TEST — Signals App connected. Paper trading only, this is not a signal.';
+  const TELEGRAM_TEST_TEXT = 'SYSTEM TEST — NOT A TRADING SIGNAL.';
   const TELEGRAM_TEST_MIN_INTERVAL_MS = 5 * 60000;
   async function sendTelegramTest() {
     const now = nowFn();
@@ -292,7 +295,19 @@ function createApp({
     return updates;
   }
 
-  async function recordScanRun({ now, symbol, instrument, result, decision, signalId = null, provider = null, details = {} }) {
+  async function recordScanRun({ now, symbol, instrument, result, decision, signalId = null, provider = null, details = {}, telegramStatus = null }) {
+    // PR-A diagnostics: structured rejection codes (first + all) stored on
+    // the scan_run. Observes the frozen V2 decision; never changes it.
+    const publishingAllowed = telegramAllowed(
+      { symbol, instrument: instrument ? instrument.symbol : symbol, assetClass: instrument ? instrument.assetClass : null }, env);
+    const diagnostics = buildDiagnostics({
+      now, symbol, instrument, result, decision,
+      blockedReason: details.blockedReason || null,
+      provider: provider || (result && result.provider) || null,
+      freshness: details.freshness || null,
+      sessions: details.sessions || [],
+      telegramStatus, publishingAllowed,
+    });
     try {
       await db.recordScanRun({
         scannedAt: new Date(now).toISOString(),
@@ -307,8 +322,12 @@ function createApp({
         signalId,
         validated: instrument ? instrument.validated : null,
         reasons: result ? (result.reasons || []) : [],
+        rejectionCodes: diagnostics.rejectionCodes,
+        firstRejectionCode: diagnostics.firstRejectionCode,
+        diagnostics,
         ...details,
       });
+      return diagnostics;
     } catch (e) {
       // A scan-run write failure must be visible, not silent.
       console.error('recordScanRun failed:', e.message);
@@ -316,7 +335,7 @@ function createApp({
     }
   }
 
-  async function scan() {
+  async function scanOnce() {
     const now = nowFn();
     const results = [];
     const skipped = []; // disabled-by-configuration, not a market call
@@ -346,14 +365,15 @@ function createApp({
           sourceCandleCloseTime: null, newsEvents: protection.events,
           sessions: sessionState.active, sessionOverlaps: sessionState.overlaps,
         };
-        await db.setLatest(symbol, wait);
-        await recordScanRun({
+        const waitDiagnostics = await recordScanRun({
           now, symbol, instrument, result: wait, decision: 'wait_for_news',
           details: {
             newsEvents: protection.events, killSwitchUntil: protection.killSwitchUntil || null,
             sessions: sessionState.active, sessionOverlaps: sessionState.overlaps,
           },
         });
+        wait.diagnostics = waitDiagnostics;
+        await db.setLatest(symbol, wait);
         results.push(wait);
         continue;
       }
@@ -364,7 +384,7 @@ function createApp({
         if (e.code === 'provider_not_configured' || e.code === 'market_closed') {
           const entry = { symbol, instrument: instrument.symbol, assetClass: instrument.assetClass, status: e.code, reason: e.message };
           skipped.push(entry);
-          await recordScanRun({
+          entry.diagnostics = await recordScanRun({
             now, symbol, instrument, result: null,
             decision: `skipped_${e.code}`, details: { reason: e.message, sessions: sessionState.active, sessionOverlaps: sessionState.overlaps },
           });
@@ -381,11 +401,11 @@ function createApp({
             createdAt: new Date(now).toISOString(), indicators: {},
             sourceCandleCloseTime: null,
           };
-          await db.setLatest(symbol, failed);
-          await recordScanRun({
+          failed.diagnostics = await recordScanRun({
             now, symbol, instrument, result: failed,
             decision: 'provider_error', details: { error: failed.error, sessions: sessionState.active, sessionOverlaps: sessionState.overlaps },
           });
+          await db.setLatest(symbol, failed);
           results.push(failed);
         }
         continue;
@@ -413,6 +433,7 @@ function createApp({
       let created = null;
       let decision = result.direction === 'NO_TRADE' ? 'no_trade' : null;
       let blockedReason = null;
+      let telegramStatus = null;
 
       if (result.direction !== 'NO_TRADE') {
         const sourceClose = result.sourceCandleCloseTime;
@@ -465,14 +486,15 @@ function createApp({
             id: crypto.randomUUID(), ...result, provider: data.provider,
           });
           decision = 'signal_created';
-          await enqueueTelegram('signal', created, formatSignal(created));
+          const telegramEntry = await enqueueTelegram('signal', created, formatSignal(created));
+          telegramStatus = telegramEntry ? telegramEntry.status : null;
         }
       }
-      await db.setLatest(symbol, result);
-      await recordScanRun({
+      const diagnostics = await recordScanRun({
         now, symbol, instrument, result, decision,
         signalId: created ? created.id : null,
         provider: data.provider,
+        telegramStatus,
         details: {
           blockedReason,
           originalDirection: result.originalDirection || null,
@@ -484,9 +506,43 @@ function createApp({
           sessions: sessionState.active, sessionOverlaps: sessionState.overlaps,
         },
       });
+      result = { ...result, diagnostics };
+      await db.setLatest(symbol, result);
       results.push({ ...result, signalCreated: Boolean(created), blockedReason });
     }
     return { scannedAt: new Date(now).toISOString(), results, skipped, resolved: resolved.map(publicSignal), sessions: sessionState, calendar: calendarStatus(calendarProvider, newsCfg, now) };
+  }
+
+  // Scheduler heartbeat (PR-A): started/completed/failed rows make hosting
+  // sleep gaps measurable. Heartbeat write failure is logged, never fatal
+  // to the scan itself.
+  async function recordHeartbeat(source, status, details = {}) {
+    try {
+      await db.recordSchedulerHeartbeat({
+        at: new Date(nowFn()).toISOString(), source, status, details,
+      });
+    } catch (e) {
+      console.error('scheduler heartbeat write failed:', e.message);
+    }
+  }
+  async function scan({ source = 'manual' } = {}) {
+    await recordHeartbeat(source, 'started', {
+      schedulerMinutes: Number(env.SCAN_INTERVAL_MINUTES || 0),
+    });
+    try {
+      const out = await scanOnce();
+      await recordHeartbeat(source, 'completed', {
+        scannedAt: out.scannedAt,
+        results: out.results.length,
+        skipped: out.skipped.length,
+        resolved: out.resolved.length,
+        decisions: out.results.map(r => `${r.symbol}:${r.direction}`),
+      });
+      return out;
+    } catch (e) {
+      await recordHeartbeat(source, 'failed', { error: e.message });
+      throw e;
+    }
   }
 
   function sendJson(res, code, obj, extraHeaders = {}) {
@@ -781,6 +837,46 @@ function createApp({
         return true;
       };
 
+      // PR-A diagnostics: rejection funnel per instrument (24h/7d/30d)
+      // + Telegram health + scheduler heartbeat. Admin-only; no secrets.
+      if (p === '/api/admin/diagnostics' && req.method === 'GET') {
+        if (!requireAdmin()) return;
+        const windowParam = url.searchParams.get('window') || '24h';
+        if (!WINDOWS[windowParam]) {
+          return sendJson(res, 400, { error: 'window must be one of 24h, 7d, 30d.' });
+        }
+        const now = nowFn();
+        const runs = await db.listScanRunsSince(now - WINDOWS[windowParam]);
+        const heartbeats = await db.listSchedulerHeartbeats(50);
+        return sendJson(res, 200, {
+          funnel: diagnosticsFunnel(runs, { window: windowParam, now }),
+          windows: Object.keys(WINDOWS),
+          telegramHealth: telegramHealth({
+            outbox: db.data.telegramOutbox || [],
+            signals: db.data.signals || [],
+            heartbeats,
+            configured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
+            allowlist: telegramAllowlist(env),
+            now,
+          }),
+          scheduler: {
+            intervalMinutes: Number(env.SCAN_INTERVAL_MINUTES || 0),
+            heartbeats: heartbeats.slice(0, 10),
+            note: 'Missing heartbeats = process asleep/down (Render free spins down with inactivity). Heartbeats record scans that ran; they do not keep the host awake.',
+          },
+        });
+      }
+      if (p === '/api/admin/telegram-health' && req.method === 'GET') {
+        if (!requireAdmin()) return;
+        return sendJson(res, 200, telegramHealth({
+          outbox: db.data.telegramOutbox || [],
+          signals: db.data.signals || [],
+          heartbeats: await db.listSchedulerHeartbeats(50),
+          configured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
+          allowlist: telegramAllowlist(env),
+          now: nowFn(),
+        }));
+      }
       // Admin publishing controls (display only in Phase 6): the allowlist
       // itself stays env-controlled (TELEGRAM_INSTRUMENTS) so a UI bug can
       // never start redistributing licensed data.
@@ -801,7 +897,7 @@ function createApp({
       }
       if (p === '/api/scan' && req.method === 'POST') {
         if (!requireAdmin()) return;
-        return sendJson(res, 200, await scan());
+        return sendJson(res, 200, await scan({ source: 'admin_manual' }));
       }
       // Admin Telegram test (one labelled message, rate-limited).
       if (p === '/api/admin/telegram-test' && req.method === 'POST') {

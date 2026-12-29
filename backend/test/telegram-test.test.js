@@ -44,7 +44,7 @@ test('telegram test: success sends one labelled message via outbox, recorded sen
     assert.equal(body.ok, true);
     assert.equal(body.sent, true);
     assert.equal(sent.length, 1);
-    assert.equal(sent[0], '🧪 TEST — Signals App connected. Paper trading only, this is not a signal.');
+    assert.equal(sent[0], 'SYSTEM TEST — NOT A TRADING SIGNAL.');
     const entry = store.data.telegramOutbox.find(o => o.id === body.outboxId);
     assert.equal(entry.kind, 'test');
     assert.equal(entry.signalId, null);

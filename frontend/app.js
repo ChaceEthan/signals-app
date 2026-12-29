@@ -460,6 +460,43 @@ if (pubBtn) pubBtn.onclick = async () => {
       + ' · ' + r.note;
   } catch (e) { $('backtestMsg').textContent = e.message; }
 };
+const diagBtn = $('diagnosticsBtn');
+if (diagBtn) diagBtn.onclick = async () => {
+  const box = $('diagnosticsBox');
+  box.textContent = 'Loading diagnostics…';
+  try {
+    const windowSel = $('diagnosticsWindow') ? $('diagnosticsWindow').value : '24h';
+    const { data: r } = await adminApi('/api/admin/diagnostics?window=' + encodeURIComponent(windowSel));
+    const f = r.funnel;
+    const fmtCounts = obj => Object.entries(obj || {})
+      .sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'none';
+    const rows = Object.entries(f.perInstrument).map(([inst, x]) =>
+      `<tr><td>${esc(inst)}</td><td>${esc(x.scans)}</td><td>${esc(x.signalsCreated)}</td>`
+      + `<td>${esc(fmtCounts(x.decisions))}</td><td>${esc(fmtCounts(x.firstRejection))}</td>`
+      + `<td>${esc(fmtCounts(x.allRejections))}</td></tr>`).join('');
+    const th = r.telegramHealth;
+    const hb = th.lastSchedulerHeartbeat;
+    box.innerHTML =
+      `<p><strong>${esc(f.window)}</strong> · ${esc(f.coverage.scanRunsInWindow)} scan runs`
+      + ` · coverage ${esc(f.coverage.oldestScanAt || 'none')} → ${esc(f.coverage.newestScanAt || 'none')}</p>`
+      + `<p>Totals: ${esc(f.totals.scans)} scans · ${esc(f.totals.signalsCreated)} signals created`
+      + ` · decisions ${esc(fmtCounts(f.totals.decisions))}</p>`
+      + `<p>First rejection: ${esc(fmtCounts(f.totals.firstRejection))}</p>`
+      + `<p>All rejection codes: ${esc(fmtCounts(f.totals.allRejections))}</p>`
+      + (rows ? `<div class="tableWrap"><table><thead><tr><th>Instrument</th><th>Scans</th><th>Signals</th><th>Decisions</th><th>First rejection</th><th>All codes</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p>No scan runs in this window.</p>')
+      + `<h4>Telegram health</h4>`
+      + `<p>Configured: ${th.configured ? 'yes' : 'NO'} · allowlist: ${esc(th.allowlist.join(', '))}`
+      + ` · pending ${esc(th.pendingDeliveries)} · sent ${esc(th.counts.sent)} · failed ${esc(th.counts.failed)} · suppressed ${esc(th.counts.suppressed)}</p>`
+      + `<p>Last sent: ${esc(th.lastSuccessfulMessage ? (th.lastSuccessfulMessage.kind + ' at ' + th.lastSuccessfulMessage.sentAt) : 'none')}`
+      + ` · Last failed: ${esc(th.lastFailedMessage ? (th.lastFailedMessage.kind + ' — ' + (th.lastFailedMessage.lastError || '')) : 'none')}</p>`
+      + `<p>Last generated signal: ${esc(th.lastGeneratedSignal ? (th.lastGeneratedSignal.symbol + ' ' + th.lastGeneratedSignal.direction + ' ' + th.lastGeneratedSignal.createdAt) : 'none')}`
+      + ` · Last published signal: ${esc(th.lastPublishedSignal ? ((th.lastPublishedSignal.symbol || '') + ' ' + (th.lastPublishedSignal.direction || '') + ' ' + th.lastPublishedSignal.sentAt) : 'none')}</p>`
+      + `<p>Scheduler heartbeat: ${esc(hb ? (hb.status + ' via ' + hb.source + ' at ' + hb.at + ' (' + hb.ageSeconds + 's ago)') : 'none recorded yet')}`
+      + ` · interval ${esc(r.scheduler.intervalMinutes)} min. ${esc(r.scheduler.note)}</p>`
+      + (th.recentErrors.length ? `<p>Recent Telegram errors: ${esc(th.recentErrors.map(e => e.kind + ': ' + e.error).join(' | '))}</p>` : '')
+      + `<p class="muted">${esc(f.coverage.note)} ${esc(th.note)}</p>`;
+  } catch (e) { box.textContent = '❌ ' + e.message; }
+};
 const resetBtn = $('resetPasswordBtn');
 if (resetBtn) resetBtn.onclick = async () => {
   const msg = $('resetMsg');
