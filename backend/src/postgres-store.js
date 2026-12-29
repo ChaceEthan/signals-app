@@ -94,6 +94,7 @@ function checkpointFromRow(row) {
 }
 function scanRunFromRow(row) {
   const details = typeof row.details === 'string' ? JSON.parse(row.details) : (row.details || {});
+  const json = v => (typeof v === 'string' ? JSON.parse(v) : v);
   return {
     id: row.id, scannedAt: iso(row.scanned_at), symbol: row.symbol,
     instrument: row.instrument, assetClass: row.asset_class,
@@ -101,6 +102,16 @@ function scanRunFromRow(row) {
     provider: row.provider,
     sourceCandleCloseTime: ms(row.source_candle_close_time),
     signalId: row.signal_id, ...details,
+    // PR-A diagnostics columns win over anything in details JSON.
+    rejectionCodes: json(row.rejection_codes) || [],
+    firstRejectionCode: row.first_rejection_code || null,
+    diagnostics: json(row.diagnostics) || {},
+  };
+}
+function heartbeatFromRow(row) {
+  return {
+    id: row.id, at: iso(row.at), source: row.source, status: row.status,
+    details: typeof row.details === 'string' ? JSON.parse(row.details) : (row.details || {}),
   };
 }
 
@@ -325,16 +336,44 @@ function createPostgresStore({
     async onRecordScanRun(run) {
       const p = await loadPool();
       const { id, scannedAt, symbol, instrument, assetClass, direction, decision,
-        score, provider, sourceCandleCloseTime, signalId, ...details } = run;
+        score, provider, sourceCandleCloseTime, signalId,
+        rejectionCodes, firstRejectionCode, diagnostics, ...details } = run;
       await p.query(
         `INSERT INTO scan_runs (id, scanned_at, symbol, instrument, asset_class,
-           direction, decision, score, provider, source_candle_close_time, signal_id, details)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+           direction, decision, score, provider, source_candle_close_time, signal_id, details,
+           rejection_codes, first_rejection_code, diagnostics)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
         [id, scannedAt || new Date().toISOString(), symbol, instrument || null,
           assetClass || null, direction || null, decision, score ?? null,
           provider || null,
           sourceCandleCloseTime ? new Date(sourceCandleCloseTime).toISOString() : null,
-          signalId || null, JSON.stringify(details)]);
+          signalId || null, JSON.stringify(details),
+          JSON.stringify(rejectionCodes || []), firstRejectionCode || null,
+          JSON.stringify(diagnostics || {})]);
+    },
+    // PR-A diagnostics: window query on demand (init loads only 1000 rows).
+    async onListScanRunsSince(sinceMs, limit = 50000) {
+      const p = await loadPool();
+      const result = await p.query(
+        `SELECT * FROM scan_runs WHERE scanned_at >= $1
+         ORDER BY scanned_at DESC LIMIT $2`,
+        [new Date(sinceMs).toISOString(), limit]);
+      return result.rows.map(scanRunFromRow).reverse();
+    },
+    async onRecordSchedulerHeartbeat(heartbeat) {
+      const p = await loadPool();
+      await p.query(
+        `INSERT INTO scheduler_heartbeats (id, at, source, status, details)
+         VALUES ($1,$2,$3,$4,$5)`,
+        [heartbeat.id, heartbeat.at || new Date().toISOString(),
+          heartbeat.source || null, heartbeat.status || 'unknown',
+          JSON.stringify(heartbeat.details || {})]);
+    },
+    async onListSchedulerHeartbeats(limit = 50) {
+      const p = await loadPool();
+      const result = await p.query(
+        'SELECT * FROM scheduler_heartbeats ORDER BY at DESC LIMIT $1', [limit]);
+      return result.rows.map(heartbeatFromRow);
     },
     async onEnqueueTelegram(entry) {
       const p = await loadPool();
@@ -476,4 +515,4 @@ function createPostgresStore({
   return createCoreStore({ mode: 'postgres', persistent: true, hooks, requireInit: true });
 }
 
-module.exports = { createPostgresStore, signalFromRow, eventFromRow, outboxFromRow, backtestJobFromRow, candleCacheFromRow, checkpointFromRow };
+module.exports = { createPostgresStore, signalFromRow, eventFromRow, outboxFromRow, backtestJobFromRow, candleCacheFromRow, checkpointFromRow, scanRunFromRow, heartbeatFromRow };

@@ -54,7 +54,7 @@ function emptyData() {
     users: [], sessions: [], signals: [], signalEvents: [], scanRuns: [],
     telegramOutbox: [], instrumentOverrides: {}, latest: {}, backtestJobs: [],
     journalTrades: [], userPreferences: {},
-    backtestCheckpoints: {},
+    backtestCheckpoints: {}, schedulerHeartbeats: [],
   };
 }
 function clone(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
@@ -275,6 +275,38 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
     async listScanRuns(limit = 200) {
       assertReady();
       return [...data.scanRuns].reverse().slice(0, limit).map(clone);
+    },
+    /** Diagnostics windows (24h/7d/30d): Postgres queries on demand so a
+     * 30-day funnel is not limited to the 1000 rows loaded at init. */
+    async listScanRunsSince(sinceMs, limit = 50000) {
+      assertReady();
+      if (hooks.onListScanRunsSince) return hooks.onListScanRunsSince(sinceMs, limit);
+      return data.scanRuns
+        .filter(r => Date.parse(r.scannedAt || '') >= sinceMs)
+        .slice(-limit).map(clone);
+    },
+
+    // Scheduler heartbeat (PR-A diagnostics): one row per scan start /
+    // completion / failure, so Render-free sleep gaps are visible as
+    // missing heartbeats instead of being guessed at. JSON mode keeps the
+    // last 500 in the file; Postgres keeps the table (pruned on read).
+    async recordSchedulerHeartbeat(heartbeat) {
+      assertReady();
+      const record = { id: crypto.randomUUID(), ...clone(heartbeat) };
+      if (!Array.isArray(data.schedulerHeartbeats)) data.schedulerHeartbeats = [];
+      data.schedulerHeartbeats.push(record);
+      if (data.schedulerHeartbeats.length > 500) {
+        data.schedulerHeartbeats = data.schedulerHeartbeats.slice(-500);
+      }
+      await persist('onRecordSchedulerHeartbeat', () => {
+        data.schedulerHeartbeats = data.schedulerHeartbeats.filter(h => h !== record);
+      }, clone(record));
+      return clone(record);
+    },
+    async listSchedulerHeartbeats(limit = 50) {
+      assertReady();
+      if (hooks.onListSchedulerHeartbeats) return hooks.onListSchedulerHeartbeats(limit);
+      return [...(data.schedulerHeartbeats || [])].reverse().slice(0, limit).map(clone);
     },
 
     async enqueueTelegram({ dedupeKey, kind, signalId = null, text, now = Date.now() }) {
@@ -582,6 +614,7 @@ function createStore(file = process.env.DATA_FILE || path.join(__dirname, '..', 
     onUpdateUserPassword: persistHook, onRemoveUserSessions: persistHook,
     onSetLatest: persistHook, onCreateSignal: persistHook,
     onAppendSignalEvent: persistHook, onRecordScanRun: persistHook,
+    onRecordSchedulerHeartbeat: persistHook,
     onEnqueueTelegram: persistHook, onUpdateTelegram: persistHook,
     onSetInstrumentOverride: persistHook,
     onCreateBacktestJob: persistHook, onUpdateBacktestJob: persistHook,

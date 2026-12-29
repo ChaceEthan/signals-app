@@ -384,12 +384,25 @@ does not license redistribution to a public channel.
   evidence + data licence + legal review.
 
 **Test Telegram:** in the same Admin card, tap **Test Telegram** to send
-one clearly-labelled test message (`🧪 TEST — Signals App connected.
-Paper trading only, this is not a signal.`) to `TELEGRAM_CHAT_ID` through
+one clearly-labelled test message (`SYSTEM TEST — NOT A TRADING SIGNAL.`)
+to `TELEGRAM_CHAT_ID` through
 the outbox — verifying bot token, channel admin rights, and env without
 waiting for a real signal. Admin-token protected, max 1 per 5 minutes;
 the result (sent, or Telegram's error description) is recorded in the
 outbox and shown under the button.
+
+**Signal diagnostics (PR-A):** every scan_run now stores structured
+rejection reason codes (`rejection_codes`, `first_rejection_code`,
+`diagnostics` JSON — additive Postgres columns, legacy rows never
+back-filled): `MARKET_CLOSED`, `NEWS_BLACKOUT`, `MISSING_CANDLES`,
+`STALE_DATA`, `CONFLUENCE_TOO_WEAK`, `ADX_TOO_LOW`, `HTF_TREND_CONFLICT`,
+`ACTIVE_SIGNAL_EXISTS`, `RISK_LIMIT_EXCEEDED` (cooldown/ATR risk throttle),
+`RESEARCH_ONLY`, `LICENSE_RESTRICTED`, `TELEGRAM_DELIVERY_FAILED`.
+First code = earliest gate in pipeline order. Scheduler heartbeats
+(started/completed/failed) are recorded per scan so Render-free sleep
+gaps are measurable. Admin card → **Load diagnostics** shows the
+24h/7d/30d funnel per instrument + Telegram health. Frozen V2 thresholds
+(score ≥5/7, ADX ≥30) and crypto-only Telegram are unchanged.
 
 
 ## Environment variables (checklist)
@@ -487,6 +500,8 @@ Set these in **Render → your service → Environment**. See `backend/.env.exam
 | `GET /api/signals` | login | latest scan per symbol + active signals |
 | `POST /api/auth/signup` / `login` / `logout`, `GET /api/me` | — | scrypt-hashed passwords, httpOnly session cookie |
 | `POST /api/scan` | `x-admin-token` header | run a scan now (scheduler does this automatically) |
+| `GET /api/admin/diagnostics?window=24h\|7d\|30d` | `x-admin-token` header | rejection-code funnel per instrument (first gate + all codes) + Telegram health + scheduler heartbeat |
+| `GET /api/admin/telegram-health` | `x-admin-token` header | last sent/failed/published, pending, recent errors, heartbeat (no token/chat id shown) |
 
 ## Honest limits / not done yet
 
@@ -540,6 +555,7 @@ backend/             Node API + algorithm + Telegram (Render rootDir)
   src/calendar.js    calendar provider, news protection (WAIT_FOR_NEWS), staleness guard
   src/sessions.js    DST-correct session engine (Intl timeZone, record+display)
   src/tools.js       Phase 6 pure tools: journal math/CSV, calculator, portfolio risk, scanner, research lab
+  src/diagnostics.js rejection reason codes, funnel aggregation, Telegram health (observes frozen V2, never changes it)
   scripts/backtest.js 3-year tuning vs out-of-sample backtest of the same engine
   test/              node --test suite
 frontend/            PWA (landing, login, signals, public history) — served by backend

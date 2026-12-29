@@ -98,6 +98,23 @@ CREATE TABLE IF NOT EXISTS scan_runs (
 );
 CREATE INDEX IF NOT EXISTS scan_runs_scanned_idx ON scan_runs(scanned_at DESC);
 CREATE INDEX IF NOT EXISTS scan_runs_symbol_idx ON scan_runs(symbol, scanned_at DESC);
+-- PR-A diagnostics (additive): structured rejection codes + per-scan
+-- diagnostics record. Legacy rows keep NULL/empty — codes are never
+-- back-filled with invented values.
+ALTER TABLE scan_runs ADD COLUMN IF NOT EXISTS rejection_codes JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE scan_runs ADD COLUMN IF NOT EXISTS first_rejection_code TEXT;
+ALTER TABLE scan_runs ADD COLUMN IF NOT EXISTS diagnostics JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+-- PR-A scheduler heartbeat (additive): scan start/complete/fail rows so
+-- hosting sleep gaps are measurable. Details never contain secrets.
+CREATE TABLE IF NOT EXISTS scheduler_heartbeats (
+  id TEXT PRIMARY KEY,
+  at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  source TEXT,
+  status TEXT NOT NULL,
+  details JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS scheduler_heartbeats_at_idx ON scheduler_heartbeats(at DESC);
 
 CREATE TABLE IF NOT EXISTS telegram_outbox (
   id TEXT PRIMARY KEY,
@@ -261,6 +278,7 @@ const TABLES = [
   'users', 'sessions', 'signals', 'signal_events', 'scan_runs',
   'telegram_outbox', 'instrument_overrides', 'latest_results', 'backtest_jobs',
   'candle_cache', 'backtest_checkpoints', 'journal_trades', 'user_preferences',
+  'scheduler_heartbeats',
 ];
 
 module.exports = { MIGRATION_SQL, TABLES };
