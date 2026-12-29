@@ -63,3 +63,48 @@ footer{text-align:center;color:#64748b;padding:20px 16px 8px;font-size:13px}
   .tabBtn span{font-size:16px}
   main{padding:20px}
 }
+
+/* Premium fintech redesign (Phase 7/8) */
+html,body{overflow-x:hidden}
+.logo{color:var(--green);display:flex}
+.brand strong{white-space:nowrap}
+.profileWrap{position:relative}
+.profileMenu{position:absolute;right:0;top:calc(100% + 8px);background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:12px;min-width:220px;max-width:80vw;box-shadow:0 16px 40px rgba(0,0,0,.45);z-index:40;display:grid;gap:10px}
+.profileMenu .muted{overflow-wrap:anywhere}
+.sectionHead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.sectionHead h2{margin:0}
+.panelTitle{margin:4px 0 0;font-size:20px}
+.overviewGrid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:12px 0}
+.overviewGrid .stat b{font-size:16px;overflow-wrap:anywhere}
+.filterBar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.filterBar input{flex:1 1 160px;margin:0}
+.chip{background:#1e293b;color:var(--muted);padding:9px 14px;border-radius:999px;min-height:40px}
+.chip.active{background:var(--green);color:#04120a}
+.marketCard{display:grid;gap:6px;text-align:left;width:100%;background:linear-gradient(180deg,var(--surface2),var(--surface));color:var(--text);border:1px solid var(--border);border-radius:var(--radius);padding:14px;font-weight:400}
+.marketCard:hover{border-color:#334155}
+.mcTop{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.mcTop strong{font-size:17px}
+.mcPrice{color:var(--muted)}.mcPrice b{color:var(--text);font-variant-numeric:tabular-nums}
+.mcMeta{color:var(--muted);font-size:13px;line-height:1.45}
+.perfGrid{display:grid;grid-template-columns:1fr;gap:12px;margin-top:12px}
+.perfCard{border:1px solid var(--border);border-radius:12px;padding:12px;background:rgba(255,255,255,.02)}
+.perfCard h3{margin:0}
+.checks{list-style:none;padding:0;line-height:1.7}
+.checks .pass{color:#86efac}.checks .fail{color:#fca5a5}
+.emptyState{border:1px dashed #334155;border-radius:12px;padding:16px;color:var(--muted);line-height:1.55;display:grid;gap:10px;justify-items:start}
+.skeleton{min-height:72px;border-radius:12px;background:linear-gradient(90deg,#111c31,#1e293b,#111c31);background-size:200% 100%;animation:shimmer 1.4s infinite}
+@keyframes shimmer{to{background-position:-200% 0}}
+@media(prefers-reduced-motion:reduce){.skeleton{animation:none}}
+@media(min-width:760px){
+  .overviewGrid{grid-template-columns:repeat(4,1fr)}
+  .perfGrid{grid-template-columns:repeat(3,1fr)}
+  main{max-width:1200px}
+}
+@media(max-width:400px){
+  .brand small{display:none}
+  .top{padding:10px}
+  main{padding:10px}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .overviewGrid{grid-template-columns:1fr 1fr}
+  button{padding:11px 12px}
+}
