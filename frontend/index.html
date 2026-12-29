@@ -11,20 +11,17 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="logo">📈</span><div><strong>Signals App</strong><small>Algorithm signals · TP / SL · public history</small></div></div>
-  <span class="paperPill">🧪 PAPER</span><div id="authArea"></div>
+  <div class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 14 21 5"/><polyline points="15 5 21 5 21 11"/></svg></span><div><strong>Signals App</strong><small>Algorithm signals · TP / SL · public history</small></div></div>
+  <span class="paperPill">PAPER</span><div id="authArea"></div>
 </header>
 
 <main>
-<div class="tabPanel" id="panel-signals" role="tabpanel" aria-label="Signals">
+<div class="tabPanel" id="panel-markets" role="tabpanel" aria-label="Markets">
 <section class="hero">
     <h1>Isoko rigiye he? Algorithm irabigereranya — ntibeshya.</h1>
     <p>The algorithm reads real market candles (EMA trend, RSI, MACD, ADX, ATR on completed 1h candles, confirmed by the 4h trend; crypto via Binance, gold/forex via Twelve Data — Phase 4/4b backtests found no edge on forex majors) and only gives BUY or SELL when indicators agree strongly. Otherwise it honestly says <strong>NO TRADE</strong>.</p>
-    <div class="warn">⚠️ <strong>Trading ifite risk.</strong> No algorithm knows the future and there is <strong>no guaranteed profit</strong>. Confluence is an indicator count (x/7), not a probability of winning. Never risk money you cannot afford to lose. Past results do not guarantee future results.</div>
-    <div class="warn">🧪 <strong>Paper trading focus: Crypto signals to Telegram.</strong> Gold + forex majors: app-only research/paper (data licensing + no proven edge), not sent to Telegram.</div>
-    <p class="muted" id="paperClock">Paper trading clock loading…</p>
-    <div id="stats" class="stats"></div>
-    <div id="groupStats" class="muted"></div>
+    <div class="warn"><strong>Trading ifite risk.</strong> No algorithm knows the future and there is <strong>no guaranteed profit</strong>. Confluence is an indicator count (x/7), not a probability of winning. Never risk money you cannot afford to lose. Past results do not guarantee future results.</div>
+    <div class="warn"><strong>Paper trading focus: Crypto signals to Telegram.</strong> Gold + forex majors: app-only research/paper (data licensing + no proven edge), not sent to Telegram.</div>
   </section>
 <section id="loginSection" class="card">
     <h2>Login / Create account</h2>
@@ -41,10 +38,36 @@
       <p id="authMsg" class="msg" role="status"></p>
     </form>
   </section>
+<section class="card" aria-label="Market overview">
+    <div class="sectionHead"><h2>Market overview</h2><span class="muted" id="dataStatus">Data status loading…</span></div>
+    <div id="marketOverview" class="overviewGrid"><div class="skeleton" aria-hidden="true"></div><div class="skeleton" aria-hidden="true"></div><div class="skeleton" aria-hidden="true"></div></div>
+    <p class="muted">Market bias counts are observations from the latest scan. Approved experimental signals are counted separately — bias is not a signal.</p>
+  </section>
 <section id="signalsSection" class="hidden">
-    <h2>Market scan &amp; experimental signals</h2>
+    <div class="sectionHead"><h2>Markets</h2></div>
+    <div class="filterBar" role="group" aria-label="Market category filter">
+      <button type="button" class="chip active" data-category="all">All</button>
+      <button type="button" class="chip" data-category="forex">Forex</button>
+      <button type="button" class="chip" data-category="gold">Gold</button>
+      <button type="button" class="chip" data-category="crypto">Crypto</button>
+      <input id="marketSearch" type="search" placeholder="Search instrument…" aria-label="Search instrument">
+    </div>
     <p class="muted" id="signalsMeta"></p>
     <div id="signals" class="grid"></div>
+  </section>
+<section id="marketDetail" class="card hidden" aria-label="Instrument detail"></section>
+</div>
+<div class="tabPanel hidden" id="panel-signals" role="tabpanel" aria-label="Signals">
+<section class="card">
+    <div class="sectionHead"><h2>Experimental paper signals</h2><span class="paperPill">PAPER</span></div>
+    <div id="signalsApproved"><div class="skeleton" aria-hidden="true"></div></div>
+  </section>
+<section class="card" aria-label="Performance">
+    <h2>Performance — losses included</h2>
+    <p class="muted" id="paperClock">Paper trading clock loading…</p>
+    <div id="stats" class="stats"><div class="skeleton" aria-hidden="true"></div></div>
+    <div id="performanceGroups" class="perfGrid"></div>
+    <div id="groupStats" class="muted"></div>
   </section>
 <section>
     <h2>Public history — wins and losses</h2>
@@ -56,7 +79,7 @@
 </div>
 <div class="tabPanel hidden" id="panel-journal" role="tabpanel" aria-label="Journal">
 <section class="card" id="journalSection">
-    <h2>📓 Trading journal</h2>
+    <h2>Trading journal</h2>
     <p class="muted">Your own manual trades (login required, only you see them). R needs a stop loss — without one we show P&amp;L only, never a guessed R. Screenshot = paste a link (upload storage not built yet).</p>
     <div id="journalStats" class="muted">Login to use the journal.</div>
     <form id="journalForm">
@@ -92,9 +115,20 @@
     <div id="journalList" class="muted"></div>
   </section>
 </div>
-<div class="tabPanel hidden" id="panel-tools" role="tabpanel" aria-label="Tools">
+<div class="tabPanel hidden" id="panel-calendar" role="tabpanel" aria-label="Calendar">
 <section class="card">
-    <h2>🧮 Position size calculator</h2>
+    <h2>Economic calendar &amp; sessions</h2>
+    <p class="muted" id="sessionsLine">Loading sessions…</p>
+    <div class="row"><select id="calendarCcy" aria-label="Select option"><option value="">All currencies</option></select>
+<label class="muted"><input type="checkbox" id="notifyInApp" style="width:auto"> In-app news warnings (preference saved when logged in; no Telegram/email spam)</label></div>
+<div id="calendarBox" class="muted">Loading calendar…</div>
+    <p class="muted">Official release schedules only (Fed, BLS, ECB, BoE, BoJ, RBA, BoC, SNB, RBNZ). Forecast/actual are not shown — that is licensed data, never invented. Around high-impact news the algorithm says <strong>WAIT FOR NEWS</strong> instead of opening new signals; open signals are flagged, not auto-closed.</p>
+  </section>
+</div>
+<div class="tabPanel hidden" id="panel-more" role="tabpanel" aria-label="More">
+<h2 class="panelTitle">Tools</h2>
+<section class="card">
+    <h2>Position size calculator</h2>
     <p class="muted">Arithmetic, not advice. Conversion rate is typed by you (no live FX feed at $0): account currency per 1 quote currency, e.g. USD account + USD/JPY at 150 → rate 0.00667.</p>
     <form id="calcForm">
       <div class="row">
@@ -117,32 +151,21 @@
     </form>
   </section>
 <section class="card">
-    <h2>🛡️ Portfolio risk dashboard</h2>
+    <h2>Portfolio risk dashboard</h2>
     <p class="muted">From your open journal trades + active app paper signals. Analytics, not a recommendation. Shared currency legs = correlated, not independent bets.</p>
     <div class="row"><input id="riskPct" type="number" step="any" value="1" title="Assumed risk % per trade">
     <button type="button" id="riskBtn">Load risk</button></div>
     <div id="riskBox" class="muted">Login, then load.</div>
   </section>
 <section class="card">
-    <h2>🔭 Market scanner</h2>
+    <h2>Market scanner</h2>
     <p class="muted">Observations from the last scheduled scan only — <strong>not recommendations</strong>. Scanner spends no extra provider budget.</p>
     <button type="button" id="scannerBtn">Load scanner</button>
     <div id="scannerBox" class="muted">Login, then load.</div>
   </section>
-</div>
-<div class="tabPanel hidden" id="panel-calendar" role="tabpanel" aria-label="Calendar">
+<h2 class="panelTitle">Research &amp; admin</h2>
 <section class="card">
-    <h2>🗓️ Economic calendar &amp; sessions</h2>
-    <p class="muted" id="sessionsLine">Loading sessions…</p>
-    <div class="row"><select id="calendarCcy" aria-label="Select option"><option value="">All currencies</option></select>
-<label class="muted"><input type="checkbox" id="notifyInApp" style="width:auto"> In-app news warnings (preference saved when logged in; no Telegram/email spam)</label></div>
-<div id="calendarBox" class="muted">Loading calendar…</div>
-    <p class="muted">Official release schedules only (Fed, BLS, ECB, BoE, BoJ, RBA, BoC, SNB, RBNZ). Forecast/actual are not shown — that is licensed data, never invented. Around high-impact news the algorithm says <strong>WAIT FOR NEWS</strong> instead of opening new signals; open signals are flagged, not auto-closed.</p>
-  </section>
-</div>
-<div class="tabPanel hidden" id="panel-more" role="tabpanel" aria-label="More">
-<section class="card">
-    <h2>🔬 Research laboratory</h2>
+    <h2>Research laboratory</h2>
     <p class="muted">Strategy versions, rejected variants, hypotheses and limitations — the honest record, including what failed.</p>
     <button type="button" id="researchBtn">Load research lab</button>
     <div id="researchBox" class="muted"></div>
@@ -159,7 +182,7 @@
     </ul>
   </section>
 <section class="card" id="adminSection">
-    <h2>🔐 Admin — Phase 4 backtest</h2>
+    <h2>Admin — Phase 4 backtest</h2>
     <p class="muted">Owner only. Runs the 3-year forex/gold backtest <strong>on the server</strong>, where the Twelve Data key already lives in Render env — the key never leaves the server. Enter the <strong>ADMIN_TOKEN you invented</strong> (it is sent only to this app, never stored in the browser). Uses ~40 Twelve Data credits for all 8 instruments (~5 for one instrument, e.g. XAU/USD only). Keep this page open while it runs (Render free sleeps when idle; partial results are saved per instrument and reload with <strong>Load latest job</strong> after a refresh).</p>
     <div class="row">
       <input id="adminToken" type="password" placeholder="ADMIN_TOKEN (yours, from Render env)" autocomplete="off" aria-label="ADMIN_TOKEN (yours, from Render env)">
@@ -223,7 +246,7 @@
   </section>
 </div>
 </main>
-<nav class="tabNav" aria-label="Main navigation" role="tablist"><button type="button" class="tabBtn active" data-tab="signals" role="tab" aria-selected="true" aria-controls="panel-signals"><span aria-hidden="true">📈</span>Signals</button><button type="button" class="tabBtn" data-tab="journal" role="tab" aria-selected="false" aria-controls="panel-journal"><span aria-hidden="true">📓</span>Journal</button><button type="button" class="tabBtn" data-tab="tools" role="tab" aria-selected="false" aria-controls="panel-tools"><span aria-hidden="true">🧮</span>Tools</button><button type="button" class="tabBtn" data-tab="calendar" role="tab" aria-selected="false" aria-controls="panel-calendar"><span aria-hidden="true">🗓️</span>Calendar</button><button type="button" class="tabBtn" data-tab="more" role="tab" aria-selected="false" aria-controls="panel-more"><span aria-hidden="true">•••</span>More</button></nav>
+<nav class="tabNav" aria-label="Main navigation" role="tablist"><button type="button" class="tabBtn active" data-tab="markets" role="tab" aria-selected="true" aria-controls="panel-markets"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 14 21 5"/><polyline points="15 5 21 5 21 11"/></svg></span>Markets</button><button type="button" class="tabBtn" data-tab="signals" role="tab" aria-selected="false" aria-controls="panel-signals"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg></span>Signals</button><button type="button" class="tabBtn" data-tab="journal" role="tab" aria-selected="false" aria-controls="panel-journal"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14v18H5z"/><path d="M9 8h6M9 12h6"/></svg></span>Journal</button><button type="button" class="tabBtn" data-tab="calendar" role="tab" aria-selected="false" aria-controls="panel-calendar"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span>Calendar</button><button type="button" class="tabBtn" data-tab="more" role="tab" aria-selected="false" aria-controls="panel-more"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></span>More</button></nav>
 <footer>Signals App · Educational tool, not financial advice · Data: Binance public API (crypto) · Twelve Data (gold+majors app-only research/paper)</footer>
 <script src="/app.js"></script>
 </body>

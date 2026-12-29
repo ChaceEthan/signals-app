@@ -3,6 +3,22 @@ const $ = id => document.getElementById(id);
 let calendarEvents = [];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = n => n === null || n === undefined ? '-' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 6 });
+let latestMarkets = [];
+let historySignals = [];
+let activeSignals = [];
+let marketCategory = 'all';
+let marketQuery = '';
+const categoryOfSymbol = sym => {
+  const x = String(sym || '').toUpperCase();
+  if (x.includes('XAU')) return 'gold';
+  if (x.endsWith('USDT') || ['BTC','ETH','SOL'].some(c => x.startsWith(c))) return 'crypto';
+  return 'forex';
+};
+const ageLabel = iso => {
+  if (!iso) return 'freshness unknown';
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  return mins < 1 ? 'just now' : mins < 60 ? mins + ' min ago' : Math.round(mins / 60) + ' h ago';
+};
 
 async function api(path, opts = {}) {
   let res;
@@ -38,12 +54,24 @@ async function loadStats() {
   if (pt) {
     $('paperClock').textContent = `Paper trading since ${pt.startDate} · day ${pt.daysElapsed} of ${pt.targetDays} · crypto resolved ${pt.cryptoTelegramResolved} (active ${pt.cryptoTelegramActive}) · review ${pt.reviewWindow.from} → ${pt.reviewWindow.to}. Telegram: ${pt.telegramInstruments.join(', ')} only.`;
     const g = s.groups;
-    if (g) $('groupStats').textContent = `Crypto (Telegram): ${g.cryptoTelegram.resolved} resolved, ${g.cryptoTelegram.totalR}R · Gold (app-only): ${g.goldApp.resolved} resolved, ${g.goldApp.totalR}R · Majors (research only, not on Telegram): ${g.majorsResearch.resolved} resolved, ${g.majorsResearch.totalR}R. Losses included.`;
+    if (g) {
+      $('groupStats').textContent = 'Forward paper trading since ' + pt.startDate + ' · strategy v2 frozen · research/backtest results are separate (Research lab). Losses included; win rate is N/A until a sample resolves.';
+      const perf = [['Forex majors (research only)', g.majorsResearch], ['Gold (app-only)', g.goldApp], ['Crypto (Telegram)', g.cryptoTelegram]];
+      $('performanceGroups').innerHTML = perf.map(([label, x]) => `<div class="perfCard"><h3>${esc(label)}</h3>
+        <div class="kv"><span>Resolved (sample)</span><b>${esc(x.resolved)}</b>
+        <span>Wins / Losses</span><b>${esc(x.wins)} / ${esc(x.losses)}</b>
+        <span>Win rate</span><b>${esc(x.winRateLabel || 'N/A (0 resolved)')}</b>
+        <span>Net R</span><b>${esc(x.totalR)}R</b>
+        <span>Expectancy</span><b>${x.avgR === null || x.avgR === undefined ? 'N/A' : esc(x.avgR) + 'R'}</b>
+        <span>Active</span><b>${esc(x.active)}</b></div></div>`).join('');
+    }
   }
 }
 
 async function loadHistory() {
   const { signals } = await api('/api/history');
+  historySignals = signals;
+  renderApprovedSignals();
   $('history').innerHTML = signals.length ? signals.map(s => `<tr>
     <td>${esc(s.symbol)}</td><td>${badge(s.direction)}</td><td>${fmt(s.entry)}</td>
     <td>${fmt(s.takeProfit1)}</td><td>${fmt(s.trailingStop ?? s.stopLoss)}</td>
@@ -53,47 +81,134 @@ async function loadHistory() {
     : '<tr><td colspan="8" class="muted">No signals yet. The first scan will appear here — wins and losses.</td></tr>';
 }
 
+function decisionLabel(s) {
+  return (s.status || s.direction || 'NO_TRADE').replace(/_/g, ' ');
+}
+function renderOverview() {
+  const bias = { bullish: 0, bearish: 0, neutral: 0 };
+  latestMarkets.forEach(s => { bias[s.marketBias || 'neutral'] = (bias[s.marketBias || 'neutral'] || 0) + 1; });
+  const approved = latestMarkets.filter(s => s.approvedSignal).length;
+  const last = latestMarkets.map(s => s.createdAt).filter(Boolean).sort().pop();
+  const unavailable = latestMarkets.filter(s => s.status === 'DATA_UNAVAILABLE').length;
+  $('dataStatus').textContent = unavailable ? unavailable + ' instrument(s) data unavailable' : 'Data OK from latest scan';
+  $('marketOverview').innerHTML = [
+    ['Last scan', last ? new Date(last).toLocaleString() : 'none yet'],
+    ['Monitored', latestMarkets.length + ' instruments'],
+    ['Bias bullish / bearish / neutral', bias.bullish + ' / ' + bias.bearish + ' / ' + bias.neutral],
+    ['Approved experimental signals', approved],
+  ].map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('');
+}
+function renderMarkets() {
+  renderOverview();
+  const rows = latestMarkets.filter(s =>
+    (marketCategory === 'all' || categoryOfSymbol(s.symbol) === marketCategory)
+    && (!marketQuery || String(s.symbol).toLowerCase().includes(marketQuery)));
+  $('signals').innerHTML = rows.length ? rows.map(s => {
+    const approved = s.approvedSignal === true;
+    const price = approved ? s.entry : s.referencePrice;
+    return `<button type="button" class="marketCard" data-symbol="${esc(s.symbol)}" aria-label="Open ${esc(s.symbol)} detail">
+      <span class="mcTop"><strong>${esc(s.symbol)}</strong>${badge(approved ? s.direction : decisionLabel(s))}</span>
+      <span class="mcPrice">${approved ? 'Entry' : 'Reference Price'} <b>${fmt(price)}</b></span>
+      <span class="mcMeta">Bias ${esc(s.marketBias || 'neutral')} · ADX ${esc(s.indicators?.adx ?? '-')} · ${esc(s.confluence ? s.confluence.label : 'Confluence unavailable')}</span>
+      <span class="mcMeta">${esc(s.presentationLabel || (approved ? 'Approved experimental paper signal' : 'Market observation — not an approved signal'))} · ${esc(ageLabel(s.createdAt))}${s.stale ? ' · stale data' : ''}</span>
+    </button>`;
+  }).join('') : '<div class="emptyState">No instruments match this filter. <button type="button" class="secondary" id="clearMarketFilter">Clear filter</button></div>';
+  document.querySelectorAll('.marketCard').forEach(c => { c.onclick = () => openMarketDetail(c.dataset.symbol); });
+  const clear = $('clearMarketFilter');
+  if (clear) clear.onclick = () => { marketCategory = 'all'; marketQuery = ''; $('marketSearch').value = '';
+    document.querySelectorAll('[data-category]').forEach(b => b.classList.toggle('active', b.dataset.category === 'all')); renderMarkets(); };
+}
+function filterChecks(s) {
+  const codes = (s.diagnostics && s.diagnostics.rejectionCodes) || [];
+  const adx = s.indicators?.adx;
+  const checks = [
+    ['Confluence at least 5/7', Math.abs(s.score ?? 0) >= 5],
+    ['ADX at least 30', typeof adx === 'number' && adx >= 30],
+    ['H4 trend confirmation', !codes.includes('HTF_TREND_CONFLICT')],
+    ['No news blackout', !codes.includes('NEWS_BLACKOUT')],
+    ['Fresh completed candles', !codes.includes('STALE_DATA') && !codes.includes('MISSING_CANDLES') && s.status !== 'DATA_UNAVAILABLE'],
+    ['Market open', s.status !== 'MARKET_CLOSED' && !codes.includes('MARKET_CLOSED')],
+    ['No active/cooldown block', !codes.includes('ACTIVE_SIGNAL_EXISTS') && !codes.includes('RISK_LIMIT_EXCEEDED')],
+  ];
+  return checks.map(([label, ok]) => `<li class="${ok ? 'pass' : 'fail'}">${ok ? 'Passed' : 'Failed'} — ${esc(label)}</li>`).join('')
+    + (codes.length ? `<li>Rejection codes: ${esc(codes.join(', '))}</li>` : '');
+}
+function openMarketDetail(symbol) {
+  const s = latestMarkets.find(x => x.symbol === symbol);
+  if (!s) return;
+  const approved = s.approvedSignal === true;
+  const ccys = String(symbol).replace('USDT', '/USD').split('/');
+  const news = calendarEvents.filter(e => ccys.includes(e.currency)).slice(0, 3);
+  const hist = historySignals.filter(x => x.symbol === symbol).slice(0, 5);
+  const cat = categoryOfSymbol(symbol);
+  $('marketDetail').innerHTML = `
+    <div class="sectionHead"><h2>${esc(symbol)}</h2><button type="button" class="secondary" id="closeDetail">Close</button></div>
+    <p>${badge(approved ? s.direction : decisionLabel(s))} <span class="badge notrade">PAPER / UNVALIDATED</span></p>
+    <p class="muted"><strong>${esc(s.presentationLabel || '')}</strong> · Market bias ${esc(s.marketBias || 'neutral')} · ${esc(s.confluence ? s.confluence.label : '')} (indicator count, not a probability of winning) · scan ${esc(ageLabel(s.createdAt))}</p>
+    <div class="emptyState">Price chart unavailable: no authorized candle-history endpoint is exposed to the app yet. No chart data is fabricated.</div>
+    <div class="kv">
+      ${approved ? `<span>Entry zone / entry</span><b>${fmt(s.entry)}</b><span>Stop loss</span><b>${fmt(s.stopLoss)}</b>
+      <span>TP1 / TP2 milestones</span><b>${fmt(s.takeProfit1)} / ${fmt(s.takeProfit2)}</b>
+      <span>Risk-to-reward TP1</span><b>${s.riskReward1 ? esc(s.riskReward1) + 'R' : '-'}</b>`
+      : `<span>Reference Price</span><b>${fmt(s.referencePrice)}</b><span>Decision</span><b>${esc(decisionLabel(s))} — no approved entry, TP or SL</b>`}
+      <span>ADX</span><b>${esc(s.indicators?.adx ?? '-')}</b><span>RSI</span><b>${esc(s.indicators?.rsi ?? '-')}</b>
+      <span>Support / Resistance</span><b>${fmt(s.indicators?.support)} / ${fmt(s.indicators?.resistance)}</b>
+      <span>Research status</span><b>${cat === 'crypto' ? 'Crypto paper focus; Telegram eligible if approved' : cat === 'gold' ? 'Gold app-only paper (licensing); never Telegram' : 'Forex research only; no edge in Phase 4/4b; never Telegram'}</b>
+    </div>
+    <h3>Strategy requirements</h3><ul class="checks">${filterChecks(s)}</ul>
+    <h3>Why this decision</h3><ul class="reasons">${(s.reasons || ['No explanation recorded for this scan.']).map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+    <h3>Relevant scheduled news</h3>${news.length ? news.map(e => `<p class="muted">${esc(e.currency)} ${esc(e.name)} — ${esc(new Date(e.at).toLocaleString())} (${esc(e.impact)}). Schedule only; forecast/actual not shown (licensed).</p>`).join('') : '<p class="muted">No upcoming scheduled events for these currencies in the loaded calendar window.</p>'}
+    <h3>Signal history for ${esc(symbol)}</h3>${hist.length ? hist.map(x => `<p class="muted">${esc(x.direction)} · ${esc((x.outcome || x.status).replace(/_/g, ' '))} · ${x.resultR === null || x.resultR === undefined ? 'open' : esc(x.resultR) + 'R'} · ${esc(new Date(x.createdAt).toLocaleString())}</p>`).join('') : '<p class="muted">No approved signals recorded for this instrument yet.</p>'}`;
+  $('marketDetail').classList.remove('hidden');
+  $('closeDetail').onclick = () => $('marketDetail').classList.add('hidden');
+  $('marketDetail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function renderApprovedSignals() {
+  const box = $('signalsApproved');
+  if (!box) return;
+  const groups = { Active: [], 'Pending entry': [], Completed: [], Expired: [], Invalidated: [] };
+  historySignals.forEach(s => {
+    const st = String(s.outcome || s.status || '').toLowerCase();
+    if (s.status === 'active') groups.Active.push(s);
+    else if (st.includes('expir')) groups.Expired.push(s);
+    else if (st.includes('invalid')) groups.Invalidated.push(s);
+    else groups.Completed.push(s);
+  });
+  const card = s => `<article class="signal"><h3>${esc(s.symbol)} ${badge(s.direction)} <span class="badge notrade">EXPERIMENTAL PAPER</span></h3>
+    <div class="kv"><span>Signal ID</span><b>${esc(s.id || '-')}</b><span>Entry</span><b>${fmt(s.entry)}</b>
+    <span>Stop loss</span><b>${fmt(s.stopLoss)}</b><span>TP1 / TP2</span><b>${fmt(s.takeProfit1)} / ${fmt(s.takeProfit2)}</b>
+    <span>Result</span><b>${s.resultR === null || s.resultR === undefined ? esc((s.outcome || s.status).replace(/_/g, ' ')) : esc(s.resultR) + 'R'}</b>
+    <span>Created</span><b>${esc(new Date(s.createdAt).toLocaleString())}</b></div></article>`;
+  const any = Object.values(groups).some(g => g.length);
+  box.innerHTML = (any ? '' : '<div class="emptyState"><strong>No qualifying trading setups at the moment. Market monitoring continues.</strong><br><button type="button" class="secondary" data-goto="markets">Open Market Scanner</button></div>')
+    + Object.entries(groups).map(([label, rows]) => `<h3>${esc(label)} (${rows.length})</h3>`
+      + (rows.length ? `<div class="grid">${rows.map(card).join('')}</div>` : '<p class="muted">None.</p>')).join('');
+  box.querySelectorAll('[data-goto]').forEach(b => { b.onclick = () => showTab(b.dataset.goto); });
+}
 async function loadSignals() {
   const data = await api('/api/signals');
+  latestMarkets = data.latest || [];
+  activeSignals = data.active || [];
   $('signalsSection').classList.remove('hidden');
   $('loginSection').classList.add('hidden');
-  $('signalsMeta').textContent = data.latest.length
-    ? 'Latest 1h algorithm scan per pair (ADX trend filter on). NO TRADE means conditions are not strong enough — that is honest, not broken.'
-    : 'No scan has run yet. Admin: POST /api/scan, or set SCAN_INTERVAL_MINUTES=15 on the host.';
-  $('signals').innerHTML = data.latest.map(s => {
-    const approved = s.approvedSignal === true;
-    const statusLabel = (s.status || s.direction || '').replace(/_/g, ' ');
-    const confluence = s.confluence || { label: 'Confluence: ' + Math.abs(s.score ?? 0) + '/7 indicators' };
-    const meterPct = Math.min(100, Math.round(Math.abs(s.score ?? 0) / 7 * 100));
-    return `<article class="signal">
-    <h3>${esc(s.symbol)} ${badge(approved ? s.direction : statusLabel)}${s.validated === false ? ' <span class="badge notrade">PAPER / UNVALIDATED</span>' : ''}</h3>
-    <div class="muted"><strong>${esc(s.presentationLabel || (approved ? 'Approved experimental paper signal' : 'Market observation — not an approved signal'))}</strong>
-    · Market bias: ${esc(s.marketBias || 'neutral')} · ${esc(confluence.label)} (not a probability of winning)
-    · ADX ${esc(s.indicators?.adx ?? '-')}${s.validated === false ? ' · paper/unvalidated — Phase 4/4b: no forex edge; gold+majors app-only, crypto-only Telegram' : ''}</div>
-    <div class="meter" role="img" aria-label="${esc(confluence.label)}"><i style="width:${meterPct}%"></i></div>
-    <div class="kv">
-      ${approved ? `<span>Entry</span><b>${fmt(s.entry)}</b>
-      <span>TP1 (milestone)</span><b>${fmt(s.takeProfit1)}${s.riskReward1 ? ' (' + esc(s.riskReward1) + 'R)' : ''}</b>
-      <span>TP2 (milestone)</span><b>${fmt(s.takeProfit2)}${s.riskReward2 ? ' (' + esc(s.riskReward2) + 'R)' : ''}</b>
-      <span>Initial Stop Loss</span><b>${fmt(s.stopLoss)}</b>
-      <span>Trailing stop</span><b>${fmt(s.trailingStop)} (4xATR behind best price)</b>
-      ${s.stopLossPips !== null && s.stopLossPips !== undefined ? `<span>Distances</span><b>SL ${esc(s.stopLossPips)} pips · TP1 ${esc(s.takeProfit1Pips)} pips · TP2 ${esc(s.takeProfit2Pips)} pips</b>` : ''}`
-      : `<span>Reference Price</span><b>${fmt(s.referencePrice)}</b>
-      <span>Decision</span><b>${esc(statusLabel)} — no approved entry, TP or SL</b>`}
-      ${s.estimatedRoundTripCost ? `<span>Est. round-trip cost</span><b>${s.estimatedRoundTripCost.pips !== null && s.estimatedRoundTripCost.pips !== undefined ? esc(s.estimatedRoundTripCost.pips) + ' pips / ' : ''}${esc(s.estimatedRoundTripCost.pct)}%</b>` : ''}
-      <span>RSI</span><b>${esc(s.indicators?.rsi ?? '-')}</b>
-      <span>Support / Resistance</span><b>${fmt(s.indicators?.support)} / ${fmt(s.indicators?.resistance)}</b>
-      <span>Time</span><b>${esc(new Date(s.createdAt).toLocaleString())}</b>
-    </div>
-    <details class="reasonsBox"><summary>Why? (reasons)</summary><ul class="reasons">${(s.reasons || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul></details>
-  </article>`;
-  }).join('');
+  $('signalsMeta').textContent = latestMarkets.length
+    ? 'Latest 1h scan per instrument. Tap a card for detail. NO TRADE means conditions are not strong enough — honest, not broken.'
+    : 'No scan has run yet. The scheduler may be asleep on the free tier; data will appear after the next scan.';
+  renderMarkets();
+  renderApprovedSignals();
 }
 
 async function refreshAuth() {
   const { user } = await api('/api/me');
   if (user) {
-    $('authArea').innerHTML = `<span class="muted">${esc(user.email)}</span> <button id="logoutBtn" class="secondary">Logout</button>`;
+    $('authArea').innerHTML = `<div class="profileWrap"><button type="button" id="profileBtn" class="secondary" aria-haspopup="true" aria-expanded="false" aria-label="Profile menu">Profile</button>
+      <div id="profileMenu" class="profileMenu hidden" role="menu"><div class="muted">${esc(user.email)}</div>
+      <button type="button" id="logoutBtn" class="secondary">Logout</button></div></div>`;
+    $('profileBtn').onclick = () => {
+      const menu = $('profileMenu');
+      const open = menu.classList.toggle('hidden') === false;
+      $('profileBtn').setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
     $('logoutBtn').onclick = async () => { await api('/api/auth/logout', { method: 'POST', body: '{}' }); location.reload(); };
     await loadSignals().catch(e => { $('signalsMeta').textContent = e.message; });
     loadJournal().catch(() => {});
@@ -124,7 +239,7 @@ async function auth(path) {
     const user = await refreshAuth();
     if (user) {
       msg.style.color = '#4ade80';
-      msg.textContent = (data.message || 'Logged in.') + ' Welcome, ' + user.email + ' — live signals are below.';
+      msg.textContent = (data.message || 'Logged in.') + ' Welcome — markets are below.';
     } else {
       // Server accepted, but the session cookie did not stick (in-app
       // webview / blocked cookies). Say so instead of failing silently.
@@ -145,6 +260,8 @@ $('signupBtn').addEventListener('click', () => auth('/api/auth/signup'));
 const showPw = $('showPassword');
 if (showPw) showPw.addEventListener('change', () => { $('password').type = showPw.checked ? 'text' : 'password'; });
 
+window.addEventListener('offline', () => { const d = $('dataStatus'); if (d) d.textContent = 'Offline — showing last loaded data, may be stale'; });
+window.addEventListener('online', () => { const d = $('dataStatus'); if (d) d.textContent = 'Back online — refresh for fresh scan'; });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 async function loadCalendar() {
   const c = await api('/api/calendar?days=14');
@@ -526,6 +643,14 @@ if (resetBtn) resetBtn.onclick = async () => {
 };
 
 
+document.querySelectorAll('[data-category]').forEach(btn => btn.addEventListener('click', () => {
+  marketCategory = btn.dataset.category;
+  document.querySelectorAll('[data-category]').forEach(b => b.classList.toggle('active', b === btn));
+  renderMarkets();
+}));
+const marketSearchEl = $('marketSearch');
+if (marketSearchEl) marketSearchEl.addEventListener('input', () => { marketQuery = marketSearchEl.value.trim().toLowerCase(); renderMarkets(); });
+
 // --- Tab navigation (UI redesign; panels wrap existing sections, IDs unchanged) ---
 function showTab(name) {
   document.querySelectorAll('.tabPanel').forEach(el => el.classList.toggle('hidden', el.id !== 'panel-' + name));
@@ -539,4 +664,5 @@ function showTab(name) {
 }
 document.querySelectorAll('.tabBtn').forEach(btn => btn.addEventListener('click', () => showTab(btn.dataset.tab)));
 const initialTab = (location.hash || '').replace('#', '');
-if (['signals', 'journal', 'tools', 'calendar', 'more'].includes(initialTab)) showTab(initialTab);
+if (['markets', 'signals', 'journal', 'calendar', 'more'].includes(initialTab)) showTab(initialTab);
+else if (initialTab === 'tools') showTab('more');
