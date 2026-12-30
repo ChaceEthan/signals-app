@@ -606,6 +606,19 @@ $('calcForm').addEventListener('submit', async e => {
       <p class="muted">${esc(r.note)}</p>`;
   } catch (err) { $('calcMsg').textContent = err.message; }
 });
+
+document.querySelectorAll('[data-guard-balance]').forEach(b => { b.onclick = () => { $('gBalance').value = b.dataset.guardBalance; }; });
+$('guardForm').addEventListener('submit', async e => {
+  e.preventDefault(); $('guardMsg').textContent = '';
+  try {
+    const r = await api('/api/tools/small-account-guard', { method: 'POST', body: JSON.stringify({
+      balance: $('gBalance').value, riskPct: $('gRisk').value }) });
+    $('guardResult').innerHTML = `<p>Risk budget <strong>$${esc(r.riskBudgetUsd)}</strong>/trade (${esc(r.riskPct)}%) · daily loss stop $${esc(r.dailyLossStopUsd)} · max open risk $${esc(r.maxOpenRiskUsd)}</p>
+      <p>${esc(r.guidance)}</p>${r.openRiskWarning ? `<div class="warn">⚠️ ${esc(r.openRiskWarning)}</div>` : ''}
+      ${r.rows.length ? `<div class="tableWrap"><table><thead><tr><th>Signal</th><th>Verdict</th><th>Size / risk</th><th>Why</th></tr></thead><tbody>${r.rows.map(x => `<tr><td>${esc(x.symbol)} ${esc(x.direction || '')}<br><small>Entry ${fmt(x.entry)} · SL ${fmt(x.stopLoss)}</small></td><td><strong>${esc(x.verdict)}</strong></td><td>${x.suggestedLots ? esc(x.suggestedLots) + ' lots' : x.suggestedUnits ? esc(x.suggestedUnits) + ' units' : x.minLotRiskUsd ? 'min lot risks $' + esc(x.minLotRiskUsd) : '—'}${x.riskUsd ? '<br><small>risk $' + esc(x.riskUsd) + '</small>' : ''}</td><td>${esc(x.reason)}</td></tr>`).join('')}</tbody></table></div>` : '<p>No active signals right now — nothing to size. That is normal; do not force a trade.</p>'}
+      <p class="muted">${esc(r.note)}</p>`;
+  } catch (err) { $('guardMsg').textContent = err.message; }
+});
 $('riskBtn').onclick = async () => {
   try {
     const r = await api('/api/tools/portfolio-risk?riskPct=' + encodeURIComponent($('riskPct').value || 1));
