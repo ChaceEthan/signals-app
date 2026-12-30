@@ -19,11 +19,26 @@ function fmtPrice(symbol, n) {
   else digits = Math.abs(v) >= 100 ? 2 : Math.abs(v) >= 1 ? 4 : 6;
   return v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
+
 const fmtR = n => n === null || n === undefined || !Number.isFinite(Number(n)) ? '-' : Number(n).toFixed(3) + 'R';
 const fmt1 = n => n === null || n === undefined || !Number.isFinite(Number(n)) ? '-' : Number(n).toFixed(1);
 let currentUser = null;
 let pendingIntent = null;
 let detailReturnTab = 'markets';
+// Compact detail tiles: label above value, 2 per row. Long values (UUIDs)
+// must never squeeze a label column into vertical letter-by-letter text.
+const shortId = id => { const v=String(id||'-'); return v.length>14 ? v.slice(0,8)+'…'+v.slice(-4) : v; };
+const idValue = id => id ? `<span title="${esc(id)}">${esc(shortId(id))}</span> <button type="button" class="copyId" data-copy="${esc(id)}" aria-label="Copy full signal ID">Copy</button>` : '-';
+const tile = (label,value,wide) => `<div class="tile${wide?' tileWide':''}"><span class="tileLabel">${esc(label)}</span><b class="tileValue">${value}</b></div>`;
+const kvTiles = pairs => `<div class="kvTiles">${pairs.filter(Boolean).map(([l,v,w])=>tile(l,v,w)).join('')}</div>`;
+const fmtWhen = iso => iso ? esc(new Date(iso).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})) : 'unavailable';
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('.copyId');
+  if (!b) return;
+  e.stopPropagation(); e.preventDefault();
+  const done = () => { b.textContent='Copied'; setTimeout(()=>{b.textContent='Copy';},1500); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(b.dataset.copy).then(done).catch(()=>{});
+});
 function currentTab() {
   const b = document.querySelector('.tabBtn.active');
   return b ? b.dataset.tab : 'markets';
@@ -115,12 +130,7 @@ async function loadStats() {
       $('groupStats').textContent = 'Forward paper trading since ' + pt.startDate + ' · strategy v2 frozen · research/backtest results are separate (Research lab). Losses included; win rate is N/A until a sample resolves.';
       const perf = [['Forex majors (research only)', g.majorsResearch], ['Gold (app-only)', g.goldApp], ['Crypto (Telegram)', g.cryptoTelegram]];
       $('performanceGroups').innerHTML = perf.map(([label, x]) => `<div class="perfCard"><h3>${esc(label)}</h3>
-        <div class="kv"><span>Resolved (sample)</span><b>${esc(x.resolved)}</b>
-        <span>Wins / Losses</span><b>${esc(x.wins)} / ${esc(x.losses)}</b>
-        <span>Win rate</span><b>${esc(x.winRateLabel || 'N/A (0 resolved)')}</b>
-        <span>Net R</span><b>${esc(x.totalR)}R</b>
-        <span>Expectancy</span><b>${x.avgR === null || x.avgR === undefined ? 'N/A' : esc(x.avgR) + 'R'}</b>
-        <span>Active</span><b>${esc(x.active)}</b></div></div>`).join('');
+        ${kvTiles([['Resolved (sample)',esc(x.resolved)],['Wins / Losses',esc(x.wins)+' / '+esc(x.losses)],['Win rate',esc(x.winRateLabel || 'N/A (0 resolved)')],['Net R',esc(x.totalR)+'R'],['Expectancy',x.avgR===null||x.avgR===undefined?'N/A':esc(x.avgR)+'R'],['Active',esc(x.active)]])}</div>`).join('');
     }
   }
 }
@@ -242,35 +252,33 @@ function openMarketDetail(symbol) {
     ${active ? `<div class="activeSignalBox">
       <h3>Active ${esc(active.direction)} paper signal</h3>
       <p class="muted">Still open. The latest scan below is about opening a new signal — it does not close or hide this one.</p>
-      <div class="kv">
-        <span>Signal ID</span><b>${esc(active.id || '-')}</b>
-        <span>Direction</span><b>ACTIVE ${esc(active.direction)}</b>
-        <span>Entry</span><b>${fmtPrice(s.symbol, active.entry)}</b>
-        <span>Initial stop loss</span><b>${fmtPrice(symbol, active.initialStopLoss ?? active.stopLoss)}</b>
-        <span>Current trailing stop</span><b>${fmtPrice(symbol, active.trailingStop)}</b>
-        <span>TP1 / TP2 milestones</span><b>${fmtPrice(symbol, active.takeProfit1)} / ${fmtPrice(symbol, active.takeProfit2)}</b>
-        <span>Reference Price (latest scan)</span><b>${fmtPrice(symbol, active.referencePrice ?? s.referencePrice)}</b>
-        <span>Unrealized R</span><b>${active.unrealizedR === null || active.unrealizedR === undefined ? 'unavailable (not invented)' : fmtR(active.unrealizedR) + ' gross, latest-scan reference'}</b>
-        <span>Created</span><b>${when(active.createdAt)}</b>
-        <span>Last monitored</span><b>${when(active.lastMonitoredAt)}</b>
-        <span>Strategy</span><b>${esc(active.strategyLabel || ('Strategy ' + (active.strategy || 'v2') + ' (frozen)'))}</b>
-        <span>Paper</span><b>${esc(active.paperLabel || 'Experimental paper signal')}</b>
-      </div>
+      ${kvTiles([
+        ['Signal ID', idValue(active.id)], ['Direction', 'ACTIVE '+esc(active.direction)],
+        ['Entry', fmtPrice(s.symbol, active.entry)], ['Initial SL', fmtPrice(symbol, active.initialStopLoss ?? active.stopLoss)],
+        ['Trailing stop', fmtPrice(symbol, active.trailingStop)], ['TP1 / TP2', fmtPrice(symbol, active.takeProfit1)+' / '+fmtPrice(symbol, active.takeProfit2)],
+        ['Reference Price', fmtPrice(symbol, active.referencePrice ?? s.referencePrice)],
+        ['Unrealized R', active.unrealizedR===null||active.unrealizedR===undefined ? 'unavailable' : fmtR(active.unrealizedR)+' gross'],
+        ['Created', fmtWhen(active.createdAt)], ['Last monitored', fmtWhen(active.lastMonitoredAt)],
+        ['Strategy', esc(active.strategyLabel || ('Strategy '+(active.strategy||'v2')+' (frozen)'))],
+        ['Paper', esc(active.paperLabel || 'Experimental paper signal')],
+      ])}
     </div>` : ''}
     <h3>Latest scan (new-signal decision)</h3>
     <p>${badge(decisionLabel(s))}</p>
     <p class="muted"><strong>${esc(s.presentationLabel || '')}</strong> · ${esc(s.watchlistLabel || '')} · Market bias ${esc(s.marketBias || 'neutral')} · ${esc(s.confluence ? s.confluence.label : '')} (indicator count, not a probability of winning) · scan ${esc(ageLabel(s.createdAt))}</p>
     <div class="emptyState">Price chart unavailable: no authorized candle-history endpoint is exposed to the app yet. No chart data is fabricated.</div>
-    <div class="kv">
-      ${approved && !active ? `<span>Entry zone / entry</span><b>${fmtPrice(symbol, s.entry)}</b><span>Stop loss</span><b>${fmtPrice(symbol, s.stopLoss)}</b>
-      <span>TP1 / TP2 milestones</span><b>${fmtPrice(symbol, s.takeProfit1)} / ${fmtPrice(symbol, s.takeProfit2)}</b>
-      <span>Risk-to-reward TP1</span><b>${s.riskReward1 ? esc(s.riskReward1) + 'R' : '-'}</b>`
-      : `<span>Reference Price</span><b>${fmtPrice(symbol, s.referencePrice)}</b><span>Latest scan decision</span><b>${esc(decisionLabel(s))} — no new approved entry, TP or SL from this scan</b>`}
-      <span>ADX</span><b>${fmt1(s.indicators?.adx)}</b><span>RSI</span><b>${fmt1(s.indicators?.rsi)}</b>
-      <span>Support / Resistance</span><b>${fmtPrice(symbol, s.indicators?.support)} / ${fmtPrice(symbol, s.indicators?.resistance)}</b>
-      <span>Research status</span><b>${cat === 'crypto' ? 'Crypto paper focus; Telegram eligible if approved' : cat === 'gold' ? 'Gold app-only paper (licensing); never Telegram' : 'Forex research only; no edge in Phase 4/4b; never Telegram'}</b>
-      <span>Publishing eligibility</span><b>${pub ? esc(pub.label) : 'unknown'}</b>
-    </div>
+    ${kvTiles([
+      ...(approved && !active
+        ? [['Entry', fmtPrice(symbol,s.entry)],['Stop loss', fmtPrice(symbol,s.stopLoss)],
+           ['TP1 / TP2', fmtPrice(symbol,s.takeProfit1)+' / '+fmtPrice(symbol,s.takeProfit2)],
+           ['Risk-to-reward TP1', s.riskReward1 ? esc(s.riskReward1)+'R' : '-']]
+        : [['Reference Price', fmtPrice(symbol,s.referencePrice)],
+           ['Latest scan decision', esc(decisionLabel(s))+' — no new entry/TP/SL', true]]),
+      ['ADX', fmt1(s.indicators?.adx)], ['RSI', fmt1(s.indicators?.rsi)],
+      ['Support / Resistance', fmtPrice(symbol,s.indicators?.support)+' / '+fmtPrice(symbol,s.indicators?.resistance), true],
+      ['Research status', cat==='crypto' ? 'Crypto paper; Telegram if approved' : cat==='gold' ? 'Gold app-only paper; never Telegram' : 'Forex research only; never Telegram', true],
+      ['Publishing', pub ? esc(pub.label) : 'unknown', true],
+    ])}
     ${pub && pub.publishingRestricted ? `<p class="warn">${esc(pub.reason)}</p>` : ''}
     <h3>Strategy requirements (latest scan)</h3><ul class="checks">${filterChecks(s)}</ul>
     <h3>Why this scan decision</h3><ul class="reasons">${(s.reasons || ['No explanation recorded for this scan.']).map(r => `<li>${esc(r)}</li>`).join('')}</ul>
@@ -311,15 +319,14 @@ function openSignalBySymbol(symbol, returnTab) {
     <button type="button" class="secondary backBtn" id="closeDetail">← Back</button>
     <div class="sectionHead"><h2 tabindex="-1" id="detailTitle">${esc(symbol)}</h2></div>
     ${sig ? `<p>${badge(sig.status === 'active' ? `ACTIVE ${sig.direction}` : sig.direction)} <span class="badge notrade">PAPER / UNVALIDATED</span></p>
-    <div class="kv">
-      <span>Signal ID</span><b>${esc(sig.id || '-')}</b>
-      <span>Entry</span><b>${fmtPrice(symbol, sig.entry)}</b>
-      <span>Initial stop loss</span><b>${fmtPrice(symbol, sig.initialStopLoss ?? sig.stopLoss)}</b>
-      <span>Current trailing stop</span><b>${fmtPrice(symbol, sig.trailingStop ?? sig.stopLoss)}</b>
-      <span>TP1 / TP2</span><b>${fmtPrice(symbol, sig.takeProfit1)} / ${fmtPrice(symbol, sig.takeProfit2)}</b>
-      <span>Status / result</span><b>${sig.resultR === null || sig.resultR === undefined ? esc((sig.outcome || sig.status || '').replace(/_/g, ' ')) : fmtR(sig.resultR)}</b>
-      <span>Created</span><b>${sig.createdAt ? esc(new Date(sig.createdAt).toLocaleString()) : 'unavailable'}</b>
-    </div>` : '<p class="muted">No detail recorded for this instrument yet. Open Markets after login for the live scan.</p>'}`;
+    ${kvTiles([
+      ['Signal ID', idValue(sig.id)], ['Entry', fmtPrice(symbol,sig.entry)],
+      ['Initial SL', fmtPrice(symbol,sig.initialStopLoss ?? sig.stopLoss)],
+      ['Trailing stop', fmtPrice(symbol,sig.trailingStop ?? sig.stopLoss)],
+      ['TP1 / TP2', fmtPrice(symbol,sig.takeProfit1)+' / '+fmtPrice(symbol,sig.takeProfit2)],
+      ['Status / result', sig.resultR===null||sig.resultR===undefined ? esc((sig.outcome||sig.status||'').replace(/_/g,' ')) : fmtR(sig.resultR)],
+      ['Created', fmtWhen(sig.createdAt)],
+    ])}` : '<p class="muted">No detail recorded for this instrument yet. Open Markets after login for the live scan.</p>'}`;
   showDetailView();
 }
 function renderApprovedSignals() {
@@ -341,16 +348,20 @@ function renderApprovedSignals() {
     else groups.Completed.push(s);
   });
   const card = s => `<article class="signal signalCard" role="button" tabindex="0" data-open-symbol="${esc(s.symbol)}" aria-label="Open ${esc(s.symbol)} detail"><h3>${esc(s.symbol)} ${badge(s.status === 'active' ? `ACTIVE ${s.direction}` : s.direction)} <span class="badge notrade">EXPERIMENTAL PAPER</span></h3>
-    <div class="kv"><span>Signal ID</span><b>${esc(s.id || '-')}</b><span>Entry</span><b>${fmtPrice(s.symbol, s.entry)}</b>
-    <span>Initial stop loss</span><b>${fmtPrice(s.symbol, s.initialStopLoss ?? s.stopLoss)}</b>
-    <span>Current trailing stop</span><b>${fmtPrice(s.symbol, s.trailingStop ?? s.stopLoss)}</b>
-    <span>TP1 / TP2</span><b>${fmtPrice(s.symbol, s.takeProfit1)} / ${fmtPrice(s.symbol, s.takeProfit2)}</b>
-    ${s.status === 'active' ? `<span>Reference Price (latest scan)</span><b>${fmtPrice(s.symbol, s.referencePrice)}</b>
-    <span>Unrealized R</span><b>${s.unrealizedR === null || s.unrealizedR === undefined ? 'unavailable (not invented)' : fmtR(s.unrealizedR) + ' gross'}</b>
-    <span>Last monitored</span><b>${s.lastMonitoredAt ? esc(new Date(s.lastMonitoredAt).toLocaleString()) : 'unavailable'}</b>
-    <span>Strategy</span><b>${esc(s.strategyLabel || 'Strategy v2 (frozen)')}</b>` : ''}
-    <span>Result</span><b>${s.resultR === null || s.resultR === undefined ? esc((s.outcome || s.status).replace(/_/g, ' ')) : fmtR(s.resultR)}</b>
-    <span>Created</span><b>${esc(new Date(s.createdAt).toLocaleString())}</b></div>
+    ${kvTiles([
+      ['Signal ID', idValue(s.id)], ['Entry', fmtPrice(s.symbol,s.entry)],
+      ['Initial SL', fmtPrice(s.symbol,s.initialStopLoss ?? s.stopLoss)],
+      ['Trailing stop', fmtPrice(s.symbol,s.trailingStop ?? s.stopLoss)],
+      ['TP1 / TP2', fmtPrice(s.symbol,s.takeProfit1)+' / '+fmtPrice(s.symbol,s.takeProfit2)],
+      ...(s.status==='active' ? [
+        ['Reference Price', fmtPrice(s.symbol,s.referencePrice)],
+        ['Unrealized R', s.unrealizedR===null||s.unrealizedR===undefined ? 'unavailable' : fmtR(s.unrealizedR)+' gross'],
+        ['Last monitored', fmtWhen(s.lastMonitoredAt)],
+        ['Strategy', esc(s.strategyLabel || 'Strategy v2 (frozen)')],
+      ] : []),
+      ['Result', s.resultR===null||s.resultR===undefined ? esc((s.outcome||s.status).replace(/_/g,' ')) : fmtR(s.resultR)],
+      ['Created', fmtWhen(s.createdAt)],
+    ])}
     ${s.publishingRestricted ? '<p class="muted">Publishing restricted — app-only paper, not sent to Telegram. That does not hide this active signal.</p>' : ''}</article>`;
   const any = Object.values(groups).some(g => g.length);
   box.innerHTML = (any ? '' : '<div class="emptyState"><strong>No qualifying trading setups at the moment. Market monitoring continues.</strong><br><button type="button" class="secondary" data-goto="markets">Open Market Scanner</button></div>')

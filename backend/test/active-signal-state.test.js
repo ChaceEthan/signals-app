@@ -238,8 +238,8 @@ test('active-signal: frontend shows ACTIVE + latest scan separately, SW bumped',
   assert.match(appJs, /Latest scan:/);
   assert.match(appJs, /Latest scan \(new-signal decision\)/);
   assert.match(appJs, /Publishing restricted — app-only/);
-  assert.match(appJs, /Initial stop loss/);
-  assert.match(appJs, /Current trailing stop/);
+  assert.match(appJs, /Initial SL/);
+  assert.match(appJs, /Trailing stop/);
   assert.match(appJs, /Unrealized R/);
-  assert.match(sw, /signals-app-v11/);
+  assert.match(sw, /signals-app-v12/);
 });

@@ -76,5 +76,34 @@ test('auth: unauthenticated taps go to login and return to the intent', () => {
 });
 
 test('service worker bumped for the new UI', () => {
-  assert.match(sw, /signals-app-v11/);
+  assert.match(sw, /signals-app-v12/);
+});
+
+test('detail is compact 2-column tiles, labels never vertical', () => {
+  assert.doesNotMatch(app, /class="kv"/); // old label/value grid gone everywhere
+  assert.match(app, /const kvTiles =/);
+  assert.match(css, /\.kvTiles\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+  assert.match(css, /\.tileLabel\{[^}]*overflow-wrap:normal;word-break:normal/);
+  assert.doesNotMatch(css, /\.kv span|\.kv b/);
+  // No label selector may use overflow-wrap:anywhere (letter-by-letter bug).
+  for (const line of css.split('\n')) {
+    if (line.includes('overflow-wrap:anywhere')) {
+      assert.doesNotMatch(line, /label|::before|th|span|button/i, line);
+    }
+  }
+  // All active-signal details present as tiles.
+  for (const label of ['Signal ID','Direction','Entry','Initial SL','Trailing stop',
+    'TP1 / TP2','Reference Price','Unrealized R','Created','Last monitored','Strategy','Paper']) {
+    assert.ok(app.includes(`'${label}'`), label);
+  }
+});
+
+test('signal ID is truncated with full ID in title and Copy button', () => {
+  assert.match(app, /const shortId =/);
+  assert.match(app, /v\.slice\(0,8\)\+'…'/);
+  assert.match(app, /title="\$\{esc\(id\)\}"/);
+  assert.match(app, /class="copyId" data-copy=/);
+  assert.match(app, /closest\('\.copyId'\)/);
+  assert.match(app, /e\.stopPropagation\(\)/); // copy inside a card must not open detail
+  assert.doesNotMatch(app, /<span>Signal ID<\/span><b>\$\{esc\((?:active|sig|s)\.id/);
 });
