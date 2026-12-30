@@ -16,7 +16,11 @@ const { createBacktestJobRunner } = require('./backtest-job');
 const { telegramAllowed, telegramAllowlist, paperTradingStatus, statsSplit } = require('./paper-focus');
 const tools = require('./tools');
 const { buildDiagnostics, diagnosticsFunnel, telegramHealth, WINDOWS } = require('./diagnostics');
-const { presentLatest, presentSignal, winRatePresentation } = require('./presentation');
+const { presentSignal, winRatePresentation } = require('./presentation');
+const {
+  overlayLatestWithActiveSignal, sameInstrument, detailedActiveSignal,
+  publishingEligibility, lastMonitoredFromEvents,
+} = require('./active-signal-state');
 
 // Frontend PWA lives in ../frontend relative to the repo root
 // (backend/src -> ../../frontend). FRONTEND_DIR overrides for other layouts.
@@ -96,6 +100,49 @@ function createApp({
       ...publicSignal(signal),
       newsRisk: protection.blocked,
       newsRiskReason: protection.blocked ? protection.reason : null,
+    };
+  }
+
+  // Phase 5 PR A: latest-scan decision, active signal and publishing
+  // eligibility are separate facts. Overlaying here (read path only;
+  // monitoring/scheduler untouched) stops a NO_TRADE scan from hiding
+  // an already-active paper signal such as Gold SELL.
+  function latestWithActiveState() {
+    const active = db.data.signals.filter(s => s.status === 'active');
+    return Object.values(db.data.latest).map(latest => overlayLatestWithActiveSignal(
+      latest, active, {
+        publishingAllowed: telegramAllowed({
+          symbol: latest.symbol, instrument: latest.instrument,
+          assetClass: latest.assetClass,
+        }, env),
+        signalEvents: db.data.signalEvents || [],
+      }));
+  }
+  function activeWithDetail(signal, latestRows) {
+    const row = (latestRows || []).find(r => r.activeSignal
+      && r.activeSignal.id === signal.id)
+      || (latestRows || []).find(r => sameInstrument(r, signal));
+    const eventMonitoredAt = lastMonitoredFromEvents(signal, db.data.signalEvents || []);
+    const detailed = row && row.activeSignal && row.activeSignal.id === signal.id
+      ? row.activeSignal
+      : detailedActiveSignal(signal, {
+        lastMonitoredAt: eventMonitoredAt,
+        lastMonitoredSource: eventMonitoredAt ? 'signal_event_ledger' : null,
+        publishing: publishingEligibility({
+          allowed: telegramAllowed(signal, env),
+          assetClass: signal.assetClass || null,
+        }),
+      });
+    const base = withNewsRisk(signal);
+    return {
+      ...base,
+      ...(detailed || {}),
+      // Keep the news-risk flag computed above; detailed fields add the
+      // entry/initial-SL/trailing/TP/reference/unrealized-R view.
+      newsRisk: base.newsRisk,
+      newsRiskReason: base.newsRiskReason,
+      latestScanDecision: row ? row.scanDecision : null,
+      watchlistClassification: row ? row.watchlistClassification : 'ACTIVE_SIGNAL',
     };
   }
 
@@ -715,9 +762,11 @@ function createApp({
       if (p === '/api/signals' && req.method === 'GET') {
         const user = await sessionUser(req);
         if (!user) return sendJson(res, 401, { error: 'Login required to see live signals. History and stats are public.' });
+        const latestRows = latestWithActiveState();
         return sendJson(res, 200, {
-          latest: Object.values(db.data.latest).map(presentLatest),
-          active: db.data.signals.filter(s => s.status === 'active').map(s => withNewsRisk(s)),
+          latest: latestRows,
+          active: db.data.signals.filter(s => s.status === 'active')
+            .map(s => activeWithDetail(s, latestRows)),
           calendar: calendarStatus(calendarProvider, newsCfg, nowFn()),
           sessions: sessionsAt(nowFn()),
           paperTrading: paperTradingStatus(db.data.signals, { now: nowFn(), env }),
@@ -811,9 +860,15 @@ function createApp({
           return sendJson(res, 200, {
             rows: tools.scannerRows({
               registry, latest: db.data.latest,
+              activeSignals: db.data.signals.filter(s2 => s2.status === 'active'),
+              signalEvents: db.data.signalEvents || [],
+              publishingAllowedFor: inst => telegramAllowed({
+                symbol: displaySymbol(inst), instrument: inst.symbol,
+                assetClass: inst.assetClass,
+              }, env),
               sessions: sessionsAt(nowFn()), now: nowFn(),
             }),
-            note: 'Market observations from the last scheduled scan only — not recommendations. No extra provider budget is spent. NO TRADE / ranging is an honest observation, not a signal.',
+            note: 'Market observations from the last scheduled scan only — not recommendations. No extra provider budget is spent. NO TRADE / ranging is an honest observation, not a signal. An ACTIVE BUY/SELL row is a previously approved paper signal still open; the latest scan decision is shown separately and does not hide it. Publishing-restricted (app-only) is separate from having an active signal.',
           });
         }
         if (p === '/api/tools/preferences' && req.method === 'GET') {

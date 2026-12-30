@@ -38,7 +38,7 @@ async function api(path, opts = {}) {
 }
 
 function badge(dir) {
-  const cls = dir === 'BUY' ? 'buy' : dir === 'SELL' ? 'sell' : 'notrade';
+  const cls = String(dir).includes('BUY') ? 'buy' : String(dir).includes('SELL') ? 'sell' : 'notrade';
   dir = dir.replace(/_/g, ' ');
   return `<span class="badge ${cls}">${esc(dir)}</span>`;
 }
@@ -82,20 +82,41 @@ async function loadHistory() {
 }
 
 function decisionLabel(s) {
-  return (s.status || s.direction || 'NO_TRADE').replace(/_/g, ' ');
+  // Latest-scan decision only (about opening a NEW signal). An active
+  // signal is a separate fact and must not be overwritten by this.
+  return ((s.scanDecision && s.scanDecision.status) || s.scanStatus
+    || s.status || s.direction || 'NO_TRADE').replace(/_/g, ' ');
+}
+const normSym = v => String(v || '').toUpperCase().replace(/\s+/g, '')
+  .replace('BTC/USD', 'BTCUSDT').replace('ETH/USD', 'ETHUSDT')
+  .replace('SOL/USD', 'SOLUSDT').replace('XAUUSD', 'XAU/USD');
+function activeOf(s) {
+  if (s.activeSignal) return s.activeSignal;
+  const keys = [normSym(s.symbol), normSym(s.instrument)];
+  return activeSignals.find(a => keys.includes(normSym(a.symbol))
+    || keys.includes(normSym(a.instrument))) || null;
+}
+function publishingLabel(s) {
+  const pub = s.publishingEligibility
+    || (activeOf(s) && activeOf(s).publishingEligibility);
+  if (!pub) return '';
+  return pub.publishingRestricted
+    ? 'Publishing restricted — app-only paper, not sent to Telegram (separate from signal status)'
+    : pub.telegramAllowed ? 'Telegram eligible (crypto paper)' : '';
 }
 function renderOverview() {
   const bias = { bullish: 0, bearish: 0, neutral: 0 };
   latestMarkets.forEach(s => { bias[s.marketBias || 'neutral'] = (bias[s.marketBias || 'neutral'] || 0) + 1; });
-  const approved = latestMarkets.filter(s => s.approvedSignal).length;
+  const activeCount = Math.max(
+    latestMarkets.filter(s => activeOf(s)).length, activeSignals.length);
   const last = latestMarkets.map(s => s.createdAt).filter(Boolean).sort().pop();
-  const unavailable = latestMarkets.filter(s => s.status === 'DATA_UNAVAILABLE').length;
+  const unavailable = latestMarkets.filter(s => decisionLabel(s) === 'DATA UNAVAILABLE').length;
   $('dataStatus').textContent = unavailable ? unavailable + ' instrument(s) data unavailable' : 'Data OK from latest scan';
   $('marketOverview').innerHTML = [
     ['Last scan', last ? new Date(last).toLocaleString() : 'none yet'],
     ['Monitored', latestMarkets.length + ' instruments'],
     ['Bias bullish / bearish / neutral', bias.bullish + ' / ' + bias.bearish + ' / ' + bias.neutral],
-    ['Approved experimental signals', approved],
+    ['Active paper signals', activeCount],
   ].map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('');
 }
 function renderMarkets() {
@@ -105,12 +126,19 @@ function renderMarkets() {
     && (!marketQuery || String(s.symbol).toLowerCase().includes(marketQuery)));
   $('signals').innerHTML = rows.length ? rows.map(s => {
     const approved = s.approvedSignal === true;
+    const active = activeOf(s);
+    const headline = active ? `ACTIVE ${active.direction}`
+      : approved ? s.direction : decisionLabel(s);
     const price = approved ? s.entry : s.referencePrice;
-    return `<button type="button" class="marketCard" data-symbol="${esc(s.symbol)}" aria-label="Open ${esc(s.symbol)} detail">
-      <span class="mcTop"><strong>${esc(s.symbol)}</strong>${badge(approved ? s.direction : decisionLabel(s))}</span>
-      <span class="mcPrice">${approved ? 'Entry' : 'Reference Price'} <b>${fmt(price)}</b></span>
-      <span class="mcMeta">Bias ${esc(s.marketBias || 'neutral')} · ADX ${esc(s.indicators?.adx ?? '-')} · ${esc(s.confluence ? s.confluence.label : 'Confluence unavailable')}</span>
-      <span class="mcMeta">${esc(s.presentationLabel || (approved ? 'Approved experimental paper signal' : 'Market observation — not an approved signal'))} · ${esc(ageLabel(s.createdAt))}${s.stale ? ' · stale data' : ''}</span>
+    const pub = publishingLabel(s);
+    return `<button type="button" class="marketCard${active ? ' hasActive' : ''}" data-symbol="${esc(s.symbol)}" aria-label="Open ${esc(s.symbol)} detail">
+      <span class="mcTop"><strong>${esc(s.symbol)}</strong>${badge(headline)}</span>
+      ${active ? `<span class="mcPrice">Active entry <b>${fmt(active.entry)}</b> · Initial SL <b>${fmt(active.initialStopLoss ?? active.stopLoss)}</b> · Trailing <b>${fmt(active.trailingStop)}</b></span>
+      <span class="mcMeta">TP1 / TP2 ${fmt(active.takeProfit1)} / ${fmt(active.takeProfit2)} · Reference Price ${fmt(active.referencePrice ?? s.referencePrice)}${active.unrealizedR === null || active.unrealizedR === undefined ? '' : ` · Unrealized ${esc(active.unrealizedR)}R (gross, latest scan)`} · paper</span>`
+      : `<span class="mcPrice">${approved ? 'Entry' : 'Reference Price'} <b>${fmt(price)}</b></span>`}
+      <span class="mcMeta">Latest scan: ${esc(decisionLabel(s))} · Bias ${esc(s.marketBias || 'neutral')} · ADX ${esc(s.indicators?.adx ?? '-')} · ${esc(s.confluence ? s.confluence.label : 'Confluence unavailable')}</span>
+      <span class="mcMeta">${esc(s.watchlistLabel || s.presentationLabel || (approved ? 'Approved experimental paper signal' : 'Market observation — not an approved signal'))} · scan ${esc(ageLabel(s.createdAt))}${s.stale ? ' · stale data' : ''}</span>
+      ${pub ? `<span class="mcMeta">${esc(pub)}</span>` : ''}
     </button>`;
   }).join('') : '<div class="emptyState">No instruments match this filter. <button type="button" class="secondary" id="clearMarketFilter">Clear filter</button></div>';
   document.querySelectorAll('.marketCard').forEach(c => { c.onclick = () => openMarketDetail(c.dataset.symbol); });
@@ -119,16 +147,22 @@ function renderMarkets() {
     document.querySelectorAll('[data-category]').forEach(b => b.classList.toggle('active', b.dataset.category === 'all')); renderMarkets(); };
 }
 function filterChecks(s) {
-  const codes = (s.diagnostics && s.diagnostics.rejectionCodes) || [];
+  const codes = (s.scanDecision && s.scanDecision.rejectionCodes)
+    || (s.diagnostics && s.diagnostics.rejectionCodes) || [];
+  if (Array.isArray(s.checks) && s.checks.length) {
+    return s.checks.map(c => `<li class="${c.passed === true ? 'pass' : c.passed === false ? 'fail' : ''}">${
+      c.passed === true ? 'Passed' : c.passed === false ? 'Failed' : 'Unknown'} — ${esc(c.label)}${c.detail ? ` (${esc(c.detail)})` : ''}</li>`).join('')
+      + (codes.length ? `<li>Rejection codes: ${esc(codes.join(', '))}</li>` : '');
+  }
   const adx = s.indicators?.adx;
   const checks = [
     ['Confluence at least 5/7', Math.abs(s.score ?? 0) >= 5],
     ['ADX at least 30', typeof adx === 'number' && adx >= 30],
     ['H4 trend confirmation', !codes.includes('HTF_TREND_CONFLICT')],
     ['No news blackout', !codes.includes('NEWS_BLACKOUT')],
-    ['Fresh completed candles', !codes.includes('STALE_DATA') && !codes.includes('MISSING_CANDLES') && s.status !== 'DATA_UNAVAILABLE'],
-    ['Market open', s.status !== 'MARKET_CLOSED' && !codes.includes('MARKET_CLOSED')],
-    ['No active/cooldown block', !codes.includes('ACTIVE_SIGNAL_EXISTS') && !codes.includes('RISK_LIMIT_EXCEEDED')],
+    ['Fresh completed candles', !codes.includes('STALE_DATA') && !codes.includes('MISSING_CANDLES') && decisionLabel(s) !== 'DATA UNAVAILABLE'],
+    ['Market open', decisionLabel(s) !== 'MARKET CLOSED' && !codes.includes('MARKET_CLOSED')],
+    ['No active/cooldown block for a NEW signal', !activeOf(s) && !codes.includes('ACTIVE_SIGNAL_EXISTS') && !codes.includes('RISK_LIMIT_EXCEEDED')],
   ];
   return checks.map(([label, ok]) => `<li class="${ok ? 'pass' : 'fail'}">${ok ? 'Passed' : 'Failed'} — ${esc(label)}</li>`).join('')
     + (codes.length ? `<li>Rejection codes: ${esc(codes.join(', '))}</li>` : '');
@@ -137,26 +171,52 @@ function openMarketDetail(symbol) {
   const s = latestMarkets.find(x => x.symbol === symbol);
   if (!s) return;
   const approved = s.approvedSignal === true;
+  const active = activeOf(s);
   const ccys = String(symbol).replace('USDT', '/USD').split('/');
   const news = calendarEvents.filter(e => ccys.includes(e.currency)).slice(0, 3);
   const hist = historySignals.filter(x => x.symbol === symbol).slice(0, 5);
   const cat = categoryOfSymbol(symbol);
+  const pub = s.publishingEligibility
+    || (active && active.publishingEligibility) || null;
+  const when = iso => iso ? esc(new Date(iso).toLocaleString()) : 'unavailable';
   $('marketDetail').innerHTML = `
     <div class="sectionHead"><h2>${esc(symbol)}</h2><button type="button" class="secondary" id="closeDetail">Close</button></div>
-    <p>${badge(approved ? s.direction : decisionLabel(s))} <span class="badge notrade">PAPER / UNVALIDATED</span></p>
-    <p class="muted"><strong>${esc(s.presentationLabel || '')}</strong> · Market bias ${esc(s.marketBias || 'neutral')} · ${esc(s.confluence ? s.confluence.label : '')} (indicator count, not a probability of winning) · scan ${esc(ageLabel(s.createdAt))}</p>
+    <p>${badge(active ? `ACTIVE ${active.direction}` : approved ? s.direction : decisionLabel(s))} <span class="badge notrade">PAPER / UNVALIDATED</span></p>
+    ${active ? `<div class="activeSignalBox">
+      <h3>Active ${esc(active.direction)} paper signal</h3>
+      <p class="muted">Still open. The latest scan below is about opening a new signal — it does not close or hide this one.</p>
+      <div class="kv">
+        <span>Signal ID</span><b>${esc(active.id || '-')}</b>
+        <span>Direction</span><b>ACTIVE ${esc(active.direction)}</b>
+        <span>Entry</span><b>${fmt(active.entry)}</b>
+        <span>Initial stop loss</span><b>${fmt(active.initialStopLoss ?? active.stopLoss)}</b>
+        <span>Current trailing stop</span><b>${fmt(active.trailingStop)}</b>
+        <span>TP1 / TP2 milestones</span><b>${fmt(active.takeProfit1)} / ${fmt(active.takeProfit2)}</b>
+        <span>Reference Price (latest scan)</span><b>${fmt(active.referencePrice ?? s.referencePrice)}</b>
+        <span>Unrealized R</span><b>${active.unrealizedR === null || active.unrealizedR === undefined ? 'unavailable (not invented)' : esc(active.unrealizedR) + 'R gross, latest-scan reference'}</b>
+        <span>Created</span><b>${when(active.createdAt)}</b>
+        <span>Last monitored</span><b>${when(active.lastMonitoredAt)}</b>
+        <span>Strategy</span><b>${esc(active.strategyLabel || ('Strategy ' + (active.strategy || 'v2') + ' (frozen)'))}</b>
+        <span>Paper</span><b>${esc(active.paperLabel || 'Experimental paper signal')}</b>
+      </div>
+    </div>` : ''}
+    <h3>Latest scan (new-signal decision)</h3>
+    <p>${badge(decisionLabel(s))}</p>
+    <p class="muted"><strong>${esc(s.presentationLabel || '')}</strong> · ${esc(s.watchlistLabel || '')} · Market bias ${esc(s.marketBias || 'neutral')} · ${esc(s.confluence ? s.confluence.label : '')} (indicator count, not a probability of winning) · scan ${esc(ageLabel(s.createdAt))}</p>
     <div class="emptyState">Price chart unavailable: no authorized candle-history endpoint is exposed to the app yet. No chart data is fabricated.</div>
     <div class="kv">
-      ${approved ? `<span>Entry zone / entry</span><b>${fmt(s.entry)}</b><span>Stop loss</span><b>${fmt(s.stopLoss)}</b>
+      ${approved && !active ? `<span>Entry zone / entry</span><b>${fmt(s.entry)}</b><span>Stop loss</span><b>${fmt(s.stopLoss)}</b>
       <span>TP1 / TP2 milestones</span><b>${fmt(s.takeProfit1)} / ${fmt(s.takeProfit2)}</b>
       <span>Risk-to-reward TP1</span><b>${s.riskReward1 ? esc(s.riskReward1) + 'R' : '-'}</b>`
-      : `<span>Reference Price</span><b>${fmt(s.referencePrice)}</b><span>Decision</span><b>${esc(decisionLabel(s))} — no approved entry, TP or SL</b>`}
+      : `<span>Reference Price</span><b>${fmt(s.referencePrice)}</b><span>Latest scan decision</span><b>${esc(decisionLabel(s))} — no new approved entry, TP or SL from this scan</b>`}
       <span>ADX</span><b>${esc(s.indicators?.adx ?? '-')}</b><span>RSI</span><b>${esc(s.indicators?.rsi ?? '-')}</b>
       <span>Support / Resistance</span><b>${fmt(s.indicators?.support)} / ${fmt(s.indicators?.resistance)}</b>
       <span>Research status</span><b>${cat === 'crypto' ? 'Crypto paper focus; Telegram eligible if approved' : cat === 'gold' ? 'Gold app-only paper (licensing); never Telegram' : 'Forex research only; no edge in Phase 4/4b; never Telegram'}</b>
+      <span>Publishing eligibility</span><b>${pub ? esc(pub.label) : 'unknown'}</b>
     </div>
-    <h3>Strategy requirements</h3><ul class="checks">${filterChecks(s)}</ul>
-    <h3>Why this decision</h3><ul class="reasons">${(s.reasons || ['No explanation recorded for this scan.']).map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+    ${pub && pub.publishingRestricted ? `<p class="warn">${esc(pub.reason)}</p>` : ''}
+    <h3>Strategy requirements (latest scan)</h3><ul class="checks">${filterChecks(s)}</ul>
+    <h3>Why this scan decision</h3><ul class="reasons">${(s.reasons || ['No explanation recorded for this scan.']).map(r => `<li>${esc(r)}</li>`).join('')}</ul>
     <h3>Relevant scheduled news</h3>${news.length ? news.map(e => `<p class="muted">${esc(e.currency)} ${esc(e.name)} — ${esc(new Date(e.at).toLocaleString())} (${esc(e.impact)}). Schedule only; forecast/actual not shown (licensed).</p>`).join('') : '<p class="muted">No upcoming scheduled events for these currencies in the loaded calendar window.</p>'}
     <h3>Signal history for ${esc(symbol)}</h3>${hist.length ? hist.map(x => `<p class="muted">${esc(x.direction)} · ${esc((x.outcome || x.status).replace(/_/g, ' '))} · ${x.resultR === null || x.resultR === undefined ? 'open' : esc(x.resultR) + 'R'} · ${esc(new Date(x.createdAt).toLocaleString())}</p>`).join('') : '<p class="muted">No approved signals recorded for this instrument yet.</p>'}`;
   $('marketDetail').classList.remove('hidden');
@@ -167,18 +227,32 @@ function renderApprovedSignals() {
   const box = $('signalsApproved');
   if (!box) return;
   const groups = { Active: [], 'Pending entry': [], Completed: [], Expired: [], Invalidated: [] };
-  historySignals.forEach(s => {
+  const merged = historySignals.map(s => {
+    const detailed = activeSignals.find(a => a.id && a.id === s.id);
+    return detailed ? { ...s, ...detailed } : s;
+  });
+  activeSignals.forEach(a => {
+    if (!merged.some(s => s.id && s.id === a.id)) merged.push(a);
+  });
+  merged.forEach(s => {
     const st = String(s.outcome || s.status || '').toLowerCase();
     if (s.status === 'active') groups.Active.push(s);
     else if (st.includes('expir')) groups.Expired.push(s);
     else if (st.includes('invalid')) groups.Invalidated.push(s);
     else groups.Completed.push(s);
   });
-  const card = s => `<article class="signal"><h3>${esc(s.symbol)} ${badge(s.direction)} <span class="badge notrade">EXPERIMENTAL PAPER</span></h3>
+  const card = s => `<article class="signal"><h3>${esc(s.symbol)} ${badge(s.status === 'active' ? `ACTIVE ${s.direction}` : s.direction)} <span class="badge notrade">EXPERIMENTAL PAPER</span></h3>
     <div class="kv"><span>Signal ID</span><b>${esc(s.id || '-')}</b><span>Entry</span><b>${fmt(s.entry)}</b>
-    <span>Stop loss</span><b>${fmt(s.stopLoss)}</b><span>TP1 / TP2</span><b>${fmt(s.takeProfit1)} / ${fmt(s.takeProfit2)}</b>
+    <span>Initial stop loss</span><b>${fmt(s.initialStopLoss ?? s.stopLoss)}</b>
+    <span>Current trailing stop</span><b>${fmt(s.trailingStop ?? s.stopLoss)}</b>
+    <span>TP1 / TP2</span><b>${fmt(s.takeProfit1)} / ${fmt(s.takeProfit2)}</b>
+    ${s.status === 'active' ? `<span>Reference Price (latest scan)</span><b>${fmt(s.referencePrice)}</b>
+    <span>Unrealized R</span><b>${s.unrealizedR === null || s.unrealizedR === undefined ? 'unavailable (not invented)' : esc(s.unrealizedR) + 'R gross'}</b>
+    <span>Last monitored</span><b>${s.lastMonitoredAt ? esc(new Date(s.lastMonitoredAt).toLocaleString()) : 'unavailable'}</b>
+    <span>Strategy</span><b>${esc(s.strategyLabel || 'Strategy v2 (frozen)')}</b>` : ''}
     <span>Result</span><b>${s.resultR === null || s.resultR === undefined ? esc((s.outcome || s.status).replace(/_/g, ' ')) : esc(s.resultR) + 'R'}</b>
-    <span>Created</span><b>${esc(new Date(s.createdAt).toLocaleString())}</b></div></article>`;
+    <span>Created</span><b>${esc(new Date(s.createdAt).toLocaleString())}</b></div>
+    ${s.publishingRestricted ? '<p class="muted">Publishing restricted — app-only paper, not sent to Telegram. That does not hide this active signal.</p>' : ''}</article>`;
   const any = Object.values(groups).some(g => g.length);
   box.innerHTML = (any ? '' : '<div class="emptyState"><strong>No qualifying trading setups at the moment. Market monitoring continues.</strong><br><button type="button" class="secondary" data-goto="markets">Open Market Scanner</button></div>')
     + Object.entries(groups).map(([label, rows]) => `<h3>${esc(label)} (${rows.length})</h3>`
@@ -192,7 +266,7 @@ async function loadSignals() {
   $('signalsSection').classList.remove('hidden');
   $('loginSection').classList.add('hidden');
   $('signalsMeta').textContent = latestMarkets.length
-    ? 'Latest 1h scan per instrument. Tap a card for detail. NO TRADE means conditions are not strong enough — honest, not broken.'
+    ? 'Latest 1h scan per instrument, with any ACTIVE BUY/SELL paper signal shown first. Latest scan NO TRADE only means no new signal — it does not close or hide an active one. Tap a card for detail.'
     : 'No scan has run yet. The scheduler may be asleep on the free tier; data will appear after the next scan.';
   renderMarkets();
   renderApprovedSignals();
@@ -547,8 +621,8 @@ $('scannerBtn').onclick = async () => {
     const r = await api('/api/tools/scanner');
     $('scannerBox').innerHTML = `<div class="tableWrap"><table><thead><tr><th>Instrument</th><th>Observation</th><th>Trend</th><th>Volatility</th><th>Data age</th></tr></thead><tbody>${
       r.rows.map(x => x.available
-        ? `<tr><td>${esc(x.symbol)}<br><small>${esc(x.presentationLabel || x.label)}</small></td><td>${esc((x.status || '').replace(/_/g, ' '))} · ${esc(x.condition)} · bias ${esc(x.marketBias || 'neutral')} · ${esc(x.confluence ? x.confluence.label : '')}</td><td>${esc(x.trend)} · 4h ${esc(x.higherTrend)}</td><td>${esc(x.volatility)} · RSI ${esc(x.rsi ?? '—')}</td><td>${esc(x.dataAgeMinutes ?? '—')} min${x.stale ? ' ⚠️ stale' : ''}</td></tr>`
-        : `<tr><td>${esc(x.symbol)}</td><td colspan="4">${esc(x.condition)}</td></tr>`).join('')
+        ? `<tr><td>${esc(x.symbol)}<br><small>${esc(x.watchlistLabel || x.presentationLabel || x.label)}</small>${x.publishingRestricted ? '<br><small>Publishing restricted — app-only, not Telegram</small>' : ''}</td><td><strong>${esc(x.displayLabel || (x.status || '').replace(/_/g, ' '))}</strong><br><small>Latest scan: ${esc((x.scanStatus || x.status || '').replace(/_/g, ' '))} · ${esc(x.condition)} · bias ${esc(x.marketBias || 'neutral')} · ${esc(x.confluence ? x.confluence.label : '')}</small><br><small>Passed: ${esc((x.passedChecks || []).join(', ') || 'none')} · Failed: ${esc((x.failedChecks || []).join(', ') || 'none')}</small>${x.activeSignal ? `<br><small>Active entry ${fmt(x.activeSignal.entry)} · Initial SL ${fmt(x.activeSignal.initialStopLoss)} · Trailing ${fmt(x.activeSignal.trailingStop)} · TP1/TP2 ${fmt(x.activeSignal.takeProfit1)}/${fmt(x.activeSignal.takeProfit2)}${x.activeSignal.unrealizedR === null || x.activeSignal.unrealizedR === undefined ? '' : ' · Unrealized ' + esc(x.activeSignal.unrealizedR) + 'R'}</small>` : ''}</td><td>${esc(x.trend)} · 4h ${esc(x.higherTrend)}</td><td>${esc(x.volatility)} · RSI ${esc(x.rsi ?? '—')}</td><td>${esc(x.dataAgeMinutes ?? '—')} min${x.stale ? ' ⚠️ stale' : ''}</td></tr>`
+        : `<tr><td>${esc(x.symbol)}</td><td colspan="4">${x.activeSignal ? `<strong>ACTIVE ${esc(x.activeSignal.direction)}</strong> · ` : ''}${esc(x.condition)}${x.publishingRestricted ? ' · Publishing restricted — app-only, not Telegram' : ''}</td></tr>`).join('')
     }</tbody></table></div><p class="muted">${esc(r.note)}</p>`;
   } catch (err) { $('scannerBox').textContent = err.message; }
 };
