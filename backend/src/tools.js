@@ -89,6 +89,90 @@ function positionSize({ balance, riskPct, instrument, entryPrice = null,
   };
 }
 
+
+/* ---------------- Small Account Guard ---------------- */
+/**
+ * For $5/$10/$100 accounts: per active paper signal, is the minimum
+ * tradable size already risking more than the user's cap? If yes: SKIP.
+ * Never promises profit; sizing only limits loss per trade if stop fills.
+ * signals: [{id,symbol,instrument,direction,entry,stopLoss}]
+ * registry resolves contract size/quote. USD account assumed; non-USD
+ * quote needs conversionRate (account ccy per quote unit) or SKIP-unknown.
+ */
+function smallAccountGuard({ balance, riskPct = 1, dailyLossPct = 3,
+  maxOpenRiskPct = 3, signals = [], registry = [], conversionRate = null } = {}) {
+  balance = num(balance); riskPct = num(riskPct);
+  dailyLossPct = num(dailyLossPct); maxOpenRiskPct = num(maxOpenRiskPct);
+  conversionRate = num(conversionRate);
+  if (!(balance > 0)) return { ok: false, errors: ['Balance must be > 0.'] };
+  if (!(riskPct > 0)) return { ok: false, errors: ['Risk % must be > 0.'] };
+  const cappedRiskPct = Math.min(riskPct, 2); // hard max 2%/trade
+  const riskBudget = balance * cappedRiskPct / 100;
+  const rows = (signals || []).map(sig => {
+    const inst = findInstrument(registry, sig.instrument || sig.symbol || '');
+    const entry = num(sig.entry); const sl = num(sig.stopLoss ?? sig.initialStopLoss);
+    const base = { id: sig.id || null, symbol: sig.symbol || sig.instrument || null,
+      direction: sig.direction || null, entry, stopLoss: sl };
+    if (!inst || !(entry > 0) || !(sl > 0) || entry === sl) {
+      return { ...base, verdict: 'SKIP', reason: 'Missing instrument/entry/stop — cannot size safely.' };
+    }
+    const quote = inst.quote || 'USD';
+    let rate = conversionRate;
+    if (rate === null) {
+      if (quote === 'USD' || quote === 'USDT') rate = 1;
+      else return { ...base, verdict: 'SKIP', reason: `Quote is ${quote}: enter conversion rate first — risk is never guessed.` };
+    }
+    const dist = Math.abs(entry - sl);
+    const riskPerLot = dist * (inst.contractSize || 1) * rate;
+    if (inst.assetClass === 'crypto') {
+      // Fractional spot, no leverage: notional must fit balance.
+      let units = riskBudget / (dist * rate);
+      let notional = units * entry * rate;
+      let capped = false;
+      if (notional > balance) { units = balance / (entry * rate); notional = balance; capped = true; }
+      const risk = units * dist * rate;
+      return { ...base, verdict: 'OK', assetClass: 'crypto', suggestedUnits: round(units, 8),
+        notionalUsd: round(notional, 2), riskUsd: round(risk, 2),
+        riskPctOfBalance: round(risk / balance * 100, 2),
+        reason: capped ? 'Fractional spot capped at balance (no leverage); risk below budget.'
+          : 'Fractional spot size fits risk budget (no leverage).' };
+    }
+    const minLot = 0.01;
+    const minLotRisk = riskPerLot * minLot;
+    const rawLots = riskBudget / riskPerLot;
+    const lots = Math.floor(rawLots / minLot) * minLot;
+    if (lots < minLot) {
+      return { ...base, verdict: 'SKIP', assetClass: inst.assetClass,
+        minLot, minLotRiskUsd: round(minLotRisk, 2),
+        minLotRiskPct: round(minLotRisk / balance * 100, 1),
+        reason: `Minimum ${minLot} lot risks $${round(minLotRisk, 2)} (${round(minLotRisk / balance * 100, 1)}% of $${balance}) — over your ${cappedRiskPct}% cap. Skip, use a cent account, or paper only.` };
+    }
+    const risk = lots * riskPerLot;
+    return { ...base, verdict: 'OK', assetClass: inst.assetClass,
+      suggestedLots: round(lots, 2), riskUsd: round(risk, 2),
+      riskPctOfBalance: round(risk / balance * 100, 2),
+      reason: 'Minimum lot fits risk budget; size rounded down.' };
+  });
+  const okRisk = rows.filter(r => r.verdict === 'OK')
+    .reduce((a, r) => a + (r.riskUsd || 0), 0);
+  const guidance = balance <= 10
+    ? 'Balance $10 or less: paper/demo or fractional crypto spot only. Forex/gold minimum lots can wipe the account in one trade.'
+    : balance <= 100
+      ? 'Small balance: cent account or fractional crypto spot; forex/gold only when minimum-lot risk fits the cap.'
+      : 'Keep risk per trade at or below the cap; size down, never up, after losses.';
+  return {
+    ok: true, balance, riskPct: cappedRiskPct,
+    riskPctCapped: riskPct > 2, riskBudgetUsd: round(riskBudget, 2),
+    dailyLossStopUsd: round(balance * Math.min(dailyLossPct || 3, 5) / 100, 2),
+    maxOpenRiskUsd: round(balance * Math.min(maxOpenRiskPct || 3, 6) / 100, 2),
+    openRiskIfAllOkUsd: round(okRisk, 2),
+    openRiskWarning: okRisk > balance * Math.min(maxOpenRiskPct || 3, 6) / 100
+      ? 'Taking every OK signal together exceeds max open risk — pick fewer.' : null,
+    guidance, rows,
+    note: 'No profit guarantee. Signals are paper/unvalidated with no proven edge. Sizing limits loss only if the stop fills near its price; gaps/slippage/fees can lose more. SKIP means the account is too small for that signal, not that the signal is bad.',
+  };
+}
+
 /* ---------------- Trading journal ---------------- */
 const JOURNAL_FIELDS = ['instrument', 'direction', 'entryPrice', 'exitPrice',
   'stopLoss', 'size', 'sizeUnit', 'contractSize', 'costs', 'openedAt',
@@ -473,7 +557,7 @@ function researchLab({ hypotheses = [], paperTrading = null, stats = null } = {}
 }
 
 module.exports = {
-  positionSize, validateJournalTrade, journalTradeResult, journalStats,
+  positionSize, smallAccountGuard, validateJournalTrade, journalTradeResult, journalStats,
   parseCsv, journalToCsv, journalFromCsv, JOURNAL_CSV_COLUMNS, JOURNAL_FIELDS,
   portfolioRisk, scannerRows, explainEvent, researchLab,
 };

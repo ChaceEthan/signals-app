@@ -151,6 +151,22 @@
     </form>
   </section>
 <section class="card">
+    <h2>Small Account Guard ($5 / $10 / $100)</h2>
+    <p class="muted">Checks every active paper signal against your balance. If the minimum lot already risks more than your cap, it says <strong>SKIP</strong> — the account is too small for that signal. <strong>No profit guarantee:</strong> signals are paper/unvalidated; sizing only limits loss if the stop fills.</p>
+    <form id="guardForm">
+      <div class="row">
+        <button type="button" class="secondary" data-guard-balance="5">$5</button>
+        <button type="button" class="secondary" data-guard-balance="10">$10</button>
+        <button type="button" class="secondary" data-guard-balance="100">$100</button>
+        <input id="gBalance" type="number" step="any" min="0" placeholder="Balance USD" value="100" required aria-label="Balance USD">
+        <input id="gRisk" type="number" step="any" min="0" max="2" placeholder="Risk % (max 2)" value="1" required aria-label="Risk percent max 2">
+      </div>
+      <button type="submit">Check active signals</button>
+      <p id="guardMsg" class="msg"></p>
+      <div id="guardResult" class="muted">Login, then check.</div>
+    </form>
+  </section>
+<section class="card">
     <h2>Portfolio risk dashboard</h2>
     <p class="muted">From your open journal trades + active app paper signals. Analytics, not a recommendation. Shared currency legs = correlated, not independent bets.</p>
     <div class="row"><input id="riskPct" type="number" step="any" value="1" title="Assumed risk % per trade">

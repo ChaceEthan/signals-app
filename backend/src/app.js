@@ -1099,6 +1099,15 @@ function createApp({
         const result = tools.positionSize({ ...body, instrument });
         return sendJson(res, result.ok ? 200 : 400, result);
       }
+      if (p === '/api/tools/small-account-guard' && req.method === 'POST') {
+        const user = await sessionUser(req);
+        if (!user) return sendJson(res, 401, { error: 'Login required for personal tools.' });
+        const body = await readBody(req).catch(() => null);
+        if (!body) return sendJson(res, 400, { error: 'Invalid JSON body.' });
+        const result = tools.smallAccountGuard({ ...body,
+          signals: db.data.signals.filter(x => x.status === 'active'), registry });
+        return sendJson(res, result.ok ? 200 : 400, result);
+      }
       if (p === '/api/tools/research' && req.method === 'GET') {
         let hypotheses = [];
         try {
