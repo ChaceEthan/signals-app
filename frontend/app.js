@@ -753,3 +753,51 @@ document.querySelectorAll('.tabBtn').forEach(btn => btn.addEventListener('click'
 const initialTab = (location.hash || '').replace('#', '');
 if (['markets', 'signals', 'journal', 'calendar', 'more'].includes(initialTab)) showTab(initialTab);
 else if (initialTab === 'tools') showTab('more');
+
+// --- Competitor-gap insights: daily summary, weekly outlook, education,
+// Free vs Premium (coming soon / validation; no payments) ---
+document.querySelectorAll('[data-goto]').forEach(btn => btn.addEventListener('click', () => {
+  showTab('more');
+  const el = $(btn.dataset.goto);
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}));
+function insightRow(r) {
+  return `<li><strong>${esc(r.symbol)}</strong> — ${esc(r.bias)}, ${esc(r.confluence || '')}`
+    + `${r.adx !== null && r.adx !== undefined ? `, ADX ${esc(r.adx)}` : ''} · ${esc(r.state)}`
+    + `${r.entry ? ` · Entry ${esc(r.entry)} · SL ${esc(r.stopLoss)} · TP1 ${esc(r.takeProfit1)} / TP2 ${esc(r.takeProfit2)}` : ''}</li>`;
+}
+async function loadInsights() {
+  try {
+    const res = await fetch('/api/insights');
+    const d = await res.json();
+    const ds = d.dailySummary, wo = d.weeklyOutlook, pr = d.premium;
+    $('dailySummaryBox').innerHTML =
+      `<p>${esc(ds.source)}</p>`
+      + `<p>Bias: <strong>${ds.biasCounts.bullish || 0} bullish · ${ds.biasCounts.bearish || 0} bearish · ${ds.biasCounts.neutral || 0} neutral</strong> (${ds.instrumentsScanned} scanned)</p>`
+      + (ds.activeSignals.length
+        ? `<p><strong>Active paper signals</strong></p><ul>${ds.activeSignals.map(s => `<li><strong>${esc(s.symbol)} ${esc(s.direction)}</strong> Entry ${esc(s.entry)} · SL ${esc(s.stopLoss)} · TP1 ${esc(s.takeProfit1)} / TP2 ${esc(s.takeProfit2)}</li>`).join('')}</ul>`
+        : '<p>No active paper signals right now.</p>')
+      + (ds.watching.length ? `<p><strong>Watching</strong></p><ul>${ds.watching.map(insightRow).join('')}</ul>` : '')
+      + (ds.resolvedToday.length ? `<p><strong>Resolved today</strong>: ${ds.resolvedToday.map(s => `${esc(s.symbol)} ${esc(s.resultR)}R`).join(', ')}</p>` : '')
+      + (ds.upcomingEvents.length ? `<p><strong>Upcoming events</strong></p><ul>${ds.upcomingEvents.map(e => `<li>${esc(e.name)} (${esc(e.currency || '')}) — ${esc(new Date(e.time).toLocaleString())}</li>`).join('')}</ul>` : '')
+      + `<p class="muted">${esc(ds.disclaimer)}</p>`;
+    $('weeklyOutlookBox').innerHTML =
+      `<p>${esc(wo.note)}</p>`
+      + (wo.watchlist.length ? `<p><strong>Watchlist</strong></p><ul>${wo.watchlist.map(insightRow).join('')}</ul>` : '<p>Watchlist empty — no qualifying setup.</p>')
+      + `<p>Bullish: ${wo.bullish.map(r => esc(r.symbol)).join(', ') || 'none'}<br>Bearish: ${wo.bearish.map(r => esc(r.symbol)).join(', ') || 'none'}</p>`
+      + (wo.eventsThisWeek.length ? `<p><strong>Events this week</strong></p><ul>${wo.eventsThisWeek.map(e => `<li>${esc(e.name)} (${esc(e.currency || '')}) — ${esc(new Date(e.time).toLocaleString())}</li>`).join('')}</ul>` : '')
+      + `<p class="muted">${esc(wo.disclaimer)}</p>`;
+    $('educationBox').innerHTML = d.education.map(l =>
+      `<details><summary><strong>${esc(l.title)}</strong></summary><p>${esc(l.body)}</p></details>`).join('');
+    $('premiumBox').innerHTML =
+      `<p><strong>Premium: coming soon / validation.</strong> Indicative $${esc(pr.indicativePriceUsdPerMonth)}/month placeholder — ${esc(pr.priceNote)}</p>`
+      + `<div class="tableWrap"><table><thead><tr><th>Feature</th><th>Free</th><th>Premium</th></tr></thead><tbody>`
+      + pr.features.map(f => `<tr><td>${esc(f.feature)}</td><td>${esc(f.free)}</td><td>${esc(f.premium)}</td></tr>`).join('')
+      + `</tbody></table></div><p class="muted">${esc(pr.stockSignals.note)}</p><p class="muted">${esc(pr.disclaimer)}</p>`;
+  } catch (e) {
+    for (const id of ['dailySummaryBox', 'weeklyOutlookBox', 'educationBox', 'premiumBox']) {
+      const el = $(id); if (el) el.textContent = 'Insights unavailable right now — try again shortly.';
+    }
+  }
+}
+loadInsights();
