@@ -52,6 +52,18 @@ function formatResolution(sig) {
   return `🧪 <b>PAPER / UNVALIDATED</b>\n<b>${esc(sig.symbol)} ${esc(sig.direction)} — ${label}</b>\nEntry ${fmt(sig.entry)} → closed ${fmt(sig.resolvedPrice)} (${esc(sig.resultR)}R)${cost}${milestones ? `\n${milestones}.` : ''}\nResult recorded in public history (wins and losses).`;
 }
 
+/**
+ * TP milestone update (Phase 5 PR B): TP1/TP2 are reference milestones,
+ * not exits — the trailing stop still governs the close. Enqueued through
+ * the same deduped outbox (kind tp1/tp2, one per signal); the crypto-only
+ * allowlist suppresses gold/majors exactly like signal/resolution kinds.
+ */
+function formatMilestone(sig, kind) {
+  const level = kind === 'tp2' ? sig.takeProfit2 : sig.takeProfit1;
+  const label = kind === 'tp2' ? 'TP2' : 'TP1';
+  return `🧪 <b>PAPER / UNVALIDATED</b>\n<b>${esc(sig.symbol)} ${esc(sig.direction)} — ${label} reached</b> (${fmt(level)})\nEntry ${fmt(sig.entry)} · trailing stop now ${fmt(sig.trailingStop)}. Milestone only, not an exit; the trailing stop governs the close. Result will be recorded in public history (wins and losses).`;
+}
+
 async function sendTelegram(text, { token = process.env.TELEGRAM_BOT_TOKEN, chatId = process.env.TELEGRAM_CHAT_ID, fetchImpl = fetch } = {}) {
   token = typeof token === 'string' ? token.trim() : token;
   chatId = typeof chatId === 'string' ? chatId.trim() : chatId;
@@ -78,4 +90,4 @@ async function sendTelegram(text, { token = process.env.TELEGRAM_BOT_TOKEN, chat
   return { sent: true };
 }
 
-module.exports = { formatSignal, formatResolution, sendTelegram };
+module.exports = { formatSignal, formatResolution, formatMilestone, sendTelegram };

@@ -103,6 +103,17 @@ function evaluateResolution(signal, candles = [], opts = {}) {
 
   const sorted = [...(candles || [])]
     .filter(c => c && Number.isFinite(c.closeTime) && c.closeTime <= now)
+    // Phase 5 PR B: a candle that STARTED before the last processed close
+    // was already partially evaluated at a lower timeframe (crypto 5m
+    // monitor inside the H1 candle). Re-evaluating the whole H1 range
+    // would apply same-candle stop-first to a sequence the 5m candles
+    // already ordered, and could close on an adverse extreme that
+    // chronologically preceded a trailing-stop ratchet. Skip it: the
+    // remainder of that hour is covered by the 5m monitor / sampled
+    // price, and the next full candle is processed normally.
+    .filter(c => state.lastResolutionCandleCloseTime === null
+      || !Number.isFinite(c.openTime)
+      || c.openTime >= state.lastResolutionCandleCloseTime)
     .filter(c => state.lastResolutionCandleCloseTime === null
       || c.closeTime > state.lastResolutionCandleCloseTime)
     // Never resolve on the source candle itself: entry is its close.

@@ -375,6 +375,14 @@ function createPostgresStore({
         'SELECT * FROM scheduler_heartbeats ORDER BY at DESC LIMIT $1', [limit]);
       return result.rows.map(heartbeatFromRow);
     },
+    async onListSchedulerHeartbeatsSince(sinceMs, limit = 20000) {
+      const p = await loadPool();
+      const result = await p.query(
+        `SELECT * FROM scheduler_heartbeats WHERE at >= $1
+         ORDER BY at ASC LIMIT $2`,
+        [new Date(sinceMs).toISOString(), limit]);
+      return result.rows.map(heartbeatFromRow);
+    },
     async onEnqueueTelegram(entry) {
       const p = await loadPool();
       const result = await p.query(
