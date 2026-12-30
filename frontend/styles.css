@@ -44,8 +44,8 @@ button:disabled{opacity:.5;cursor:wait}
 .reasonsBox summary{cursor:pointer;color:#7dd3fc;font-weight:600;padding:8px 0}
 .reasons{color:#cbd5e1;font-size:14px;padding-left:18px;line-height:1.55}
 .tableWrap{overflow-x:auto;-webkit-overflow-scrolling:touch;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius)}
-table{width:100%;border-collapse:collapse;min-width:720px}
-th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--border);font-size:14px;white-space:nowrap}
+table{width:100%;border-collapse:collapse}
+th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--border);font-size:14px}
 th{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
 .win{color:#86efac}.loss{color:#fca5a5}
 footer{text-align:center;color:#64748b;padding:20px 16px 8px;font-size:13px}
@@ -113,3 +113,63 @@ html,body{overflow-x:hidden}
 .marketCard.hasActive{border-color:#a16207;box-shadow:0 0 0 1px rgba(245,158,11,.35),0 8px 24px rgba(0,0,0,.25)}
 .activeSignalBox{border:1px solid #a16207;background:rgba(245,158,11,.07);border-radius:12px;padding:12px;margin:12px 0}
 .activeSignalBox h3{margin:0 0 6px}
+
+/* Mobile overflow fix: wide tables/content must never widen the page.
+   Root cause was grid/flex children with min-width:auto plus a
+   wide tables, pushing every card past the right edge. */
+html,body{max-width:100%;overflow-x:clip}
+main,.tabPanel,section,.card,.signal,.tableWrap,#backtest4bTable{min-width:0;max-width:100%}
+.tabPanel{grid-template-columns:minmax(0,1fr)}
+.grid{grid-template-columns:minmax(0,1fr)}
+.stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+.overviewGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.perfGrid{grid-template-columns:minmax(0,1fr)}
+p,li,td,th,.muted,.mcMeta,.mcPrice,.warn,.kv b,.kv span,summary,small{overflow-wrap:anywhere;word-break:break-word}
+ul{padding-left:20px;margin:8px 0}
+input,select,textarea,button,img,svg,pre{max-width:100%}
+input,select,textarea{min-width:0}
+.row>*{min-width:0}
+.top{flex-wrap:wrap}
+.brand{flex:1 1 auto}
+#authArea{margin-left:auto;flex-shrink:0}
+.kv{grid-template-columns:minmax(0,1fr) minmax(0,auto)}
+.kv b{min-width:0}
+.tableWrap{overflow-x:auto}
+table{min-width:0}
+th,td{white-space:normal}
+#backtest4bTable{overflow-x:auto}
+.marketCard span{display:block;min-width:0}
+.marketCard,.signalCard,.historyRow{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.signalCard{text-align:left;width:100%}
+.signalCard:hover,.marketCard:hover{border-color:#475569}
+.signalCard:active,.marketCard:active{transform:translateY(1px)}
+.linkBtn{background:none;color:var(--text);text-align:left;padding:8px 4px;min-height:44px;width:100%;font-weight:400;line-height:1.5}
+.linkBtn:hover{color:#7dd3fc}
+.backBtn{margin-bottom:12px}
+#panel-markets.detail-open>*:not(#marketDetail){display:none}
+details{margin:8px 0}
+details summary{cursor:pointer;padding:10px 0;min-height:44px}
+.filterBar input{min-width:0}
+.overviewGrid button{min-width:0;overflow-wrap:anywhere}
+@media(min-width:760px){
+  .grid{grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr))}
+  .stats{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .overviewGrid{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .perfGrid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:700px){
+  /* Tables become stacked label:value cards — no horizontal scroll,
+     nothing clipped (premium, history, calendar, journal, scanner,
+     guard, diagnostics all share this). */
+  .tableWrap{overflow-x:visible;border:0;background:transparent}
+  table,thead,tbody,tr,td{display:block;width:100%}
+  thead{display:none}
+  tbody tr{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:8px 12px;margin-bottom:10px}
+  td{border-bottom:0;padding:6px 0;display:block;text-align:left}
+  td::before{content:attr(data-label);display:block;color:var(--muted);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px}
+  td:not([data-label])::before,td[data-label=""]::before{content:none}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kv{grid-template-columns:minmax(0,1fr) minmax(0,auto);padding:10px}
+  .card,.signal{padding:14px}
+  .hero h1{font-size:22px}
+}

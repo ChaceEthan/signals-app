@@ -10,7 +10,7 @@ function esc(s) {
 }
 function fmt(n) {
   if (n === null || n === undefined) return '-';
-  return Number(n).toLocaleString('en-US', { maximumFractionDigits: 6 });
+  return Number(n).toLocaleString('en-US', { maximumFractionDigits: 5 });
 }
 
 function formatSignal(sig) {

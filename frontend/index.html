@@ -117,7 +117,7 @@
       <div class="row">
         <button type="submit" id="journalSaveBtn">Add trade</button>
         <button type="button" class="secondary" id="journalCancelEdit" style="display:none">Cancel edit</button>
-        <a href="/api/journal/export.csv"><button type="button" class="secondary">Export CSV</button></a>
+        <button type="button" class="secondary" id="exportCsvBtn">Export CSV</button>
         <label class="secondary" style="padding:12px;border-radius:10px;background:#1e293b;cursor:pointer">Import CSV<input id="journalImport" type="file" accept=".csv,text/csv" style="display:none"></label>
       </div>
       <p id="journalMsg" class="msg"></p>
@@ -177,7 +177,7 @@
       <div id="calcResult" class="muted"></div>
     </form>
   </section>
-<section class="card">
+<section class="card" id="guardSection">
     <h2>Small Account Guard ($5 / $10 / $100)</h2>
     <p class="muted">Checks every active paper signal against your balance. If the minimum lot already risks more than your cap, it says <strong>SKIP</strong> — the account is too small for that signal. <strong>No profit guarantee:</strong> signals are paper/unvalidated; sizing only limits loss if the stop fills.</p>
     <form id="guardForm">
@@ -193,14 +193,14 @@
       <div id="guardResult" class="muted">Login, then check.</div>
     </form>
   </section>
-<section class="card">
+<section class="card" id="riskSection">
     <h2>Portfolio risk dashboard</h2>
     <p class="muted">From your open journal trades + active app paper signals. Analytics, not a recommendation. Shared currency legs = correlated, not independent bets.</p>
     <div class="row"><input id="riskPct" type="number" step="any" value="1" title="Assumed risk % per trade">
     <button type="button" id="riskBtn">Load risk</button></div>
     <div id="riskBox" class="muted">Login, then load.</div>
   </section>
-<section class="card">
+<section class="card" id="scannerSection">
     <h2>Market scanner</h2>
     <p class="muted">Observations from the last scheduled scan only — <strong>not recommendations</strong>. Scanner spends no extra provider budget.</p>
     <button type="button" id="scannerBtn">Load scanner</button>
