@@ -2,7 +2,60 @@
 const $ = id => document.getElementById(id);
 let calendarEvents = [];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmt = n => n === null || n === undefined ? '-' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 6 });
+const fmt = n => n === null || n === undefined || !Number.isFinite(Number(n)) ? '-' : Number(n).toLocaleString('en-US', { maximumFractionDigits: 5 });
+// Price display follows the instrument registry precision (forex 5,
+// JPY pairs 3, gold 2, silver 3); crypto quoted in USD shows 2 decimals
+// at normal magnitudes. Raw floats like 1.067884139999 must never render.
+function fmtPrice(symbol, n) {
+  if (n === null || n === undefined || !Number.isFinite(Number(n))) return '-';
+  const sym = String(symbol || '').toUpperCase();
+  const v = Number(n);
+  let digits;
+  if (sym.includes('JPY')) digits = 3;
+  else if (sym.includes('XAU')) digits = 2;
+  else if (sym.includes('XAG')) digits = 3;
+  else if (sym.endsWith('USDT') || /^(BTC|ETH|SOL)/.test(sym)) digits = Math.abs(v) >= 1 ? 2 : 6;
+  else if (sym.includes('/')) digits = 5;
+  else digits = Math.abs(v) >= 100 ? 2 : Math.abs(v) >= 1 ? 4 : 6;
+  return v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+const fmtR = n => n === null || n === undefined || !Number.isFinite(Number(n)) ? '-' : Number(n).toFixed(3) + 'R';
+const fmt1 = n => n === null || n === undefined || !Number.isFinite(Number(n)) ? '-' : Number(n).toFixed(1);
+let currentUser = null;
+let pendingIntent = null;
+let detailReturnTab = 'markets';
+function currentTab() {
+  const b = document.querySelector('.tabBtn.active');
+  return b ? b.dataset.tab : 'markets';
+}
+// Unauthenticated tap on an auth-required control: go to login first,
+// remember where the user wanted to be, and return there after login.
+function requireAuth(intent) {
+  if (currentUser) return true;
+  pendingIntent = intent || { tab: currentTab() };
+  showTab('markets');
+  const login = $('loginSection');
+  if (login) {
+    login.classList.remove('hidden');
+    login.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  const msg = $('authMsg');
+  if (msg) { msg.style.color = ''; msg.textContent = 'Login first — after login we take you straight back to what you tapped.'; }
+  const email = $('email');
+  if (email) setTimeout(() => email.focus({ preventScroll: true }), 350);
+  return false;
+}
+function runPendingIntent() {
+  if (!pendingIntent || !currentUser) return;
+  const intent = pendingIntent;
+  pendingIntent = null;
+  if (intent.symbol) { openSignalBySymbol(intent.symbol, intent.tab || 'markets'); return; }
+  showTab(intent.tab || 'markets');
+  if (intent.section) {
+    const el = $(intent.section);
+    if (el) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  }
+}
 let latestMarkets = [];
 let historySignals = [];
 let activeSignals = [];
@@ -29,6 +82,10 @@ async function api(path, opts = {}) {
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/api/auth') && path !== '/api/me') {
+      currentUser = null;
+      requireAuth({ tab: currentTab() });
+    }
     const err = new Error(data.error || ('HTTP ' + res.status));
     err.code = data.code || null;
     err.status = res.status;
@@ -72,11 +129,11 @@ async function loadHistory() {
   const { signals } = await api('/api/history');
   historySignals = signals;
   renderApprovedSignals();
-  $('history').innerHTML = signals.length ? signals.map(s => `<tr>
-    <td>${esc(s.symbol)}</td><td>${badge(s.direction)}</td><td>${fmt(s.entry)}</td>
-    <td>${fmt(s.takeProfit1)}</td><td>${fmt(s.trailingStop ?? s.stopLoss)}</td>
+  $('history').innerHTML = signals.length ? signals.map(s => `<tr class="historyRow" data-open-symbol="${esc(s.symbol)}" title="Tap for detail">
+    <td>${esc(s.symbol)}</td><td>${badge(s.direction)}</td><td>${fmtPrice(s.symbol, s.entry)}</td>
+    <td>${fmtPrice(s.symbol, s.takeProfit1)}</td><td>${fmtPrice(s.symbol, s.trailingStop ?? s.stopLoss)}</td>
     <td class="${s.resultR > 0 ? 'win' : s.resultR < 0 ? 'loss' : ''}">${esc((s.outcome || s.status).replace(/_/g, ' '))}${s.newsRisk ? ' ⚠️ news risk' : ''}</td>
-    <td>${s.resultR === undefined || s.resultR === null ? '-' : esc(s.resultR) + 'R'}</td>
+    <td>${s.resultR === undefined || s.resultR === null ? '-' : fmtR(s.resultR)}</td>
     <td>${esc(new Date(s.createdAt).toLocaleString())}</td></tr>`).join('')
     : '<tr><td colspan="8" class="muted">No signals yet. The first scan will appear here — wins and losses.</td></tr>';
 }
@@ -131,17 +188,16 @@ function renderMarkets() {
       : approved ? s.direction : decisionLabel(s);
     const price = approved ? s.entry : s.referencePrice;
     const pub = publishingLabel(s);
-    return `<button type="button" class="marketCard${active ? ' hasActive' : ''}" data-symbol="${esc(s.symbol)}" aria-label="Open ${esc(s.symbol)} detail">
+    return `<button type="button" class="marketCard${active ? ' hasActive' : ''}" data-open-symbol="${esc(s.symbol)}" aria-label="Open ${esc(s.symbol)} detail">
       <span class="mcTop"><strong>${esc(s.symbol)}</strong>${badge(headline)}</span>
-      ${active ? `<span class="mcPrice">Active entry <b>${fmt(active.entry)}</b> · Initial SL <b>${fmt(active.initialStopLoss ?? active.stopLoss)}</b> · Trailing <b>${fmt(active.trailingStop)}</b></span>
-      <span class="mcMeta">TP1 / TP2 ${fmt(active.takeProfit1)} / ${fmt(active.takeProfit2)} · Reference Price ${fmt(active.referencePrice ?? s.referencePrice)}${active.unrealizedR === null || active.unrealizedR === undefined ? '' : ` · Unrealized ${esc(active.unrealizedR)}R (gross, latest scan)`} · paper</span>`
-      : `<span class="mcPrice">${approved ? 'Entry' : 'Reference Price'} <b>${fmt(price)}</b></span>`}
-      <span class="mcMeta">Latest scan: ${esc(decisionLabel(s))} · Bias ${esc(s.marketBias || 'neutral')} · ADX ${esc(s.indicators?.adx ?? '-')} · ${esc(s.confluence ? s.confluence.label : 'Confluence unavailable')}</span>
+      ${active ? `<span class="mcPrice">Active entry <b>${fmtPrice(s.symbol, active.entry)}</b> · Initial SL <b>${fmtPrice(s.symbol, active.initialStopLoss ?? active.stopLoss)}</b> · Trailing <b>${fmtPrice(s.symbol, active.trailingStop)}</b></span>
+      <span class="mcMeta">TP1 / TP2 ${fmtPrice(s.symbol, active.takeProfit1)} / ${fmtPrice(s.symbol, active.takeProfit2)} · Reference Price ${fmtPrice(s.symbol, active.referencePrice ?? s.referencePrice)}${active.unrealizedR === null || active.unrealizedR === undefined ? '' : ` · Unrealized ${fmtR(active.unrealizedR)} (gross, latest scan)`} · paper</span>`
+      : `<span class="mcPrice">${approved ? 'Entry' : 'Reference Price'} <b>${fmtPrice(s.symbol, price)}</b></span>`}
+      <span class="mcMeta">Latest scan: ${esc(decisionLabel(s))} · Bias ${esc(s.marketBias || 'neutral')} · ADX ${fmt1(s.indicators?.adx)} · ${esc(s.confluence ? s.confluence.label : 'Confluence unavailable')}</span>
       <span class="mcMeta">${esc(s.watchlistLabel || s.presentationLabel || (approved ? 'Approved experimental paper signal' : 'Market observation — not an approved signal'))} · scan ${esc(ageLabel(s.createdAt))}${s.stale ? ' · stale data' : ''}</span>
       ${pub ? `<span class="mcMeta">${esc(pub)}</span>` : ''}
     </button>`;
   }).join('') : '<div class="emptyState">No instruments match this filter. <button type="button" class="secondary" id="clearMarketFilter">Clear filter</button></div>';
-  document.querySelectorAll('.marketCard').forEach(c => { c.onclick = () => openMarketDetail(c.dataset.symbol); });
   const clear = $('clearMarketFilter');
   if (clear) clear.onclick = () => { marketCategory = 'all'; marketQuery = ''; $('marketSearch').value = '';
     document.querySelectorAll('[data-category]').forEach(b => b.classList.toggle('active', b.dataset.category === 'all')); renderMarkets(); };
@@ -180,7 +236,8 @@ function openMarketDetail(symbol) {
     || (active && active.publishingEligibility) || null;
   const when = iso => iso ? esc(new Date(iso).toLocaleString()) : 'unavailable';
   $('marketDetail').innerHTML = `
-    <div class="sectionHead"><h2>${esc(symbol)}</h2><button type="button" class="secondary" id="closeDetail">Close</button></div>
+    <button type="button" class="secondary backBtn" id="closeDetail">← Back</button>
+    <div class="sectionHead"><h2 tabindex="-1" id="detailTitle">${esc(symbol)}</h2></div>
     <p>${badge(active ? `ACTIVE ${active.direction}` : approved ? s.direction : decisionLabel(s))} <span class="badge notrade">PAPER / UNVALIDATED</span></p>
     ${active ? `<div class="activeSignalBox">
       <h3>Active ${esc(active.direction)} paper signal</h3>
@@ -188,12 +245,12 @@ function openMarketDetail(symbol) {
       <div class="kv">
         <span>Signal ID</span><b>${esc(active.id || '-')}</b>
         <span>Direction</span><b>ACTIVE ${esc(active.direction)}</b>
-        <span>Entry</span><b>${fmt(active.entry)}</b>
-        <span>Initial stop loss</span><b>${fmt(active.initialStopLoss ?? active.stopLoss)}</b>
-        <span>Current trailing stop</span><b>${fmt(active.trailingStop)}</b>
-        <span>TP1 / TP2 milestones</span><b>${fmt(active.takeProfit1)} / ${fmt(active.takeProfit2)}</b>
-        <span>Reference Price (latest scan)</span><b>${fmt(active.referencePrice ?? s.referencePrice)}</b>
-        <span>Unrealized R</span><b>${active.unrealizedR === null || active.unrealizedR === undefined ? 'unavailable (not invented)' : esc(active.unrealizedR) + 'R gross, latest-scan reference'}</b>
+        <span>Entry</span><b>${fmtPrice(s.symbol, active.entry)}</b>
+        <span>Initial stop loss</span><b>${fmtPrice(symbol, active.initialStopLoss ?? active.stopLoss)}</b>
+        <span>Current trailing stop</span><b>${fmtPrice(symbol, active.trailingStop)}</b>
+        <span>TP1 / TP2 milestones</span><b>${fmtPrice(symbol, active.takeProfit1)} / ${fmtPrice(symbol, active.takeProfit2)}</b>
+        <span>Reference Price (latest scan)</span><b>${fmtPrice(symbol, active.referencePrice ?? s.referencePrice)}</b>
+        <span>Unrealized R</span><b>${active.unrealizedR === null || active.unrealizedR === undefined ? 'unavailable (not invented)' : fmtR(active.unrealizedR) + ' gross, latest-scan reference'}</b>
         <span>Created</span><b>${when(active.createdAt)}</b>
         <span>Last monitored</span><b>${when(active.lastMonitoredAt)}</b>
         <span>Strategy</span><b>${esc(active.strategyLabel || ('Strategy ' + (active.strategy || 'v2') + ' (frozen)'))}</b>
@@ -205,12 +262,12 @@ function openMarketDetail(symbol) {
     <p class="muted"><strong>${esc(s.presentationLabel || '')}</strong> · ${esc(s.watchlistLabel || '')} · Market bias ${esc(s.marketBias || 'neutral')} · ${esc(s.confluence ? s.confluence.label : '')} (indicator count, not a probability of winning) · scan ${esc(ageLabel(s.createdAt))}</p>
     <div class="emptyState">Price chart unavailable: no authorized candle-history endpoint is exposed to the app yet. No chart data is fabricated.</div>
     <div class="kv">
-      ${approved && !active ? `<span>Entry zone / entry</span><b>${fmt(s.entry)}</b><span>Stop loss</span><b>${fmt(s.stopLoss)}</b>
-      <span>TP1 / TP2 milestones</span><b>${fmt(s.takeProfit1)} / ${fmt(s.takeProfit2)}</b>
+      ${approved && !active ? `<span>Entry zone / entry</span><b>${fmtPrice(symbol, s.entry)}</b><span>Stop loss</span><b>${fmtPrice(symbol, s.stopLoss)}</b>
+      <span>TP1 / TP2 milestones</span><b>${fmtPrice(symbol, s.takeProfit1)} / ${fmtPrice(symbol, s.takeProfit2)}</b>
       <span>Risk-to-reward TP1</span><b>${s.riskReward1 ? esc(s.riskReward1) + 'R' : '-'}</b>`
-      : `<span>Reference Price</span><b>${fmt(s.referencePrice)}</b><span>Latest scan decision</span><b>${esc(decisionLabel(s))} — no new approved entry, TP or SL from this scan</b>`}
-      <span>ADX</span><b>${esc(s.indicators?.adx ?? '-')}</b><span>RSI</span><b>${esc(s.indicators?.rsi ?? '-')}</b>
-      <span>Support / Resistance</span><b>${fmt(s.indicators?.support)} / ${fmt(s.indicators?.resistance)}</b>
+      : `<span>Reference Price</span><b>${fmtPrice(symbol, s.referencePrice)}</b><span>Latest scan decision</span><b>${esc(decisionLabel(s))} — no new approved entry, TP or SL from this scan</b>`}
+      <span>ADX</span><b>${fmt1(s.indicators?.adx)}</b><span>RSI</span><b>${fmt1(s.indicators?.rsi)}</b>
+      <span>Support / Resistance</span><b>${fmtPrice(symbol, s.indicators?.support)} / ${fmtPrice(symbol, s.indicators?.resistance)}</b>
       <span>Research status</span><b>${cat === 'crypto' ? 'Crypto paper focus; Telegram eligible if approved' : cat === 'gold' ? 'Gold app-only paper (licensing); never Telegram' : 'Forex research only; no edge in Phase 4/4b; never Telegram'}</b>
       <span>Publishing eligibility</span><b>${pub ? esc(pub.label) : 'unknown'}</b>
     </div>
@@ -218,10 +275,52 @@ function openMarketDetail(symbol) {
     <h3>Strategy requirements (latest scan)</h3><ul class="checks">${filterChecks(s)}</ul>
     <h3>Why this scan decision</h3><ul class="reasons">${(s.reasons || ['No explanation recorded for this scan.']).map(r => `<li>${esc(r)}</li>`).join('')}</ul>
     <h3>Relevant scheduled news</h3>${news.length ? news.map(e => `<p class="muted">${esc(e.currency)} ${esc(e.name)} — ${esc(new Date(e.at).toLocaleString())} (${esc(e.impact)}). Schedule only; forecast/actual not shown (licensed).</p>`).join('') : '<p class="muted">No upcoming scheduled events for these currencies in the loaded calendar window.</p>'}
-    <h3>Signal history for ${esc(symbol)}</h3>${hist.length ? hist.map(x => `<p class="muted">${esc(x.direction)} · ${esc((x.outcome || x.status).replace(/_/g, ' '))} · ${x.resultR === null || x.resultR === undefined ? 'open' : esc(x.resultR) + 'R'} · ${esc(new Date(x.createdAt).toLocaleString())}</p>`).join('') : '<p class="muted">No approved signals recorded for this instrument yet.</p>'}`;
+    <h3>Signal history for ${esc(symbol)}</h3>${hist.length ? hist.map(x => `<p class="muted">${esc(x.direction)} · ${esc((x.outcome || x.status).replace(/_/g, ' '))} · ${x.resultR === null || x.resultR === undefined ? 'open' : fmtR(x.resultR)} · ${esc(new Date(x.createdAt).toLocaleString())}</p>`).join('') : '<p class="muted">No approved signals recorded for this instrument yet.</p>'}`;
+  showDetailView();
+}
+function showDetailView() {
+  // Detail replaces the list on screen: all details structured in one
+  // place, Back returns to the list — no hunting through scroll.
+  $('panel-markets').classList.add('detail-open');
   $('marketDetail').classList.remove('hidden');
-  $('closeDetail').onclick = () => $('marketDetail').classList.add('hidden');
-  $('marketDetail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  window.scrollTo({ top: 0 });
+  const t = $('detailTitle');
+  if (t) t.focus({ preventScroll: true });
+  const back = $('closeDetail');
+  if (back) back.onclick = closeMarketDetail;
+}
+function closeMarketDetail() {
+  $('panel-markets').classList.remove('detail-open');
+  $('marketDetail').classList.add('hidden');
+  showTab(detailReturnTab || 'markets');
+  if ((detailReturnTab || 'markets') === 'markets') {
+    const card = document.querySelector('.marketCard');
+    if (card) card.scrollIntoView({ block: 'start' });
+  }
+}
+function openSignalBySymbol(symbol, returnTab) {
+  if (!requireAuth({ symbol, tab: returnTab || currentTab() })) return;
+  detailReturnTab = returnTab || currentTab();
+  showTab('markets');
+  if (latestMarkets.some(x => x.symbol === symbol)) { openMarketDetail(symbol); return; }
+  // No live scan row (e.g. completed history signal): structured detail
+  // from the signal record itself, never invented levels.
+  const sig = activeSignals.find(x => x.symbol === symbol)
+    || historySignals.find(x => x.symbol === symbol);
+  $('marketDetail').innerHTML = `
+    <button type="button" class="secondary backBtn" id="closeDetail">← Back</button>
+    <div class="sectionHead"><h2 tabindex="-1" id="detailTitle">${esc(symbol)}</h2></div>
+    ${sig ? `<p>${badge(sig.status === 'active' ? `ACTIVE ${sig.direction}` : sig.direction)} <span class="badge notrade">PAPER / UNVALIDATED</span></p>
+    <div class="kv">
+      <span>Signal ID</span><b>${esc(sig.id || '-')}</b>
+      <span>Entry</span><b>${fmtPrice(symbol, sig.entry)}</b>
+      <span>Initial stop loss</span><b>${fmtPrice(symbol, sig.initialStopLoss ?? sig.stopLoss)}</b>
+      <span>Current trailing stop</span><b>${fmtPrice(symbol, sig.trailingStop ?? sig.stopLoss)}</b>
+      <span>TP1 / TP2</span><b>${fmtPrice(symbol, sig.takeProfit1)} / ${fmtPrice(symbol, sig.takeProfit2)}</b>
+      <span>Status / result</span><b>${sig.resultR === null || sig.resultR === undefined ? esc((sig.outcome || sig.status || '').replace(/_/g, ' ')) : fmtR(sig.resultR)}</b>
+      <span>Created</span><b>${sig.createdAt ? esc(new Date(sig.createdAt).toLocaleString()) : 'unavailable'}</b>
+    </div>` : '<p class="muted">No detail recorded for this instrument yet. Open Markets after login for the live scan.</p>'}`;
+  showDetailView();
 }
 function renderApprovedSignals() {
   const box = $('signalsApproved');
@@ -241,23 +340,22 @@ function renderApprovedSignals() {
     else if (st.includes('invalid')) groups.Invalidated.push(s);
     else groups.Completed.push(s);
   });
-  const card = s => `<article class="signal"><h3>${esc(s.symbol)} ${badge(s.status === 'active' ? `ACTIVE ${s.direction}` : s.direction)} <span class="badge notrade">EXPERIMENTAL PAPER</span></h3>
-    <div class="kv"><span>Signal ID</span><b>${esc(s.id || '-')}</b><span>Entry</span><b>${fmt(s.entry)}</b>
-    <span>Initial stop loss</span><b>${fmt(s.initialStopLoss ?? s.stopLoss)}</b>
-    <span>Current trailing stop</span><b>${fmt(s.trailingStop ?? s.stopLoss)}</b>
-    <span>TP1 / TP2</span><b>${fmt(s.takeProfit1)} / ${fmt(s.takeProfit2)}</b>
-    ${s.status === 'active' ? `<span>Reference Price (latest scan)</span><b>${fmt(s.referencePrice)}</b>
-    <span>Unrealized R</span><b>${s.unrealizedR === null || s.unrealizedR === undefined ? 'unavailable (not invented)' : esc(s.unrealizedR) + 'R gross'}</b>
+  const card = s => `<article class="signal signalCard" role="button" tabindex="0" data-open-symbol="${esc(s.symbol)}" aria-label="Open ${esc(s.symbol)} detail"><h3>${esc(s.symbol)} ${badge(s.status === 'active' ? `ACTIVE ${s.direction}` : s.direction)} <span class="badge notrade">EXPERIMENTAL PAPER</span></h3>
+    <div class="kv"><span>Signal ID</span><b>${esc(s.id || '-')}</b><span>Entry</span><b>${fmtPrice(s.symbol, s.entry)}</b>
+    <span>Initial stop loss</span><b>${fmtPrice(s.symbol, s.initialStopLoss ?? s.stopLoss)}</b>
+    <span>Current trailing stop</span><b>${fmtPrice(s.symbol, s.trailingStop ?? s.stopLoss)}</b>
+    <span>TP1 / TP2</span><b>${fmtPrice(s.symbol, s.takeProfit1)} / ${fmtPrice(s.symbol, s.takeProfit2)}</b>
+    ${s.status === 'active' ? `<span>Reference Price (latest scan)</span><b>${fmtPrice(s.symbol, s.referencePrice)}</b>
+    <span>Unrealized R</span><b>${s.unrealizedR === null || s.unrealizedR === undefined ? 'unavailable (not invented)' : fmtR(s.unrealizedR) + ' gross'}</b>
     <span>Last monitored</span><b>${s.lastMonitoredAt ? esc(new Date(s.lastMonitoredAt).toLocaleString()) : 'unavailable'}</b>
     <span>Strategy</span><b>${esc(s.strategyLabel || 'Strategy v2 (frozen)')}</b>` : ''}
-    <span>Result</span><b>${s.resultR === null || s.resultR === undefined ? esc((s.outcome || s.status).replace(/_/g, ' ')) : esc(s.resultR) + 'R'}</b>
+    <span>Result</span><b>${s.resultR === null || s.resultR === undefined ? esc((s.outcome || s.status).replace(/_/g, ' ')) : fmtR(s.resultR)}</b>
     <span>Created</span><b>${esc(new Date(s.createdAt).toLocaleString())}</b></div>
     ${s.publishingRestricted ? '<p class="muted">Publishing restricted — app-only paper, not sent to Telegram. That does not hide this active signal.</p>' : ''}</article>`;
   const any = Object.values(groups).some(g => g.length);
   box.innerHTML = (any ? '' : '<div class="emptyState"><strong>No qualifying trading setups at the moment. Market monitoring continues.</strong><br><button type="button" class="secondary" data-goto="markets">Open Market Scanner</button></div>')
     + Object.entries(groups).map(([label, rows]) => `<h3>${esc(label)} (${rows.length})</h3>`
       + (rows.length ? `<div class="grid">${rows.map(card).join('')}</div>` : '<p class="muted">None.</p>')).join('');
-  box.querySelectorAll('[data-goto]').forEach(b => { b.onclick = () => showTab(b.dataset.goto); });
 }
 async function loadSignals() {
   const data = await api('/api/signals');
@@ -274,6 +372,7 @@ async function loadSignals() {
 
 async function refreshAuth() {
   const { user } = await api('/api/me');
+  currentUser = user || null;
   if (user) {
     $('authArea').innerHTML = `<div class="profileWrap"><button type="button" id="profileBtn" class="secondary" aria-haspopup="true" aria-expanded="false" aria-label="Profile menu">Profile</button>
       <div id="profileMenu" class="profileMenu hidden" role="menu"><div class="muted">${esc(user.email)}</div>
@@ -283,16 +382,18 @@ async function refreshAuth() {
       const open = menu.classList.toggle('hidden') === false;
       $('profileBtn').setAttribute('aria-expanded', open ? 'true' : 'false');
     };
-    $('logoutBtn').onclick = async () => { await api('/api/auth/logout', { method: 'POST', body: '{}' }); location.reload(); };
+    $('logoutBtn').onclick = async () => { currentUser = null; await api('/api/auth/logout', { method: 'POST', body: '{}' }); location.reload(); };
     await loadSignals().catch(e => { $('signalsMeta').textContent = e.message; });
     loadJournal().catch(() => {});
     api('/api/tools/preferences').then(({ preferences }) => {
       if (preferences) $('notifyInApp').checked = Boolean(preferences.notifyInApp);
     }).catch(() => {});
   } else {
-    $('authArea').innerHTML = '';
+    $('authArea').innerHTML = '<button type="button" id="headerLoginBtn" class="secondary">Login</button>';
+    $('headerLoginBtn').onclick = () => requireAuth({ tab: currentTab() });
     $('loginSection').classList.remove('hidden');
     $('signalsSection').classList.add('hidden');
+    if ((location.hash || '') === '#journal') requireAuth({ tab: 'journal' });
   }
   return user;
 }
@@ -314,6 +415,7 @@ async function auth(path) {
     if (user) {
       msg.style.color = '#4ade80';
       msg.textContent = (data.message || 'Logged in.') + ' Welcome — markets are below.';
+      runPendingIntent();
     } else {
       // Server accepted, but the session cookie did not stick (in-app
       // webview / blocked cookies). Say so instead of failing silently.
@@ -532,7 +634,7 @@ async function loadJournal() {
   $('journalList').innerHTML = data.trades.length
     ? `<div class="tableWrap"><table><thead><tr><th>Instrument</th><th>Dir</th><th>Entry</th><th>Exit</th><th>Size</th><th>P&amp;L</th><th>R</th><th></th></tr></thead><tbody>${
       data.trades.map(t => `<tr><td>${esc(t.instrument)}${t.screenshotUrl ? ` <a href="${esc(t.screenshotUrl)}" target="_blank" rel="noopener">📷</a>` : ''}<br><small>${esc(t.notes || '')}</small></td>
-      <td>${badge(t.direction)}</td><td>${fmt(t.entryPrice)}</td><td>${fmt(t.exitPrice)}</td>
+      <td>${badge(t.direction)}</td><td>${fmtPrice(t.instrument, t.entryPrice)}</td><td>${fmtPrice(t.instrument, t.exitPrice)}</td>
       <td>${esc(t.size)} ${esc(t.sizeUnit)}</td>
       <td class="${t.result.pnl > 0 ? 'win' : t.result.pnl < 0 ? 'loss' : ''}">${t.result.pnl ?? 'open'}</td>
       <td>${t.result.realizedR ?? '—'}</td>
@@ -563,7 +665,9 @@ $('journalCancelEdit').onclick = () => {
   $('journalSaveBtn').textContent = 'Add trade'; $('journalCancelEdit').style.display = 'none';
 };
 $('journalForm').addEventListener('submit', async e => {
-  e.preventDefault(); $('journalMsg').textContent = '';
+  e.preventDefault();
+  if (!requireAuth({ tab: 'journal' })) return;
+  $('journalMsg').textContent = '';
   const body = {
     instrument: $('jInstrument').value, direction: $('jDirection').value,
     entryPrice: $('jEntry').value, exitPrice: $('jExit').value || null,
@@ -583,6 +687,7 @@ $('journalForm').addEventListener('submit', async e => {
 });
 $('journalImport').addEventListener('change', async e => {
   const file = e.target.files[0]; if (!file) return;
+  if (!requireAuth({ tab: 'journal' })) { e.target.value = ''; return; }
   try {
     const csv = await file.text();
     const r = await api('/api/journal/import', { method: 'POST', body: JSON.stringify({ csv }) });
@@ -609,17 +714,20 @@ $('calcForm').addEventListener('submit', async e => {
 
 document.querySelectorAll('[data-guard-balance]').forEach(b => { b.onclick = () => { $('gBalance').value = b.dataset.guardBalance; }; });
 $('guardForm').addEventListener('submit', async e => {
-  e.preventDefault(); $('guardMsg').textContent = '';
+  e.preventDefault();
+  if (!requireAuth({ tab: 'more', section: 'guardSection' })) return;
+  $('guardMsg').textContent = '';
   try {
     const r = await api('/api/tools/small-account-guard', { method: 'POST', body: JSON.stringify({
       balance: $('gBalance').value, riskPct: $('gRisk').value }) });
     $('guardResult').innerHTML = `<p>Risk budget <strong>$${esc(r.riskBudgetUsd)}</strong>/trade (${esc(r.riskPct)}%) · daily loss stop $${esc(r.dailyLossStopUsd)} · max open risk $${esc(r.maxOpenRiskUsd)}</p>
       <p>${esc(r.guidance)}</p>${r.openRiskWarning ? `<div class="warn">⚠️ ${esc(r.openRiskWarning)}</div>` : ''}
-      ${r.rows.length ? `<div class="tableWrap"><table><thead><tr><th>Signal</th><th>Verdict</th><th>Size / risk</th><th>Why</th></tr></thead><tbody>${r.rows.map(x => `<tr><td>${esc(x.symbol)} ${esc(x.direction || '')}<br><small>Entry ${fmt(x.entry)} · SL ${fmt(x.stopLoss)}</small></td><td><strong>${esc(x.verdict)}</strong></td><td>${x.suggestedLots ? esc(x.suggestedLots) + ' lots' : x.suggestedUnits ? esc(x.suggestedUnits) + ' units' : x.minLotRiskUsd ? 'min lot risks $' + esc(x.minLotRiskUsd) : '—'}${x.riskUsd ? '<br><small>risk $' + esc(x.riskUsd) + '</small>' : ''}</td><td>${esc(x.reason)}</td></tr>`).join('')}</tbody></table></div>` : '<p>No active signals right now — nothing to size. That is normal; do not force a trade.</p>'}
+      ${r.rows.length ? `<div class="tableWrap"><table><thead><tr><th>Signal</th><th>Verdict</th><th>Size / risk</th><th>Why</th></tr></thead><tbody>${r.rows.map(x => `<tr><td>${esc(x.symbol)} ${esc(x.direction || '')}<br><small>Entry ${fmtPrice(x.symbol, x.entry)} · SL ${fmtPrice(x.symbol, x.stopLoss)}</small></td><td><strong>${esc(x.verdict)}</strong></td><td>${x.suggestedLots ? esc(x.suggestedLots) + ' lots' : x.suggestedUnits ? esc(x.suggestedUnits) + ' units' : x.minLotRiskUsd ? 'min lot risks $' + esc(x.minLotRiskUsd) : '—'}${x.riskUsd ? '<br><small>risk $' + esc(x.riskUsd) + '</small>' : ''}</td><td>${esc(x.reason)}</td></tr>`).join('')}</tbody></table></div>` : '<p>No active signals right now — nothing to size. That is normal; do not force a trade.</p>'}
       <p class="muted">${esc(r.note)}</p>`;
   } catch (err) { $('guardMsg').textContent = err.message; }
 });
 $('riskBtn').onclick = async () => {
+  if (!requireAuth({ tab: 'more', section: 'riskSection' })) return;
   try {
     const r = await api('/api/tools/portfolio-risk?riskPct=' + encodeURIComponent($('riskPct').value || 1));
     $('riskBox').innerHTML = `<p>${esc(r.positionCount)} open positions · aggregate risk ≈ <strong>${esc(r.aggregateRiskPct)}%</strong> at ${esc(r.riskPctPerTrade)}%/trade</p>
@@ -630,11 +738,12 @@ $('riskBtn').onclick = async () => {
   } catch (err) { $('riskBox').textContent = err.message; }
 };
 $('scannerBtn').onclick = async () => {
+  if (!requireAuth({ tab: 'more', section: 'scannerSection' })) return;
   try {
     const r = await api('/api/tools/scanner');
     $('scannerBox').innerHTML = `<div class="tableWrap"><table><thead><tr><th>Instrument</th><th>Observation</th><th>Trend</th><th>Volatility</th><th>Data age</th></tr></thead><tbody>${
       r.rows.map(x => x.available
-        ? `<tr><td>${esc(x.symbol)}<br><small>${esc(x.watchlistLabel || x.presentationLabel || x.label)}</small>${x.publishingRestricted ? '<br><small>Publishing restricted — app-only, not Telegram</small>' : ''}</td><td><strong>${esc(x.displayLabel || (x.status || '').replace(/_/g, ' '))}</strong><br><small>Latest scan: ${esc((x.scanStatus || x.status || '').replace(/_/g, ' '))} · ${esc(x.condition)} · bias ${esc(x.marketBias || 'neutral')} · ${esc(x.confluence ? x.confluence.label : '')}</small><br><small>Passed: ${esc((x.passedChecks || []).join(', ') || 'none')} · Failed: ${esc((x.failedChecks || []).join(', ') || 'none')}</small>${x.activeSignal ? `<br><small>Active entry ${fmt(x.activeSignal.entry)} · Initial SL ${fmt(x.activeSignal.initialStopLoss)} · Trailing ${fmt(x.activeSignal.trailingStop)} · TP1/TP2 ${fmt(x.activeSignal.takeProfit1)}/${fmt(x.activeSignal.takeProfit2)}${x.activeSignal.unrealizedR === null || x.activeSignal.unrealizedR === undefined ? '' : ' · Unrealized ' + esc(x.activeSignal.unrealizedR) + 'R'}</small>` : ''}</td><td>${esc(x.trend)} · 4h ${esc(x.higherTrend)}</td><td>${esc(x.volatility)} · RSI ${esc(x.rsi ?? '—')}</td><td>${esc(x.dataAgeMinutes ?? '—')} min${x.stale ? ' ⚠️ stale' : ''}</td></tr>`
+        ? `<tr><td>${esc(x.symbol)}<br><small>${esc(x.watchlistLabel || x.presentationLabel || x.label)}</small>${x.publishingRestricted ? '<br><small>Publishing restricted — app-only, not Telegram</small>' : ''}</td><td><strong>${esc(x.displayLabel || (x.status || '').replace(/_/g, ' '))}</strong><br><small>Latest scan: ${esc((x.scanStatus || x.status || '').replace(/_/g, ' '))} · ${esc(x.condition)} · bias ${esc(x.marketBias || 'neutral')} · ${esc(x.confluence ? x.confluence.label : '')}</small><br><small>Passed: ${esc((x.passedChecks || []).join(', ') || 'none')} · Failed: ${esc((x.failedChecks || []).join(', ') || 'none')}</small>${x.activeSignal ? `<br><small>Active entry ${fmtPrice(x.symbol, x.activeSignal.entry)} · Initial SL ${fmtPrice(x.symbol, x.activeSignal.initialStopLoss)} · Trailing ${fmtPrice(x.symbol, x.activeSignal.trailingStop)} · TP1/TP2 ${fmtPrice(x.symbol, x.activeSignal.takeProfit1)}/${fmtPrice(x.symbol, x.activeSignal.takeProfit2)}${x.activeSignal.unrealizedR === null || x.activeSignal.unrealizedR === undefined ? '' : ' · Unrealized ' + fmtR(x.activeSignal.unrealizedR)}</small>` : ''}</td><td>${esc(x.trend)} · 4h ${esc(x.higherTrend)}</td><td>${esc(x.volatility)} · RSI ${fmt1(x.rsi)}</td><td>${esc(x.dataAgeMinutes ?? '—')} min${x.stale ? ' ⚠️ stale' : ''}</td></tr>`
         : `<tr><td>${esc(x.symbol)}</td><td colspan="4">${x.activeSignal ? `<strong>ACTIVE ${esc(x.activeSignal.direction)}</strong> · ` : ''}${esc(x.condition)}${x.publishingRestricted ? ' · Publishing restricted — app-only, not Telegram' : ''}</td></tr>`).join('')
     }</tbody></table></div><p class="muted">${esc(r.note)}</p>`;
   } catch (err) { $('scannerBox').textContent = err.message; }
@@ -658,6 +767,7 @@ const calSel = $('calendarCcy');
 if (calSel) calSel.addEventListener('change', () => loadCalendar().catch(() => {}));
 const notifyBox = $('notifyInApp');
 if (notifyBox) notifyBox.addEventListener('change', async () => {
+  if (!currentUser) { notifyBox.checked = false; requireAuth({ tab: 'calendar' }); return; }
   try {
     await api('/api/tools/preferences', { method: 'PUT', body: JSON.stringify({
       calendarCurrencies: calSel && calSel.value ? [calSel.value] : [],
@@ -749,22 +859,53 @@ function showTab(name) {
   try { history.replaceState(null, '', '#' + name); } catch {}
   window.scrollTo({ top: 0 });
 }
-document.querySelectorAll('.tabBtn').forEach(btn => btn.addEventListener('click', () => showTab(btn.dataset.tab)));
+document.querySelectorAll('.tabBtn').forEach(btn => btn.addEventListener('click', () => {
+  if (btn.dataset.tab === 'journal' && !requireAuth({ tab: 'journal' })) return;
+  $('panel-markets').classList.remove('detail-open');
+  $('marketDetail').classList.add('hidden');
+  showTab(btn.dataset.tab);
+}));
 const initialTab = (location.hash || '').replace('#', '');
 if (['markets', 'signals', 'journal', 'calendar', 'more'].includes(initialTab)) showTab(initialTab);
 else if (initialTab === 'tools') showTab('more');
 
 // --- Competitor-gap insights: daily summary, weekly outlook, education,
 // Free vs Premium (coming soon / validation; no payments) ---
-document.querySelectorAll('[data-goto]').forEach(btn => btn.addEventListener('click', () => {
-  showTab('more');
-  const el = $(btn.dataset.goto);
-  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-}));
+document.addEventListener('click', e => {
+  const opener = e.target.closest('[data-open-symbol]');
+  if (opener) { openSignalBySymbol(opener.dataset.openSymbol, currentTab()); return; }
+  const gotoBtn = e.target.closest('[data-goto]');
+  if (gotoBtn) {
+    const target = gotoBtn.dataset.goto;
+    if (['markets', 'signals', 'journal', 'calendar', 'more'].includes(target)) {
+      if (target === 'journal' && !requireAuth({ tab: 'journal' })) return;
+      showTab(target);
+    } else {
+      showTab('more');
+      const el = $(target);
+      if (el) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+    }
+  }
+});
+document.addEventListener('keydown', e => {
+  const card = e.target.closest && e.target.closest('.signalCard');
+  if (card && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault();
+    openSignalBySymbol(card.dataset.openSymbol, currentTab());
+  }
+  if (e.key === 'Escape') {
+    const menu = $('profileMenu');
+    if (menu) menu.classList.add('hidden');
+  }
+});
+document.addEventListener('click', e => {
+  const menu = $('profileMenu');
+  if (menu && !e.target.closest('.profileWrap')) menu.classList.add('hidden');
+});
 function insightRow(r) {
-  return `<li><strong>${esc(r.symbol)}</strong> — ${esc(r.bias)}, ${esc(r.confluence || '')}`
-    + `${r.adx !== null && r.adx !== undefined ? `, ADX ${esc(r.adx)}` : ''} · ${esc(r.state)}`
-    + `${r.entry ? ` · Entry ${esc(r.entry)} · SL ${esc(r.stopLoss)} · TP1 ${esc(r.takeProfit1)} / TP2 ${esc(r.takeProfit2)}` : ''}</li>`;
+  return `<li><button type="button" class="linkBtn" data-open-symbol="${esc(r.symbol)}"><strong>${esc(r.symbol)}</strong> — ${esc(r.bias)}, ${esc(r.confluence || '')}`
+    + `${r.adx !== null && r.adx !== undefined ? `, ADX ${fmt1(r.adx)}` : ''} · ${esc(r.state)}`
+    + `${r.entry ? ` · Entry ${fmtPrice(r.symbol, r.entry)} · SL ${fmtPrice(r.symbol, r.stopLoss)} · TP1 ${fmtPrice(r.symbol, r.takeProfit1)} / TP2 ${fmtPrice(r.symbol, r.takeProfit2)}` : ''} ›</button></li>`;
 }
 async function loadInsights() {
   try {
@@ -775,10 +916,10 @@ async function loadInsights() {
       `<p>${esc(ds.source)}</p>`
       + `<p>Bias: <strong>${ds.biasCounts.bullish || 0} bullish · ${ds.biasCounts.bearish || 0} bearish · ${ds.biasCounts.neutral || 0} neutral</strong> (${ds.instrumentsScanned} scanned)</p>`
       + (ds.activeSignals.length
-        ? `<p><strong>Active paper signals</strong></p><ul>${ds.activeSignals.map(s => `<li><strong>${esc(s.symbol)} ${esc(s.direction)}</strong> Entry ${esc(s.entry)} · SL ${esc(s.stopLoss)} · TP1 ${esc(s.takeProfit1)} / TP2 ${esc(s.takeProfit2)}</li>`).join('')}</ul>`
+        ? `<p><strong>Active paper signals</strong></p><ul>${ds.activeSignals.map(s => `<li><button type="button" class="linkBtn" data-open-symbol="${esc(s.symbol)}"><strong>${esc(s.symbol)} ${esc(s.direction)}</strong> Entry ${fmtPrice(s.symbol, s.entry)} · SL ${fmtPrice(s.symbol, s.stopLoss)} · TP1 ${fmtPrice(s.symbol, s.takeProfit1)} / TP2 ${fmtPrice(s.symbol, s.takeProfit2)} ›</button></li>`).join('')}</ul>`
         : '<p>No active paper signals right now.</p>')
       + (ds.watching.length ? `<p><strong>Watching</strong></p><ul>${ds.watching.map(insightRow).join('')}</ul>` : '')
-      + (ds.resolvedToday.length ? `<p><strong>Resolved today</strong>: ${ds.resolvedToday.map(s => `${esc(s.symbol)} ${esc(s.resultR)}R`).join(', ')}</p>` : '')
+      + (ds.resolvedToday.length ? `<p><strong>Resolved today</strong>: ${ds.resolvedToday.map(s => `${esc(s.symbol)} ${fmtR(s.resultR)}`).join(', ')}</p>` : '')
       + (ds.upcomingEvents.length ? `<p><strong>Upcoming events</strong></p><ul>${ds.upcomingEvents.map(e => `<li>${esc(e.name)} (${esc(e.currency || '')}) — ${esc(new Date(e.time).toLocaleString())}</li>`).join('')}</ul>` : '')
       + `<p class="muted">${esc(ds.disclaimer)}</p>`;
     $('weeklyOutlookBox').innerHTML =
@@ -801,3 +942,22 @@ async function loadInsights() {
   }
 }
 loadInsights();
+
+// Mobile stacked tables: copy each column header onto its cells so the
+// CSS can show "Label: value" rows instead of a clipped wide table.
+function labelTables() {
+  document.querySelectorAll('table').forEach(table => {
+    const heads = [...table.querySelectorAll('thead th')].map(th => th.textContent.trim());
+    if (!heads.length) return;
+    table.querySelectorAll('tbody tr').forEach(tr => {
+      [...tr.children].forEach((td, i) => { if (heads[i]) td.dataset.label = heads[i]; });
+    });
+  });
+}
+labelTables();
+new MutationObserver(() => labelTables()).observe(document.body, { childList: true, subtree: true });
+const exportBtn = $('exportCsvBtn');
+if (exportBtn) exportBtn.onclick = () => {
+  if (!requireAuth({ tab: 'journal' })) return;
+  location.href = '/api/journal/export.csv';
+};
