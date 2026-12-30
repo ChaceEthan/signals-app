@@ -108,3 +108,8 @@ html,body{overflow-x:hidden}
   .overviewGrid{grid-template-columns:1fr 1fr}
   button{padding:11px 12px}
 }
+
+/* Phase 5 PR A: active signal must stand out from latest-scan NO TRADE */
+.marketCard.hasActive{border-color:#a16207;box-shadow:0 0 0 1px rgba(245,158,11,.35),0 8px 24px rgba(0,0,0,.25)}
+.activeSignalBox{border:1px solid #a16207;background:rgba(245,158,11,.07);border-radius:12px;padding:12px;margin:12px 0}
+.activeSignalBox h3{margin:0 0 6px}

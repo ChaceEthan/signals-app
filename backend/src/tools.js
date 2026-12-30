@@ -7,7 +7,8 @@
  * number is invented: missing inputs produce null + an honest note.
  */
 const { findInstrument } = require('./instruments');
-const { presentLatest, winRatePresentation } = require('./presentation');
+const { winRatePresentation } = require('./presentation');
+const { overlayLatestWithActiveSignal } = require('./active-signal-state');
 
 const round = (n, d = 4) => (n === null || n === undefined || !Number.isFinite(n)
   ? null : Math.round(n * 10 ** d) / 10 ** d);
@@ -311,15 +312,46 @@ function portfolioRisk({ openJournal = [], activeSignals = [], registry = [], ri
   };
 }
 
-/* ---------------- Market scanner (observations only) ---------------- */
-function scannerRows({ registry = [], latest = {}, sessions = null, now = Date.now() } = {}) {
+/* ---------------- Market scanner / watchlist ----------------
+ * Rows separate (Phase 5 PR A): latest scan decision, any still-active
+ * paper signal, and publishing eligibility. A NO_TRADE scan must not
+ * hide an ACTIVE BUY/SELL, and publishing-restricted (gold/majors
+ * app-only) must not read as "no signal". */
+function scannerRows({
+  registry = [], latest = {}, sessions = null, now = Date.now(),
+  activeSignals = [], signalEvents = [], publishingAllowedFor = null,
+} = {}) {
   return registry.filter(i => i.enabled).map(inst => {
     const key = inst.assetClass === 'crypto' ? inst.providers.binance : inst.symbol;
     const l = latest[key] || latest[inst.symbol] || null;
+    const publishingAllowed = publishingAllowedFor
+      ? publishingAllowedFor(inst) : null;
     if (!l) {
+      // No scan yet: still surface an active signal for this instrument
+      // rather than pretending nothing exists.
+      const presented = overlayLatestWithActiveSignal({
+        symbol: key, instrument: inst.symbol, assetClass: inst.assetClass,
+        direction: 'NO_TRADE', status: 'DATA_UNAVAILABLE', score: null,
+        entry: null, reasons: ['No scan result yet.'], indicators: {},
+        signalCreated: false, createdAt: null,
+      }, activeSignals, { publishingAllowed, signalEvents });
       return {
         symbol: inst.symbol, assetClass: inst.assetClass, available: false,
-        status: 'DATA_UNAVAILABLE', approvedSignal: false,
+        status: 'DATA_UNAVAILABLE', scanStatus: 'DATA_UNAVAILABLE',
+        displayStatus: presented.displayStatus,
+        displayLabel: presented.displayLabel,
+        approvedSignal: false,
+        activeSignal: presented.activeSignal,
+        hasActiveSignal: presented.hasActiveSignal,
+        activeDirection: presented.activeDirection,
+        scanDecision: presented.scanDecision,
+        watchlistClassification: presented.watchlistClassification,
+        watchlistLabel: presented.watchlistLabel,
+        checks: presented.checks,
+        passedChecks: presented.passedChecks,
+        failedChecks: presented.failedChecks,
+        publishingEligibility: presented.publishingEligibility,
+        publishingRestricted: presented.publishingRestricted,
         presentationLabel: 'Market observation — not an approved signal',
         condition: 'unavailable — no scan result yet (scanner reuses the last scheduled scan; it never burns extra provider budget)',
         validated: inst.validated,
@@ -329,18 +361,36 @@ function scannerRows({ registry = [], latest = {}, sessions = null, now = Date.n
     const ageMin = l.createdAt ? Math.round((now - Date.parse(l.createdAt)) / 60000) : null;
     const trend = ind.ema20 && ind.ema50
       ? (ind.ema20 > ind.ema50 ? 'EMA20 above EMA50 (up)' : 'EMA20 below EMA50 (down)') : 'unknown';
-    const presented = presentLatest(l);
+    const presented = overlayLatestWithActiveSignal(
+      { ...l, assetClass: l.assetClass || inst.assetClass },
+      activeSignals, { publishingAllowed, signalEvents });
     const refPrice = presented.approvedSignal ? l.entry : presented.referencePrice;
     const volatility = ind.atr && refPrice
       ? `${round(ind.atr / refPrice * 100, 2)}% ATR(14) of price` : 'unknown';
-    const condition = presented.status === 'WAIT_FOR_NEWS' ? 'news window — WAIT FOR NEWS'
-      : presented.status === 'MARKET_CLOSED' ? 'market closed'
-        : presented.status === 'DATA_UNAVAILABLE' ? 'data unavailable'
+    const condition = presented.scanStatus === 'WAIT_FOR_NEWS' ? 'news window — WAIT FOR NEWS'
+      : presented.scanStatus === 'MARKET_CLOSED' ? 'market closed'
+        : presented.scanStatus === 'DATA_UNAVAILABLE' ? 'data unavailable'
           : ind.adx === null || ind.adx === undefined ? 'unknown'
             : ind.adx >= 30 ? `trending (ADX ${ind.adx})` : `ranging/chop (ADX ${ind.adx})`;
     return {
       symbol: inst.symbol, assetClass: inst.assetClass, available: true,
-      status: presented.status, approvedSignal: presented.approvedSignal,
+      // `status` stays the latest-scan status; `displayStatus` is the
+      // headline (ACTIVE_BUY/SELL wins over a NO_TRADE scan).
+      status: presented.scanStatus, scanStatus: presented.scanStatus,
+      displayStatus: presented.displayStatus,
+      displayLabel: presented.displayLabel,
+      approvedSignal: presented.approvedSignal,
+      activeSignal: presented.activeSignal,
+      hasActiveSignal: presented.hasActiveSignal,
+      activeDirection: presented.activeDirection,
+      scanDecision: presented.scanDecision,
+      watchlistClassification: presented.watchlistClassification,
+      watchlistLabel: presented.watchlistLabel,
+      checks: presented.checks,
+      passedChecks: presented.passedChecks,
+      failedChecks: presented.failedChecks,
+      publishingEligibility: presented.publishingEligibility,
+      publishingRestricted: presented.publishingRestricted,
       presentationLabel: presented.presentationLabel,
       marketBias: presented.marketBias, confluence: presented.confluence,
       referencePrice: presented.referencePrice,
