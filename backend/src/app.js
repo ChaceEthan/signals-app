@@ -122,7 +122,7 @@ function createApp({
           symbol: latest.symbol, instrument: latest.instrument,
           assetClass: latest.assetClass,
         }, env),
-        signalEvents: db.data.signalEvents || [],
+        signalEvents: db.data.signalEvents || [], now: nowFn(),
       }));
   }
   function activeWithDetail(signal, latestRows) {
@@ -753,10 +753,31 @@ function createApp({
           ? new Date(sig.lastResolutionCandleCloseTime).toISOString() : null,
         resolution: null,
       };
-      if (!instrument || providerFor(instrument) !== 'binance') {
-        row.resolution = 'h1_scan_only_no_5m_polling';
-        lowerTfSkipped.push(sig.symbol);
-        if (expiry) expiryDue.push({ id: sig.id, symbol: sig.symbol, note: 'time stop due; closes at the next H1 scan resolution (no invented exit price)' });
+      if (!instrument) { row.resolution = 'unknown_instrument'; checked.push(row); continue; }
+      if (providerFor(instrument) !== 'binance') {
+        // Intraday SL/TP check for ACTIVE forex/gold only: one Twelve
+        // Data /price quote cached 15 min (96 credits/day/active).
+        try {
+          if (typeof market.getIntradayPrice !== 'function') throw Object.assign(new Error('no intraday quote support'), { code: 'quote_unavailable' });
+          const q = await market.getIntradayPrice(instrument, { now });
+          const fallbackCost = estimatedRoundTripCost(instrument, sig.entry);
+          const evaluation = evaluateResolution(sig, [], { now, sampledPrice: q.price, sampledPriceSource: q.source, sampledAt: now, costPct: fallbackCost ? fallbackCost.pct : undefined });
+          let updated = await applyResolutionSteps(sig, evaluation);
+          if (!evaluation.closed) {
+            ({ signal: updated } = await db.appendSignalEvent(sig.id,
+              { type: 'resolution_checked', at: new Date(now).toISOString(), price: q.price, priceSource: q.source, details: { intradayQuote: true, cached: q.cached } },
+              { lastMonitoredAt: new Date(now).toISOString(), lastQuotePrice: q.price, lastQuoteAt: new Date(now).toISOString() }));
+          }
+          for (const step of evaluation.steps) if (step.event.type === 'tp1_hit' || step.event.type === 'tp2_hit') milestones.push({ id: sig.id, symbol: sig.symbol, kind: step.event.type });
+          row.resolution = evaluation.closed ? `closed:${evaluation.outcome}` : 'checked_intraday_quote';
+          row.quotePrice = q.price; row.quoteCached = q.cached;
+          if (evaluation.closed) resolved.push({ id: updated.id, symbol: updated.symbol, outcome: updated.outcome, resultR: updated.resultR });
+          else if (expiry) expiryDue.push({ id: sig.id, symbol: sig.symbol, note: 'time stop due but quote did not close it' });
+        } catch (e) {
+          row.resolution = 'quote_unavailable_stale';
+          providerFailures.push({ symbol: sig.symbol, provider: 'twelvedata', task: 'fetch_intraday_price', code: e.code || 'provider_error', error: e.message, at: new Date(now).toISOString() });
+          if (expiry) expiryDue.push({ id: sig.id, symbol: sig.symbol, note: 'time stop due; quote unavailable, closes at next successful check (no invented exit price)' });
+        }
         checked.push(row);
         continue;
       }

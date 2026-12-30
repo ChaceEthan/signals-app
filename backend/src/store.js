@@ -46,7 +46,7 @@ const IMMUTABLE_SIGNAL_FIELDS = [
 const CACHE_SIGNAL_FIELDS = [
   'status', 'bestPrice', 'trailingStop', 'tp1HitAt', 'tp2HitAt', 'outcome',
   'resultR', 'grossResultR', 'costR', 'resolvedPrice', 'resolvedAt',
-  'lastResolutionCandleCloseTime',
+  'lastResolutionCandleCloseTime', 'lastMonitoredAt', 'lastQuotePrice', 'lastQuoteAt',
 ];
 
 function emptyData() {

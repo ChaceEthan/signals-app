@@ -348,7 +348,21 @@ function createMarketData({
     return candles[candles.length - 1].close;
   }
 
-  return { getCandles, getLowerTimeframeCandles, getPrice, providerStatus, budget, cache, twelvedata };
+  const quoteCache = new Map(); // symbol -> {price, windowStart}
+  // Intraday quote for ACTIVE forex/gold signals only, cached 15 min:
+  // 96 credits/day per active instrument (3 active = 288) + ~192 H1 scan
+  // credits stays under the 700/day app cap. Never poll all instruments.
+  async function getIntradayPrice(instrument, { now = nowFn() } = {}) {
+    const provider = providerFor(instrument);
+    if (provider === 'binance') return { price: await getPrice(instrument, { now }), source: 'binance_ticker_sampled', cached: false };
+    const windowStart = Math.floor(now / (15 * 60000)) * (15 * 60000);
+    const hit = quoteCache.get(instrument.symbol);
+    if (hit && hit.windowStart === windowStart) return { price: hit.price, source: 'twelvedata_price_15m_cache', cached: true };
+    const price = await twelvedata.fetchPrice(instrument, { now });
+    quoteCache.set(instrument.symbol, { price, windowStart });
+    return { price, source: 'twelvedata_price', cached: false };
+  }
+  return { getCandles, getLowerTimeframeCandles, getPrice, getIntradayPrice, providerStatus, budget, cache, twelvedata };
 }
 
 module.exports = {

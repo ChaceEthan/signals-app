@@ -214,7 +214,7 @@ function lastMonitoredFromEvents(signal, signalEvents = []) {
  */
 function detailedActiveSignal(signal, {
   referencePrice = null, referencePriceAt = null, referencePriceSource = null,
-  lastMonitoredAt = null, lastMonitoredSource = null, publishing = null,
+  lastMonitoredAt = null, lastMonitoredSource = null, publishing = null, now = null,
 } = {}) {
   if (!signal || signal.status !== 'active'
     || !['BUY', 'SELL'].includes(signal.direction)) return null;
@@ -230,6 +230,8 @@ function detailedActiveSignal(signal, {
     : null;
   const monitoredAt = isoOf(lastMonitoredAt) || isoOf(signal.lastMonitoredAt)
     || isoOf(signal.lastResolutionCandleCloseTime);
+  const lc = lifecycleOf(signal, { referencePrice: ref, referencePriceAt, lastMonitoredAt: monitoredAt, now: now ? new Date(now).toISOString() : null });
+  const ageMin = monitoredAt ? Math.max(0, Math.round(((now || Date.now()) - Date.parse(monitoredAt)) / 60000)) : null;
   return {
     id: signal.id || null,
     symbol: signal.symbol || null,
@@ -238,8 +240,8 @@ function detailedActiveSignal(signal, {
     direction: signal.direction,
     status: 'active',
     lifecycleStatus: 'active',
-    displayStatus: `ACTIVE_${signal.direction}`,
-    displayLabel: `ACTIVE ${signal.direction}`,
+    displayStatus: lc.code === 'SL_BREACHED' ? 'SL_BREACHED' : `ACTIVE_${signal.direction}`,
+    displayLabel: lc.code === 'SL_BREACHED' ? 'SL BREACHED ❌' : `ACTIVE ${signal.direction}`,
     entry,
     initialStopLoss,
     stopLoss: initialStopLoss,
@@ -249,7 +251,9 @@ function detailedActiveSignal(signal, {
     takeProfit2: num(signal.takeProfit2),
     tp1: num(signal.takeProfit1),
     tp2: num(signal.takeProfit2),
-    lifecycle: lifecycleOf(signal),
+    lifecycle: lc,
+    stale: Boolean(lc.stale), dataAgeMinutes: ageMin,
+    staleWarning: lc.stale ? `⚠️ Stale data: last monitored ${ageMin} min ago — do not enter on this card until it refreshes.` : null,
     tp1HitAt: isoOf(signal.tp1HitAt),
     tp2HitAt: isoOf(signal.tp2HitAt),
     bestPrice: num(signal.bestPrice),
@@ -284,7 +288,7 @@ function detailedActiveSignal(signal, {
  * active signal's real levels live under `activeSignal`.
  */
 function overlayLatestWithActiveSignal(latest, signals = [], {
-  publishingAllowed = null, signalEvents = [],
+  publishingAllowed = null, signalEvents = [], now = null,
 } = {}) {
   if (!latest) return latest;
   const presented = presentLatest(latest);
@@ -305,7 +309,7 @@ function overlayLatestWithActiveSignal(latest, signals = [], {
       ? 'latest_scan_reference_price' : 'latest_scan_entry_price',
     lastMonitoredAt: eventMonitoredAt,
     lastMonitoredSource: eventMonitoredAt ? 'signal_event_ledger' : null,
-    publishing,
+    publishing, now,
   }) : null;
   const { checks, passedChecks, failedChecks, unknownChecks } = scanChecks(
     { ...latest, status: presented.status }, { activeSignal: active });
