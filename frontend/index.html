@@ -23,6 +23,16 @@
     <div class="warn"><strong>Trading ifite risk.</strong> No algorithm knows the future and there is <strong>no guaranteed profit</strong>. Confluence is an indicator count (x/7), not a probability of winning. Never risk money you cannot afford to lose. Past results do not guarantee future results.</div>
     <div class="warn"><strong>Paper trading focus: Crypto signals to Telegram.</strong> Gold + forex majors: app-only research/paper (data licensing + no proven edge), not sent to Telegram.</div>
   </section>
+<section class="card" aria-label="Dashboard">
+    <div class="sectionHead"><h2>Dashboard</h2><span class="muted">Generated from live scan data</span></div>
+    <div class="overviewGrid">
+      <button type="button" class="secondary" data-goto="dailySummarySection">Daily Market Summary</button>
+      <button type="button" class="secondary" data-goto="weeklyOutlookSection">Weekly Outlook</button>
+      <button type="button" class="secondary" data-goto="educationSection">Education lessons</button>
+      <button type="button" class="secondary" data-goto="premiumSection">Free vs Premium</button>
+    </div>
+    <p class="muted">Premium is <strong>coming soon / validation</strong> — nothing is for sale while signals are paper/unvalidated.</p>
+  </section>
 <section id="loginSection" class="card">
     <h2>Login / Create account</h2>
     <p class="muted">Live signals are for logged-in users. History and stats below are public for everyone — wins <em>and</em> losses.</p>
@@ -126,6 +136,23 @@
   </section>
 </div>
 <div class="tabPanel hidden" id="panel-more" role="tabpanel" aria-label="More">
+<h2 class="panelTitle">Insights &amp; education</h2>
+<section class="card" id="dailySummarySection">
+    <h2>Daily Market Summary</h2>
+    <div id="dailySummaryBox" class="muted">Loading summary…</div>
+  </section>
+<section class="card" id="weeklyOutlookSection">
+    <h2>Weekly Outlook</h2>
+    <div id="weeklyOutlookBox" class="muted">Loading outlook…</div>
+  </section>
+<section class="card" id="educationSection">
+    <h2>Education lessons</h2>
+    <div id="educationBox" class="muted">Loading lessons…</div>
+  </section>
+<section class="card" id="premiumSection">
+    <h2>Free vs Premium</h2>
+    <div id="premiumBox" class="muted">Loading comparison…</div>
+  </section>
 <h2 class="panelTitle">Tools</h2>
 <section class="card">
     <h2>Position size calculator</h2>

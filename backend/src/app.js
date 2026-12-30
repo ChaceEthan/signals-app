@@ -15,6 +15,7 @@ const { sessionsAt } = require('./sessions');
 const { createBacktestJobRunner } = require('./backtest-job');
 const { telegramAllowed, telegramAllowlist, paperTradingStatus, statsSplit } = require('./paper-focus');
 const tools = require('./tools');
+const { buildInsights } = require('./insights');
 const { buildDiagnostics, diagnosticsFunnel, telegramHealth, WINDOWS } = require('./diagnostics');
 const { presentSignal, winRatePresentation } = require('./presentation');
 const {
@@ -1083,6 +1084,20 @@ function createApp({
             .map(e => ({ ...publicEvent(e, newsCfg, now), explanation: tools.explainEvent(e.name) })),
           note: 'Official release schedules only. forecast/actual are null at $0 (licensed data, never invented). WAIT_FOR_NEWS pauses new signals in the window; open signals are flagged, not auto-closed.',
         });
+      }
+      if (p === '/api/insights' && req.method === 'GET') {
+        // Competitor-gap parity, honest: generated daily summary + weekly
+        // outlook from existing scan/calendar data, education lessons and
+        // a Free vs Premium comparison. No payments, no stock signals
+        // (licence required), nothing copied.
+        const now = nowFn();
+        return sendJson(res, 200, buildInsights({
+          latest: latestWithActiveState(),
+          signals: db.data.signals,
+          events: calendarProvider.eventsBetween(now, now + 7 * 24 * 3600 * 1000)
+            .map(e => publicEvent(e, newsCfg, now)),
+          now,
+        }));
       }
       if (p === '/api/sessions' && req.method === 'GET') {
         return sendJson(res, 200, {
