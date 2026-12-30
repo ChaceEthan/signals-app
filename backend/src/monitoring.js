@@ -22,9 +22,10 @@
  */
 
 const DEFAULT_MONITOR_INTERVAL_MINUTES = 5;
-const LOWER_TF_LIMITATION = '5m resolution polling is crypto-only (Binance public data). '
-  + 'Forex/gold are not polled at 5m: Twelve Data free tier (800 credits/day) cannot afford it '
-  + 'without starving the H1 scan; their active signals resolve on completed H1 candles at scan time.';
+const LOWER_TF_LIMITATION = '5m candle resolution is crypto-only (Binance public data). '
+  + 'Active forex/gold signals get one Twelve Data /price quote cached 15 min '
+  + '(96 credits/day per active instrument) for intraday SL/TP breach checks; '
+  + 'full resolution still uses completed H1 candles at scan time.';
 const RENDER_FREE_LIMITATION = 'Render free spins down when idle: the 5-minute monitor and the scan '
   + 'scheduler only run while the process is awake. Heartbeat gaps show the sleep; this is not 24/7 monitoring.';
 

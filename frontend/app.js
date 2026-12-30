@@ -122,6 +122,8 @@ function lifecycleOf(s){
   if(!s) return null;
   if(s.lifecycle) return s.lifecycle;
   if(s.status==='active'){
+    const ref=Number(s.referencePrice ?? s.lastQuotePrice), stop=Number(s.trailingStop ?? s.stopLoss);
+    if(Number.isFinite(ref)&&Number.isFinite(stop)&&(s.direction==='BUY'?ref<=stop:ref>=stop)) return {code:'SL_BREACHED',label:'SL BREACHED ❌',detail:'Latest known price crossed the stop — closing, do not enter',at:s.lastQuoteAt||s.createdAt,active:false};
     if(s.tp2HitAt) return {code:'TP2_DONE',label:'TP2 DONE ✅',detail:'TP2 reached — still ACTIVE, trailing stop protects the rest',at:s.tp2HitAt,active:true};
     if(s.tp1HitAt) return {code:'TP1_DONE',label:'TP1 DONE ✅',detail:'TP1 reached — still ACTIVE toward TP2 / trailing stop',at:s.tp1HitAt,active:true};
     return {code:'ACTIVE',label:'ACTIVE '+(s.direction||''),detail:'Still open — TP1/TP2/SL not reached yet',at:s.createdAt,active:true};
@@ -136,7 +138,7 @@ function lifecycleOf(s){
 }
 function lifecycleBanner(s){
   const lc=lifecycleOf(s); if(!lc) return '';
-  const cls=lc.code==='SL_HIT'?'lcSl':lc.code==='EXPIRED'?'lcExpired':lc.code.startsWith('TP')||lc.code==='CLOSED'?'lcTp':'lcActive';
+  const cls=lc.code==='SL_HIT'||lc.code==='SL_BREACHED'?'lcSl':lc.code==='EXPIRED'?'lcExpired':lc.code.startsWith('TP')||lc.code==='CLOSED'?'lcTp':'lcActive';
   const when=lc.at?` · ${fmtWhen(lc.at)}`:'';
   const fin=!lc.active&&lc.finalR!==null&&lc.finalR!==undefined?` · Final ${fmtR(lc.finalR)}`:'';
   const miles=(lc.milestones||[]).map(m=>`${esc(m.label)} ${fmtWhen(m.at)}`).join(' · ');
@@ -279,7 +281,7 @@ function openMarketDetail(symbol) {
     <p>${badge(active ? `ACTIVE ${active.direction}` : approved ? s.direction : decisionLabel(s))} <span class="badge notrade">PAPER / UNVALIDATED</span></p>
     ${active ? `<div class="activeSignalBox">
       <h3>Active ${esc(active.direction)} paper signal</h3>${lifecycleBanner(active)}
-      <p class="muted">Still open. The latest scan below is about opening a new signal — it does not close or hide this one.</p>
+      ${active.staleWarning?`<p class="warn">${esc(active.staleWarning)}</p>`:''}<p class="muted">Still open. The latest scan below is about opening a new signal — it does not close or hide this one.</p>
       ${kvTiles([
         ['Signal ID', idValue(active.id)], ['Direction', 'ACTIVE '+esc(active.direction)],
         ['Entry', fmtPrice(s.symbol, active.entry)], ['Initial SL', fmtPrice(symbol, active.initialStopLoss ?? active.stopLoss)],
@@ -291,7 +293,7 @@ function openMarketDetail(symbol) {
         ['Paper', esc(active.paperLabel || 'Experimental paper signal')],
       ])}
     </div>` : ''}
-    <h3>Latest scan (new-signal decision)</h3>
+    <h3>Latest scan (new-signal decision)</h3><p class="muted">NO TRADE here only means no NEW signal now. A closed signal in history below (e.g. SL HIT ❌, TP not reached) stays closed — it is a different signal.</p>
     <p>${badge(decisionLabel(s))}</p>
     <p class="muted"><strong>${esc(s.presentationLabel || '')}</strong> · ${esc(s.watchlistLabel || '')} · Market bias ${esc(s.marketBias || 'neutral')} · ${esc(s.confluence ? s.confluence.label : '')} (indicator count, not a probability of winning) · scan ${esc(ageLabel(s.createdAt))}</p>
     <div class="emptyState">Price chart unavailable: no authorized candle-history endpoint is exposed to the app yet. No chart data is fabricated.</div>

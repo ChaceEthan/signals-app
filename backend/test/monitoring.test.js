@@ -310,7 +310,7 @@ test('monitor: concurrent run is skipped by job lock; missed windows counted aft
   app.server.close();
 });
 
-test('monitor: gold active signal is not 5m-polled, expiry reported, limitation recorded', async () => {
+test('monitor: gold active gets intraday quote check (15m cache), no key = stale not invented exit', async () => {
   const store = createStore(':memory:');
   await store.createSignal(sampleSignal({
     id: 'gold-1', symbol: 'XAU/USD', instrument: 'XAU/USD', assetClass: 'metal',
@@ -331,8 +331,9 @@ test('monitor: gold active signal is not 5m-polled, expiry reported, limitation 
   await app.init();
   const out = await app.monitorOnce();
   assert.equal(out.status, 'completed');
-  assert.equal(fetchCalls, 0, 'no Twelve Data / price polling for gold at 5m');
-  assert.deepEqual(out.lowerTfSkipped, ['XAU/USD']);
+  assert.equal(fetchCalls, 0, 'legacy fetch not used; quote needs Twelve Data key');
+  assert.deepEqual(out.lowerTfSkipped, []);
+  assert.equal(out.active[0].resolution, 'quote_unavailable_stale');
   assert.equal(out.expiryDue.length, 1);
   assert.equal(store.data.signals[0].status, 'active', 'no invented exit price');
   assert.match(out.lowerTimeframeLimitation, /Twelve Data/);

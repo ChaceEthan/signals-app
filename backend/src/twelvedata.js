@@ -207,7 +207,25 @@ function createTwelveDataProvider({
     return { candles: out, creditsUsed: credits };
   }
 
-  return { name: 'twelvedata', configured, fetchHourlyCandles, fetchHistory };
+  async function fetchPrice(instrument, { now = nowFn() } = {}) {
+    const symbol = instrument.providers.twelvedata;
+    if (!configured) throw new MarketDataError(`${instrument.symbol}: Twelve Data not configured`, 'provider_not_configured');
+    if (budget) await budget.acquire();
+    const params = new URLSearchParams({ symbol, apikey: String(apiKey) });
+    let res;
+    try { res = await fetchWithTimeout(fetchImpl, `${baseUrl}/price?${params}`, { headers: { accept: 'application/json' } }, timeoutMs); }
+    catch (e) { if (e.code === 'timeout') throw e; throw new MarketDataError(`Twelve Data price failed for ${symbol}: ${e.message}`, 'provider_error'); }
+    let json = null; try { json = await readJsonWithTimeout(res, timeoutMs); } catch (e) { if (e.code === 'timeout') throw e; }
+    if (!res.ok || (json && json.status === 'error')) {
+      const code = (json && Number(json.code)) || res.status;
+      if (code === 429 && budget) budget.noteRateLimited(60000);
+      throw new MarketDataError(`Twelve Data error ${code} for ${symbol}: ${(json && json.message) || 'request failed'}`, code === 429 ? 'rate_limited' : 'provider_error');
+    }
+    const price = Number(json && json.price);
+    if (!Number.isFinite(price) || price <= 0) throw new MarketDataError(`Twelve Data price missing for ${symbol}`, 'provider_error');
+    return price;
+  }
+  return { name: 'twelvedata', configured, fetchHourlyCandles, fetchHistory, fetchPrice };
 }
 
 module.exports = { createTwelveDataProvider, parseTimeSeries, parseDateTimeUtc };
