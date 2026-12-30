@@ -278,7 +278,7 @@ test('monitor: TP1 milestone enqueues telegram update once (crypto), signal stay
   const tp1 = store.data.telegramOutbox.filter(o => o.kind === 'tp1');
   assert.equal(tp1.length, 1);
   assert.equal(tp1[0].status, 'sent');
-  assert.ok(sent.some(t => /TP1 reached/.test(t)));
+  assert.ok(sent.some(t => /TP1 done ✅/.test(t)));
   app.server.close();
 });
 
@@ -417,7 +417,8 @@ test('admin monitoring endpoint: auth, scheduler/quota/cache/stale/frequency/lim
     assert.equal(body.activeSignals[0].lowerTfPolling, '5m_binance');
     assert.match(body.lowerTimeframeLimitation, /crypto-only/);
     assert.match(body.renderFreeLimitation, /not 24\/7/);
-    assert.equal(body.telegram.dailySummary.status, 'deferred');
+    assert.equal(body.telegram.marketDigest.status, 'enabled');
+    assert.equal(body.telegram.marketDigest.intervalHours, 4);
     assert.ok(!JSON.stringify(body).includes('fake-token'));
     const bad = await fetch(base + '/api/admin/monitoring?window=1y', {
       headers: { 'x-admin-token': 'test-admin-token' },
