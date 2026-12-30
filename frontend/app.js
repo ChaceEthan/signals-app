@@ -115,6 +115,34 @@ function badge(dir) {
   return `<span class="badge ${cls}">${esc(dir)}</span>`;
 }
 
+
+// Lifecycle banner: one clear status everywhere. Backend lifecycle is
+// source of truth; fallback derives from stored fields only.
+function lifecycleOf(s){
+  if(!s) return null;
+  if(s.lifecycle) return s.lifecycle;
+  if(s.status==='active'){
+    if(s.tp2HitAt) return {code:'TP2_DONE',label:'TP2 DONE ✅',detail:'TP2 reached — still ACTIVE, trailing stop protects the rest',at:s.tp2HitAt,active:true};
+    if(s.tp1HitAt) return {code:'TP1_DONE',label:'TP1 DONE ✅',detail:'TP1 reached — still ACTIVE toward TP2 / trailing stop',at:s.tp1HitAt,active:true};
+    return {code:'ACTIVE',label:'ACTIVE '+(s.direction||''),detail:'Still open — TP1/TP2/SL not reached yet',at:s.createdAt,active:true};
+  }
+  const o=String(s.outcome||s.status||'').toLowerCase();
+  const at=s.resolvedAt||s.closedAt||null;
+  if(o.includes('timeout')||o.includes('expir')) return {code:'EXPIRED',label:'EXPIRED ⏱',detail:'Time stop — closed at market',at,active:false,finalR:s.resultR};
+  if(o.includes('stop')||o.includes('sl')) return (s.resultR>0)
+    ? {code:'CLOSED',label:'CLOSED ✅',detail:'Trailing stop closed in profit',at,active:false,finalR:s.resultR}
+    : {code:'SL_HIT',label:'SL HIT ❌',detail:'Stop loss hit — signal closed',at,active:false,finalR:s.resultR};
+  return {code:'CLOSED',label:'CLOSED',detail:'Signal closed',at,active:false,finalR:s.resultR};
+}
+function lifecycleBanner(s){
+  const lc=lifecycleOf(s); if(!lc) return '';
+  const cls=lc.code==='SL_HIT'?'lcSl':lc.code==='EXPIRED'?'lcExpired':lc.code.startsWith('TP')||lc.code==='CLOSED'?'lcTp':'lcActive';
+  const when=lc.at?` · ${fmtWhen(lc.at)}`:'';
+  const fin=!lc.active&&lc.finalR!==null&&lc.finalR!==undefined?` · Final ${fmtR(lc.finalR)}`:'';
+  const miles=(lc.milestones||[]).map(m=>`${esc(m.label)} ${fmtWhen(m.at)}`).join(' · ');
+  return `<span class="lifecycleBanner ${cls}"><strong>${esc(lc.label)}</strong> — ${esc(lc.detail)}${when}${fin}${miles&&lc.code!=='TP1_DONE'&&lc.code!=='TP2_DONE'?`<br><small>${miles}</small>`:''}</span>`;
+}
+
 async function loadStats() {
   const s = await api('/api/stats');
   $('stats').innerHTML = [
@@ -142,7 +170,7 @@ async function loadHistory() {
   $('history').innerHTML = signals.length ? signals.map(s => `<tr class="historyRow" data-open-symbol="${esc(s.symbol)}" title="Tap for detail">
     <td>${esc(s.symbol)}</td><td>${badge(s.direction)}</td><td>${fmtPrice(s.symbol, s.entry)}</td>
     <td>${fmtPrice(s.symbol, s.takeProfit1)}</td><td>${fmtPrice(s.symbol, s.trailingStop ?? s.stopLoss)}</td>
-    <td class="${s.resultR > 0 ? 'win' : s.resultR < 0 ? 'loss' : ''}">${esc((s.outcome || s.status).replace(/_/g, ' '))}${s.newsRisk ? ' ⚠️ news risk' : ''}</td>
+    <td class="${s.resultR > 0 ? 'win' : s.resultR < 0 ? 'loss' : ''}">${lifecycleBanner(s)}${s.newsRisk ? ' ⚠️ news risk' : ''}</td>
     <td>${s.resultR === undefined || s.resultR === null ? '-' : fmtR(s.resultR)}</td>
     <td>${esc(new Date(s.createdAt).toLocaleString())}</td></tr>`).join('')
     : '<tr><td colspan="8" class="muted">No signals yet. The first scan will appear here — wins and losses.</td></tr>';
@@ -199,7 +227,7 @@ function renderMarkets() {
     const price = approved ? s.entry : s.referencePrice;
     const pub = publishingLabel(s);
     return `<button type="button" class="marketCard${active ? ' hasActive' : ''}" data-open-symbol="${esc(s.symbol)}" aria-label="Open ${esc(s.symbol)} detail">
-      <span class="mcTop"><strong>${esc(s.symbol)}</strong>${badge(headline)}</span>
+      <span class="mcTop"><strong>${esc(s.symbol)}</strong>${badge(headline)}</span>${active?lifecycleBanner(active):''}
       ${active ? `<span class="mcPrice">Active entry <b>${fmtPrice(s.symbol, active.entry)}</b> · Initial SL <b>${fmtPrice(s.symbol, active.initialStopLoss ?? active.stopLoss)}</b> · Trailing <b>${fmtPrice(s.symbol, active.trailingStop)}</b></span>
       <span class="mcMeta">TP1 / TP2 ${fmtPrice(s.symbol, active.takeProfit1)} / ${fmtPrice(s.symbol, active.takeProfit2)} · Reference Price ${fmtPrice(s.symbol, active.referencePrice ?? s.referencePrice)}${active.unrealizedR === null || active.unrealizedR === undefined ? '' : ` · Unrealized ${fmtR(active.unrealizedR)} (gross, latest scan)`} · paper</span>`
       : `<span class="mcPrice">${approved ? 'Entry' : 'Reference Price'} <b>${fmtPrice(s.symbol, price)}</b></span>`}
@@ -250,7 +278,7 @@ function openMarketDetail(symbol) {
     <div class="sectionHead"><h2 tabindex="-1" id="detailTitle">${esc(symbol)}</h2></div>
     <p>${badge(active ? `ACTIVE ${active.direction}` : approved ? s.direction : decisionLabel(s))} <span class="badge notrade">PAPER / UNVALIDATED</span></p>
     ${active ? `<div class="activeSignalBox">
-      <h3>Active ${esc(active.direction)} paper signal</h3>
+      <h3>Active ${esc(active.direction)} paper signal</h3>${lifecycleBanner(active)}
       <p class="muted">Still open. The latest scan below is about opening a new signal — it does not close or hide this one.</p>
       ${kvTiles([
         ['Signal ID', idValue(active.id)], ['Direction', 'ACTIVE '+esc(active.direction)],
@@ -283,7 +311,7 @@ function openMarketDetail(symbol) {
     <h3>Strategy requirements (latest scan)</h3><ul class="checks">${filterChecks(s)}</ul>
     <h3>Why this scan decision</h3><ul class="reasons">${(s.reasons || ['No explanation recorded for this scan.']).map(r => `<li>${esc(r)}</li>`).join('')}</ul>
     <h3>Relevant scheduled news</h3>${news.length ? news.map(e => `<p class="muted">${esc(e.currency)} ${esc(e.name)} — ${esc(new Date(e.at).toLocaleString())} (${esc(e.impact)}). Schedule only; forecast/actual not shown (licensed).</p>`).join('') : '<p class="muted">No upcoming scheduled events for these currencies in the loaded calendar window.</p>'}
-    <h3>Signal history for ${esc(symbol)}</h3>${hist.length ? hist.map(x => `<p class="muted">${esc(x.direction)} · ${esc((x.outcome || x.status).replace(/_/g, ' '))} · ${x.resultR === null || x.resultR === undefined ? 'open' : fmtR(x.resultR)} · ${esc(new Date(x.createdAt).toLocaleString())}</p>`).join('') : '<p class="muted">No approved signals recorded for this instrument yet.</p>'}`;
+    <h3>Signal history for ${esc(symbol)}</h3>${hist.length ? hist.map(x => `<div class="muted">${esc(x.direction)} ${lifecycleBanner(x)} · created ${esc(new Date(x.createdAt).toLocaleString())}</div>`).join('') : '<p class="muted">No approved signals recorded for this instrument yet.</p>'}`;
   showDetailView();
 }
 function showDetailView() {
@@ -318,7 +346,7 @@ function openSignalBySymbol(symbol, returnTab) {
   $('marketDetail').innerHTML = `
     <button type="button" class="secondary backBtn" id="closeDetail">← Back</button>
     <div class="sectionHead"><h2 tabindex="-1" id="detailTitle">${esc(symbol)}</h2></div>
-    ${sig ? `<p>${badge(sig.status === 'active' ? `ACTIVE ${sig.direction}` : sig.direction)} <span class="badge notrade">PAPER / UNVALIDATED</span></p>
+    ${sig ? `${lifecycleBanner(sig)}<p>${badge(sig.status === 'active' ? `ACTIVE ${sig.direction}` : sig.direction)} <span class="badge notrade">PAPER / UNVALIDATED</span></p>
     ${kvTiles([
       ['Signal ID', idValue(sig.id)], ['Entry', fmtPrice(symbol,sig.entry)],
       ['Initial SL', fmtPrice(symbol,sig.initialStopLoss ?? sig.stopLoss)],
@@ -347,7 +375,7 @@ function renderApprovedSignals() {
     else if (st.includes('invalid')) groups.Invalidated.push(s);
     else groups.Completed.push(s);
   });
-  const card = s => `<article class="signal signalCard" role="button" tabindex="0" data-open-symbol="${esc(s.symbol)}" aria-label="Open ${esc(s.symbol)} detail"><h3>${esc(s.symbol)} ${badge(s.status === 'active' ? `ACTIVE ${s.direction}` : s.direction)} <span class="badge notrade">EXPERIMENTAL PAPER</span></h3>
+  const card = s => `<article class="signal signalCard" role="button" tabindex="0" data-open-symbol="${esc(s.symbol)}" aria-label="Open ${esc(s.symbol)} detail">${lifecycleBanner(s)}<h3>${esc(s.symbol)} ${badge(s.status === 'active' ? `ACTIVE ${s.direction}` : s.direction)} <span class="badge notrade">EXPERIMENTAL PAPER</span></h3>
     ${kvTiles([
       ['Signal ID', idValue(s.id)], ['Entry', fmtPrice(s.symbol,s.entry)],
       ['Initial SL', fmtPrice(s.symbol,s.initialStopLoss ?? s.stopLoss)],
@@ -927,10 +955,10 @@ async function loadInsights() {
       `<p>${esc(ds.source)}</p>`
       + `<p>Bias: <strong>${ds.biasCounts.bullish || 0} bullish · ${ds.biasCounts.bearish || 0} bearish · ${ds.biasCounts.neutral || 0} neutral</strong> (${ds.instrumentsScanned} scanned)</p>`
       + (ds.activeSignals.length
-        ? `<p><strong>Active paper signals</strong></p><ul>${ds.activeSignals.map(s => `<li><button type="button" class="linkBtn" data-open-symbol="${esc(s.symbol)}"><strong>${esc(s.symbol)} ${esc(s.direction)}</strong> Entry ${fmtPrice(s.symbol, s.entry)} · SL ${fmtPrice(s.symbol, s.stopLoss)} · TP1 ${fmtPrice(s.symbol, s.takeProfit1)} / TP2 ${fmtPrice(s.symbol, s.takeProfit2)} ›</button></li>`).join('')}</ul>`
+        ? `<p><strong>Active paper signals</strong></p><ul>${ds.activeSignals.map(s => `<li><button type="button" class="linkBtn" data-open-symbol="${esc(s.symbol)}"><strong>${esc(s.symbol)} ${esc(s.direction)}</strong> ${s.lifecycle?esc(s.lifecycle.label)+' — ':''}Entry ${fmtPrice(s.symbol, s.entry)} · SL ${fmtPrice(s.symbol, s.stopLoss)} · TP1 ${fmtPrice(s.symbol, s.takeProfit1)} / TP2 ${fmtPrice(s.symbol, s.takeProfit2)} ›</button></li>`).join('')}</ul>`
         : '<p>No active paper signals right now.</p>')
       + (ds.watching.length ? `<p><strong>Watching</strong></p><ul>${ds.watching.map(insightRow).join('')}</ul>` : '')
-      + (ds.resolvedToday.length ? `<p><strong>Resolved today</strong>: ${ds.resolvedToday.map(s => `${esc(s.symbol)} ${fmtR(s.resultR)}`).join(', ')}</p>` : '')
+      + (ds.resolvedToday.length ? `<p><strong>Resolved today</strong>: ${ds.resolvedToday.map(s => `${esc(s.symbol)} ${s.lifecycle?esc(s.lifecycle.label)+' ':''}${fmtR(s.resultR)}`).join(', ')}</p>` : '')
       + (ds.upcomingEvents.length ? `<p><strong>Upcoming events</strong></p><ul>${ds.upcomingEvents.map(e => `<li>${esc(e.name)} (${esc(e.currency || '')}) — ${esc(new Date(e.time).toLocaleString())}</li>`).join('')}</ul>` : '')
       + `<p class="muted">${esc(ds.disclaimer)}</p>`;
     $('weeklyOutlookBox').innerHTML =
