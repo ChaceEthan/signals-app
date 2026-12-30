@@ -10,6 +10,7 @@
  * confluence is an indicator count, neither is a prediction.
  */
 const { presentLatest } = require('./presentation');
+const { lifecycleOf } = require('./lifecycle');
 
 const DISCLAIMER = 'Paper/unvalidated educational analysis. Bias is an observation, not a prediction. '
   + 'Confluence is an indicator count (x/7), not a probability of winning. No guaranteed profit.';
@@ -60,7 +61,7 @@ function buildDailySummary({ latest = [], signals = [], events = [], now = Date.
   for (const r of all) counts[r.bias] = (counts[r.bias] || 0) + 1;
   const dayStart = new Date(now); dayStart.setUTCHours(0, 0, 0, 0);
   const resolvedToday = signals.filter(s => s.status !== 'active'
-    && s.closedAt && Date.parse(s.closedAt) >= dayStart.getTime());
+    && (s.resolvedAt || s.closedAt) && Date.parse(s.resolvedAt || s.closedAt) >= dayStart.getTime());
   const upcoming = events.filter(e => Date.parse(e.time || e.at || 0) >= now)
     .slice(0, 5).map(e => ({ name: e.name, currency: e.currency || null, time: e.time || e.at, impact: e.impact || null }));
   return {
@@ -74,10 +75,12 @@ function buildDailySummary({ latest = [], signals = [], events = [], now = Date.
       symbol: s.symbol, direction: s.direction, entry: s.entry,
       stopLoss: s.trailingStop ?? s.stopLoss,
       takeProfit1: s.takeProfit1, takeProfit2: s.takeProfit2,
+      lifecycle: lifecycleOf(s),
       createdAt: s.createdAt || null, paper: true,
     })),
     resolvedToday: resolvedToday.map(s => ({
-      symbol: s.symbol, direction: s.direction, resultR: s.resultR ?? null, closedAt: s.closedAt,
+      symbol: s.symbol, direction: s.direction, resultR: s.resultR ?? null,
+      lifecycle: lifecycleOf(s), closedAt: s.resolvedAt || s.closedAt || null,
     })),
     upcomingEvents: upcoming,
     noQualifyingSetup: all.filter(r => r.state === 'NO_QUALIFYING_SETUP').map(r => r.symbol),

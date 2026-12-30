@@ -28,6 +28,7 @@
  */
 const { presentLatest } = require('./presentation');
 const { FROZEN_V2 } = require('./diagnostics');
+const { lifecycleOf } = require('./lifecycle');
 const { normalizeSymbol } = require('./paper-focus');
 
 const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -248,6 +249,7 @@ function detailedActiveSignal(signal, {
     takeProfit2: num(signal.takeProfit2),
     tp1: num(signal.takeProfit1),
     tp2: num(signal.takeProfit2),
+    lifecycle: lifecycleOf(signal),
     tp1HitAt: isoOf(signal.tp1HitAt),
     tp2HitAt: isoOf(signal.tp2HitAt),
     bestPrice: num(signal.bestPrice),

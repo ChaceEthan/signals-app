@@ -16,6 +16,7 @@ const { createBacktestJobRunner } = require('./backtest-job');
 const { telegramAllowed, telegramAllowlist, paperTradingStatus, statsSplit } = require('./paper-focus');
 const tools = require('./tools');
 const { buildInsights } = require('./insights');
+const { lifecycleOf } = require('./lifecycle');
 const { buildDiagnostics, diagnosticsFunnel, telegramHealth, WINDOWS } = require('./diagnostics');
 const { presentSignal, winRatePresentation } = require('./presentation');
 const {
@@ -68,7 +69,7 @@ function statsFrom(signals) {
 // API view: creation record is mirrored in top-level fields; don't send it twice.
 function publicSignal(signal) {
   // Strips creation record + legacy confidence %; adds honest labels.
-  return presentSignal(signal);
+  return { ...presentSignal(signal), lifecycle: lifecycleOf(signal) };
 }
 
 function createApp({
