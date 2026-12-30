@@ -308,6 +308,17 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
       if (hooks.onListSchedulerHeartbeats) return hooks.onListSchedulerHeartbeats(limit);
       return [...(data.schedulerHeartbeats || [])].reverse().slice(0, limit).map(clone);
     },
+    /** Phase 5 PR B monitoring windows: Postgres queries on demand so a
+     * 7d/30d heartbeat-gap report is not limited to the last 500 rows.
+     * JSON mode keeps only the last 500 heartbeats — coverage is reported
+     * honestly by the monitoring endpoint, never assumed. */
+    async listSchedulerHeartbeatsSince(sinceMs, limit = 20000) {
+      assertReady();
+      if (hooks.onListSchedulerHeartbeatsSince) return hooks.onListSchedulerHeartbeatsSince(sinceMs, limit);
+      return (data.schedulerHeartbeats || [])
+        .filter(h => Date.parse(h.at || h.createdAt || '') >= sinceMs)
+        .slice(-limit).map(clone);
+    },
 
     async enqueueTelegram({ dedupeKey, kind, signalId = null, text, now = Date.now() }) {
       assertReady();

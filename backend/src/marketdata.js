@@ -181,17 +181,32 @@ class RequestBudget {
  * makes a 15-minute scan interval affordable on an 800-request/day budget.
  */
 class CandleCache {
-  constructor() { this.entries = new Map(); }
+  constructor() { this.entries = new Map(); this.hits = 0; this.misses = 0; this.sets = 0; }
   get(key, now = Date.now()) {
     const entry = this.entries.get(key);
-    if (!entry) return null;
-    if (Math.floor(entry.fetchedAt / HOUR_MS) !== Math.floor(now / HOUR_MS)) return null;
+    if (!entry) { this.misses += 1; return null; }
+    if (Math.floor(entry.fetchedAt / HOUR_MS) !== Math.floor(now / HOUR_MS)) { this.misses += 1; return null; }
+    this.hits += 1;
     return entry.candles;
   }
   set(key, candles, now = Date.now()) {
+    this.sets += 1;
     this.entries.set(key, { candles, fetchedAt: now });
   }
   clear() { this.entries.clear(); }
+  /** Admin monitoring: cache size/freshness + hit/miss counters (keys are symbols only, no secrets). */
+  stats(now = Date.now()) {
+    let freshEntries = 0;
+    for (const entry of this.entries.values()) {
+      if (Math.floor(entry.fetchedAt / HOUR_MS) === Math.floor(now / HOUR_MS)) freshEntries += 1;
+    }
+    return {
+      entries: this.entries.size, freshEntries,
+      hits: this.hits, misses: this.misses, sets: this.sets,
+      keys: [...this.entries.keys()],
+      note: 'same-UTC-hour candle cache (in-memory; empties on restart/sleep)',
+    };
+  }
 }
 
 /**
@@ -223,6 +238,12 @@ function createMarketData({
   function providerStatus() {
     return {
       binance: { configured: true, note: 'public API, no key needed (crypto)' },
+      cache: cache.stats(nowFn()),
+      lowerTimeframe: {
+        interval: '5m', cryptoOnly: true,
+        note: '5m resolution polling is Binance/crypto only. Forex/gold are not polled at 5m '
+          + '(Twelve Data free-tier quota); they resolve on completed H1 candles at scan time.',
+      },
       twelvedata: {
         configured: twelvedata.configured,
         note: twelvedata.configured
@@ -282,6 +303,34 @@ function createMarketData({
     };
   }
 
+  // Phase 5 PR B: completed 5m candles for CRYPTO active-signal resolution
+  // checks by the 5-minute monitor. Binance public data only — forex/gold
+  // deliberately throw 'lower_tf_not_polled' instead of spending Twelve
+  // Data credits every 5 minutes (8 instruments x 288/day = 2,304 credits,
+  // far over the 800/day free tier; the H1 scan would starve).
+  const FIVE_MIN_MS = 5 * 60000;
+  const lowerTfCache = new Map(); // symbol -> {candles, windowStart}
+  async function getLowerTimeframeCandles(instrument, { now = nowFn(), limit = 100 } = {}) {
+    const provider = providerFor(instrument);
+    if (provider !== 'binance') {
+      throw new MarketDataError(
+        `${instrument.symbol}: 5m polling is crypto-only (Twelve Data free-tier quota) — forex/gold resolve on completed H1 candles at scan time`,
+        'lower_tf_not_polled');
+    }
+    const symbol = instrument.providers.binance;
+    const windowStart = Math.floor(now / FIVE_MIN_MS) * FIVE_MIN_MS;
+    const cached = lowerTfCache.get(symbol);
+    if (cached && cached.windowStart === windowStart && !legacyFetchCandles) {
+      return { candles: cached.candles, provider, interval: '5m', fromCache: true };
+    }
+    const raw = legacyFetchCandles
+      ? await legacyFetchCandles(symbol, '5m', limit)
+      : await binance.fetchCandles(symbol, '5m', limit, fetchImpl, timeoutMs);
+    const candles = normalizeCandles(raw, { now, intervalMs: FIVE_MIN_MS });
+    lowerTfCache.set(symbol, { candles, windowStart });
+    return { candles, provider, interval: '5m', fromCache: false };
+  }
+
   /**
    * Latest price for resolving active signals. Crypto: Binance ticker (as
    * before). Forex/metals: last completed 1h close from the cached candles —
@@ -299,7 +348,7 @@ function createMarketData({
     return candles[candles.length - 1].close;
   }
 
-  return { getCandles, getPrice, providerStatus, budget, cache, twelvedata };
+  return { getCandles, getLowerTimeframeCandles, getPrice, providerStatus, budget, cache, twelvedata };
 }
 
 module.exports = {

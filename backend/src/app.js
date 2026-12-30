@@ -9,7 +9,7 @@ const { createMarketData } = require('./marketdata');
 const { createStoreFromEnv } = require('./store');
 const { evaluateResolution } = require('./resolution');
 const { hashPassword, verifyPassword, newSessionToken, safeEqual } = require('./auth');
-const { formatSignal, formatResolution, sendTelegram } = require('./telegram');
+const { formatSignal, formatResolution, formatMilestone, sendTelegram } = require('./telegram');
 const { loadCalendar, newsConfig, protectionFor, calendarStatus, publicEvent } = require('./calendar');
 const { sessionsAt } = require('./sessions');
 const { createBacktestJobRunner } = require('./backtest-job');
@@ -21,6 +21,11 @@ const {
   overlayLatestWithActiveSignal, sameInstrument, detailedActiveSignal,
   publishingEligibility, lastMonitoredFromEvents,
 } = require('./active-signal-state');
+const {
+  monitorIntervalMinutes, scanIntervalMinutes, windowStartFor, missedWindowCount,
+  createJobLock, heartbeatGaps, frequencyDiagnostics, staleInstruments,
+  hasEvaluatedCandle, LOWER_TF_LIMITATION, RENDER_FREE_LIMITATION,
+} = require('./monitoring');
 
 // Frontend PWA lives in ../frontend relative to the repo root
 // (backend/src -> ../../frontend). FRONTEND_DIR overrides for other layouts.
@@ -291,6 +296,31 @@ function createApp({
   }
 
   /**
+   * Append resolution steps to the audit ledger and enqueue Telegram
+   * updates through the deduped outbox: TP1/TP2 milestone updates
+   * (kind tp1/tp2, once per signal) and the final resolution (SL /
+   * trailing stop / time stop). The crypto-only allowlist inside
+   * enqueueTelegram suppresses gold/majors for every kind, recorded in
+   * the outbox — never silently dropped, never sent.
+   */
+  async function applyResolutionSteps(sig, evaluation) {
+    let updated = sig;
+    for (const step of evaluation.steps) {
+      ({ signal: updated } = await db.appendSignalEvent(sig.id, step.event, step.patch));
+    }
+    for (const step of evaluation.steps) {
+      if (step.event.type === 'tp1_hit' || step.event.type === 'tp2_hit') {
+        const kind = step.event.type === 'tp1_hit' ? 'tp1' : 'tp2';
+        await enqueueTelegram(kind, updated, formatMilestone(updated, kind));
+      }
+    }
+    if (evaluation.closed) {
+      await enqueueTelegram('resolution', updated, formatResolution(updated));
+    }
+    return updated;
+  }
+
+  /**
    * Resolve active signals conservatively from completed candles
    * (src/resolution.js), appending an audit event per step. `fetchedBySymbol`
    * reuses candles already fetched by this scan (no extra provider requests).
@@ -330,14 +360,8 @@ function createApp({
         now, sampledPrice, sampledPriceSource, sampledAt,
         costPct: fallbackCost ? fallbackCost.pct : undefined,
       });
-      let updated = sig;
-      for (const step of evaluation.steps) {
-        ({ signal: updated } = await db.appendSignalEvent(sig.id, step.event, step.patch));
-      }
-      if (evaluation.closed) {
-        updates.push(updated);
-        await enqueueTelegram('resolution', updated, formatResolution(updated));
-      }
+      const updated = await applyResolutionSteps(sig, evaluation);
+      if (evaluation.closed) updates.push(updated);
     }
     return updates;
   }
@@ -474,8 +498,20 @@ function createApp({
     // fetched. Signals created by this scan resolve from a later scan.
     const fetchedBySymbol = new Map(fetched.map(f => [f.symbol, f.data]));
     const resolved = await resolveActive(fetchedBySymbol);
-    // Phase 3: analyse + create (with entry-freshness and
+    // Phase 3: analyse + create (with entry-freshness, candle-dedupe and
     // contradictory-signal guards; every decision is a scan_run).
+    // Prior scan_runs for the candle-dedupe guard: entry generation only
+    // on a NEW completed H1 candle (Phase 5 PR B). Queried on demand so
+    // Postgres mode is not limited to rows loaded at init; a query failure
+    // falls back to the in-memory rows and is logged, never silent.
+    let priorScanRuns = db.data.scanRuns || [];
+    try {
+      if (typeof db.listScanRunsSince === 'function') {
+        priorScanRuns = await db.listScanRunsSince(now - 6 * 3600000);
+      }
+    } catch (e) {
+      console.error('candle dedupe scan_run lookup failed (using in-memory rows):', e.message);
+    }
     for (const { instrument, symbol, data } of fetched) {
       let result;
       if (data.freshness.stale) {
@@ -492,6 +528,15 @@ function createApp({
       let decision = result.direction === 'NO_TRADE' ? 'no_trade' : null;
       let blockedReason = null;
       let telegramStatus = null;
+      // Explicit candle-dedupe record stored on the scan_run decision.
+      const candleDedupe = {
+        sourceCandleCloseTime: result.sourceCandleCloseTime ?? null,
+        ...hasEvaluatedCandle({
+          scanRuns: priorScanRuns, signals: db.data.signals,
+          symbol, instrument: instrument.symbol,
+          sourceCandleCloseTime: result.sourceCandleCloseTime,
+        }),
+      };
 
       if (result.direction !== 'NO_TRADE') {
         const sourceClose = result.sourceCandleCloseTime;
@@ -509,7 +554,19 @@ function createApp({
           };
         }
       }
-      if (result.direction !== 'NO_TRADE') {
+      if (result.direction !== 'NO_TRADE' && candleDedupe.duplicate) {
+        // Repeated scan of the same completed H1 candle: entry generation
+        // happens only on a new candle, so this never creates a duplicate
+        // — even if cooldown expired or the first signal already closed.
+        blockedReason = 'duplicate_candle';
+        decision = 'blocked_duplicate_candle';
+        result = {
+          ...result,
+          reasons: [...result.reasons,
+            `Blocked: this completed 1h candle was already evaluated for ${symbol} (${candleDedupe.reason}, prior decision ${candleDedupe.priorDecision}); entry generation only happens on a new completed 1h candle. No duplicate signal created.`],
+        };
+      }
+      if (result.direction !== 'NO_TRADE' && !blockedReason) {
         const opposite = db.data.signals.find(s => s.symbol === symbol
           && s.status === 'active' && s.direction !== result.direction);
         const recent = db.data.signals.find(s => s.symbol === symbol && s.direction === result.direction &&
@@ -555,6 +612,7 @@ function createApp({
         telegramStatus,
         details: {
           blockedReason,
+          candleDedupe,
           originalDirection: result.originalDirection || null,
           stale: Boolean(data.freshness.stale),
           freshness: data.freshness,
@@ -583,23 +641,279 @@ function createApp({
       console.error('scheduler heartbeat write failed:', e.message);
     }
   }
-  async function scan({ source = 'manual' } = {}) {
-    await recordHeartbeat(source, 'started', {
-      schedulerMinutes: Number(env.SCAN_INTERVAL_MINUTES || 0),
+  // ---- Phase 5 PR B: 5-minute monitoring service ----
+  // Server interval job, independent of the PWA (server.js starts it;
+  // POST /api/admin/monitor runs one window manually). One in-process job
+  // lock is shared with scans so monitor resolution and scan resolution
+  // can never interleave on the same active signal. Idempotency: one run
+  // per fixed MONITOR_INTERVAL_MINUTES window (in-memory + durable
+  // heartbeat check, so a restart inside the same window does not repeat
+  // it). Missed windows (Render free sleep) are counted in the heartbeat
+  // and recovered with ONE catch-up run — never replayed.
+  const jobLock = createJobLock();
+  const monitorState = {
+    lastWindowStart: null, lastRunAt: null, lastStatus: null,
+    lastMissedWindows: 0, lastSummary: null, recentProviderFailures: [],
+  };
+  const scanState = { lastRunAt: null, lastStatus: null };
+
+  function latestEntries() {
+    return enabledInstruments().map(instrument => {
+      const symbol = displaySymbol(instrument);
+      return {
+        symbol, instrument: instrument.symbol, assetClass: instrument.assetClass,
+        latest: db.data.latest[symbol] || null,
+      };
     });
-    try {
-      const out = await scanOnce();
-      await recordHeartbeat(source, 'completed', {
-        scannedAt: out.scannedAt,
-        results: out.results.length,
-        skipped: out.skipped.length,
-        resolved: out.resolved.length,
-        decisions: out.results.map(r => `${r.symbol}:${r.direction}`),
+  }
+  function newsBlockedNow(now) {
+    return enabledInstruments()
+      .map(instrument => ({ instrument, protection: protectionFor(calendarProvider, instrument, now, newsCfg) }))
+      .filter(x => x.protection.blocked)
+      .map(x => ({
+        symbol: displaySymbol(x.instrument), instrument: x.instrument.symbol,
+        reason: x.protection.reason,
+        events: (x.protection.events || []).map(e => ({ name: e.name, currency: e.currency, at: e.at })),
+      }));
+  }
+
+  /**
+   * Active-signal check for the monitor. Crypto: completed Binance 5m
+   * candles + sampled ticker through the existing conservative resolution
+   * (same-candle stop-first). Forex/gold: NO 5m polling (Twelve Data
+   * quota) — expiry is reported as due and resolution stays with the H1
+   * scan; no exit price is ever invented here.
+   */
+  async function monitorActiveSignals(now) {
+    const checked = [];
+    const resolved = [];
+    const milestones = [];
+    const providerFailures = [];
+    const expiryDue = [];
+    const lowerTfSkipped = [];
+    for (const sig of db.data.signals.filter(x => x.status === 'active')) {
+      const instrument = findInstrument(registry, sig.instrument || sig.symbol);
+      const createdMs = Date.parse(sig.createdAt || '');
+      const deadlineMs = sig.maxHoldHours && Number.isFinite(createdMs)
+        ? createdMs + sig.maxHoldHours * 3600000 : null;
+      const expiry = deadlineMs !== null && now >= deadlineMs;
+      const newsRisk = instrument
+        ? protectionFor(calendarProvider, instrument, now, newsCfg).blocked : false;
+      const row = {
+        id: sig.id, symbol: sig.symbol, instrument: sig.instrument || null,
+        assetClass: sig.assetClass || null, direction: sig.direction,
+        ageMinutes: Number.isFinite(createdMs) ? Math.round((now - createdMs) / 60000) : null,
+        expiryDue: expiry, newsRisk,
+        lastResolutionCandleCloseTime: sig.lastResolutionCandleCloseTime
+          ? new Date(sig.lastResolutionCandleCloseTime).toISOString() : null,
+        resolution: null,
+      };
+      if (!instrument || providerFor(instrument) !== 'binance') {
+        row.resolution = 'h1_scan_only_no_5m_polling';
+        lowerTfSkipped.push(sig.symbol);
+        if (expiry) expiryDue.push({ id: sig.id, symbol: sig.symbol, note: 'time stop due; closes at the next H1 scan resolution (no invented exit price)' });
+        checked.push(row);
+        continue;
+      }
+      let candles = [];
+      let sampledPrice = null;
+      try {
+        if (typeof market.getLowerTimeframeCandles !== 'function') {
+          throw Object.assign(new Error('market data layer has no 5m candle support'), { code: 'lower_tf_unavailable' });
+        }
+        candles = (await market.getLowerTimeframeCandles(instrument, { now })).candles;
+      } catch (e) {
+        providerFailures.push({
+          symbol: sig.symbol, provider: 'binance', task: 'fetch_5m_candles',
+          code: e.code || 'provider_error', error: e.message, at: new Date(now).toISOString(),
+        });
+      }
+      try {
+        sampledPrice = await market.getPrice(instrument, { now });
+      } catch (e) {
+        providerFailures.push({
+          symbol: sig.symbol, provider: 'binance', task: 'fetch_price',
+          code: e.code || 'provider_error', error: e.message, at: new Date(now).toISOString(),
+        });
+      }
+      if (!candles.length && sampledPrice === null) {
+        row.resolution = 'provider_unavailable';
+        checked.push(row);
+        continue;
+      }
+      const fallbackCost = estimatedRoundTripCost(instrument, sig.entry);
+      const evaluation = evaluateResolution(sig, candles, {
+        now, sampledPrice, sampledPriceSource: 'binance_ticker_sampled', sampledAt: now,
+        costPct: fallbackCost ? fallbackCost.pct : undefined,
       });
-      return out;
-    } catch (e) {
-      await recordHeartbeat(source, 'failed', { error: e.message });
-      throw e;
+      const updated = await applyResolutionSteps(sig, evaluation);
+      for (const step of evaluation.steps) {
+        if (step.event.type === 'tp1_hit' || step.event.type === 'tp2_hit') {
+          milestones.push({ id: sig.id, symbol: sig.symbol, kind: step.event.type });
+        }
+      }
+      row.resolution = evaluation.closed ? `closed:${evaluation.outcome}` : 'checked_5m';
+      row.steps = evaluation.steps.length;
+      if (evaluation.closed) {
+        resolved.push({ id: updated.id, symbol: updated.symbol, outcome: updated.outcome, resultR: updated.resultR });
+      } else if (expiry) {
+        expiryDue.push({ id: sig.id, symbol: sig.symbol, note: 'time stop due but no closing candle/sample yet' });
+      }
+      checked.push(row);
+    }
+    return { checked, resolved, milestones, providerFailures, expiryDue, lowerTfSkipped };
+  }
+
+  async function monitorOnce({ source = 'monitor', force = false } = {}) {
+    const intervalMinutes = monitorIntervalMinutes(env);
+    const now = nowFn();
+    if (intervalMinutes === 0 && !force) {
+      return { ok: false, skipped: true, reason: 'monitor_disabled', intervalMinutes,
+        note: 'Set MONITOR_INTERVAL_MINUTES=5 in host env to enable (default is 5 when unset).' };
+    }
+    const intervalMs = (intervalMinutes || 5) * 60000;
+    const windowStart = windowStartFor(now, intervalMs);
+    const windowStartIso = new Date(windowStart).toISOString();
+    if (!force && monitorState.lastWindowStart === windowStart) {
+      return { ok: true, skipped: true, reason: 'duplicate_window', windowStart: windowStartIso, intervalMinutes };
+    }
+    const release = jobLock.tryAcquire('monitor', now);
+    if (!release) {
+      return { ok: true, skipped: true, reason: 'job_locked', lockedBy: jobLock.owner,
+        windowStart: windowStartIso, intervalMinutes };
+    }
+    try {
+      // Durable idempotency + missed-window recovery from heartbeats, so a
+      // restart inside the same window does not repeat the run and sleep
+      // gaps are counted from the record, not from process memory.
+      let previousWindowStart = monitorState.lastWindowStart;
+      try {
+        const recent = await db.listSchedulerHeartbeats(100);
+        const monitorRows = recent.filter(h => h.source === 'monitor'
+          && h.details && h.details.windowStart);
+        const sameWindow = monitorRows.filter(
+          h => Date.parse(h.details.windowStart) === windowStart);
+        if (!force && sameWindow.some(h => h.status === 'completed')
+          || (!force && sameWindow.some(h => h.status === 'started')
+            && !sameWindow.some(h => h.status === 'failed'))) {
+          monitorState.lastWindowStart = windowStart;
+          return { ok: true, skipped: true, reason: 'duplicate_window_durable',
+            windowStart: windowStartIso, intervalMinutes };
+        }
+        const previous = monitorRows
+          .map(h => Date.parse(h.details.windowStart))
+          .filter(t => Number.isFinite(t) && t < windowStart)
+          .sort((a, b) => b - a)[0];
+        if (previous !== undefined) previousWindowStart = previous;
+      } catch (e) {
+        console.error('monitor heartbeat lookup failed (continuing with in-memory state):', e.message);
+      }
+      const missedWindows = missedWindowCount(previousWindowStart, windowStart, intervalMs);
+      await recordHeartbeat(source, 'started', {
+        windowStart: windowStartIso, intervalMinutes, missedWindows,
+        recovery: missedWindows > 0 ? 'single_catchup_run_missed_windows_not_replayed' : null,
+        lowerTimeframeLimitation: LOWER_TF_LIMITATION,
+      });
+      try {
+        const freshness = staleInstruments(latestEntries(), { now });
+        const newsBlocked = newsBlockedNow(now);
+        const active = await monitorActiveSignals(now);
+        let telegramFlush = [];
+        let telegramFlushError = null;
+        try {
+          telegramFlush = await flushTelegramOutbox(now);
+        } catch (e) {
+          telegramFlushError = e.message;
+        }
+        const providerFailures = [...active.providerFailures];
+        for (const entry of freshness.stale) {
+          if (entry.latestDirection === 'DATA_UNAVAILABLE') {
+            providerFailures.push({
+              symbol: entry.symbol, provider: null, task: 'latest_scan',
+              code: 'data_unavailable', error: entry.reasons.join('; '),
+              at: new Date(now).toISOString(),
+            });
+          }
+        }
+        if (telegramFlushError) {
+          providerFailures.push({
+            symbol: null, provider: 'telegram', task: 'outbox_flush',
+            code: 'telegram_flush_failed', error: telegramFlushError,
+            at: new Date(now).toISOString(),
+          });
+        }
+        const telegramCounts = { pending: 0, sent: 0, failed: 0, suppressed: 0 };
+        for (const entry of telegramFlush) {
+          if (telegramCounts[entry.status] !== undefined) telegramCounts[entry.status] += 1;
+        }
+        const summary = {
+          windowStart: windowStartIso, intervalMinutes, missedWindows,
+          staleInstruments: freshness.stale.map(x => x.symbol),
+          staleCount: freshness.staleCount,
+          newsBlocked: newsBlocked.map(x => x.symbol),
+          activeChecked: active.checked.length,
+          resolved: active.resolved, milestones: active.milestones,
+          expiryDue: active.expiryDue,
+          lowerTfSkipped: active.lowerTfSkipped,
+          telegramFlush: telegramCounts,
+          providerFailures,
+          lowerTimeframeLimitation: LOWER_TF_LIMITATION,
+        };
+        monitorState.lastWindowStart = windowStart;
+        monitorState.lastRunAt = now;
+        monitorState.lastStatus = 'completed';
+        monitorState.lastMissedWindows = missedWindows;
+        monitorState.lastSummary = summary;
+        monitorState.recentProviderFailures = [
+          ...providerFailures, ...monitorState.recentProviderFailures,
+        ].slice(0, 20);
+        await recordHeartbeat(source, 'completed', summary);
+        return {
+          ok: true, skipped: false, status: 'completed',
+          ranAt: new Date(now).toISOString(), ...summary,
+          freshness, newsBlocked, active: active.checked,
+          renderFreeLimitation: RENDER_FREE_LIMITATION,
+        };
+      } catch (e) {
+        monitorState.lastStatus = 'failed';
+        monitorState.lastRunAt = now;
+        await recordHeartbeat(source, 'failed', {
+          windowStart: windowStartIso, intervalMinutes, missedWindows, error: e.message,
+        });
+        console.error('monitor run failed:', e.message);
+        return { ok: false, skipped: false, status: 'failed', error: e.message,
+          windowStart: windowStartIso, intervalMinutes, missedWindows };
+      }
+    } finally {
+      release();
+    }
+  }
+
+  async function scan({ source = 'manual' } = {}) {
+    const release = await jobLock.acquireWait('scan', nowFn);
+    try {
+      await recordHeartbeat(source, 'started', {
+        schedulerMinutes: scanIntervalMinutes(env),
+      });
+      try {
+        const out = await scanOnce();
+        scanState.lastRunAt = nowFn();
+        scanState.lastStatus = 'completed';
+        await recordHeartbeat(source, 'completed', {
+          scannedAt: out.scannedAt,
+          results: out.results.length,
+          skipped: out.skipped.length,
+          resolved: out.resolved.length,
+          decisions: out.results.map(r => `${r.symbol}:${r.direction}`),
+        });
+        return out;
+      } catch (e) {
+        scanState.lastStatus = 'failed';
+        await recordHeartbeat(source, 'failed', { error: e.message });
+        throw e;
+      }
+    } finally {
+      release();
     }
   }
 
@@ -695,7 +1009,9 @@ function createApp({
           calendar: calendarStatus(calendarProvider, newsCfg, nowFn()),
           sessions: sessionsAt(nowFn()),
           telegramOutbox: await db.telegramOutboxCounts().catch(() => null),
-          schedulerMinutes: Number(env.SCAN_INTERVAL_MINUTES || 0),
+          schedulerMinutes: scanIntervalMinutes(env),
+          monitorIntervalMinutes: monitorIntervalMinutes(env),
+          monitoring: '5-minute server monitor (freshness/active/news/Telegram outbox) runs independently of the PWA while the process is awake; Render free sleep pauses it — see GET /api/admin/monitoring. Entry generation only on a new completed H1 candle.',
           storage,
           storageNote: storage.mode === 'postgres'
             ? 'Postgres persistence via DATABASE_URL (value never shown); immutable signal ledger + append-only events.'
@@ -926,11 +1242,103 @@ function createApp({
             now,
           }),
           scheduler: {
-            intervalMinutes: Number(env.SCAN_INTERVAL_MINUTES || 0),
+            intervalMinutes: scanIntervalMinutes(env),
+            monitorIntervalMinutes: monitorIntervalMinutes(env),
             heartbeats: heartbeats.slice(0, 10),
             note: 'Missing heartbeats = process asleep/down (Render free spins down with inactivity). Heartbeats record scans that ran; they do not keep the host awake.',
           },
         });
+      }
+      // Phase 5 PR B: monitoring status + frequency diagnostics.
+      // Admin-only; no secrets (provider quota/cache stats only).
+      if (p === '/api/admin/monitoring' && req.method === 'GET') {
+        if (!requireAdmin()) return;
+        const windowParam = url.searchParams.get('window') || '24h';
+        if (!WINDOWS[windowParam]) {
+          return sendJson(res, 400, { error: 'window must be one of 24h, 7d, 30d.' });
+        }
+        const now = nowFn();
+        const scanMinutes = scanIntervalMinutes(env);
+        const monitorMinutes = monitorIntervalMinutes(env);
+        const [runs, heartbeats] = await Promise.all([
+          db.listScanRunsSince(now - WINDOWS[windowParam]),
+          typeof db.listSchedulerHeartbeatsSince === 'function'
+            ? db.listSchedulerHeartbeatsSince(now - WINDOWS[windowParam])
+            : db.listSchedulerHeartbeats(500),
+        ]);
+        const byAtDesc = (a, b) => Date.parse(b.at || '') - Date.parse(a.at || '');
+        const lastScanHeartbeat = heartbeats
+          .filter(h => h.source !== 'monitor' && h.status === 'completed').sort(byAtDesc)[0] || null;
+        const lastMonitorHeartbeat = heartbeats
+          .filter(h => h.source === 'monitor' && h.status === 'completed').sort(byAtDesc)[0] || null;
+        const providers = market.providerStatus();
+        const freshness = staleInstruments(latestEntries(), { now });
+        return sendJson(res, 200, {
+          window: windowParam,
+          scheduler: {
+            scanIntervalMinutes: scanMinutes,
+            scanEnabled: scanMinutes > 0,
+            monitorIntervalMinutes: monitorMinutes,
+            monitorEnabled: monitorMinutes > 0,
+            jobLock: jobLock.status(),
+            processUptimeSeconds: Math.round(process.uptime()),
+            lastScanAt: lastScanHeartbeat ? lastScanHeartbeat.at : null,
+            nextScanAtEstimate: scanMinutes > 0 && lastScanHeartbeat
+              ? new Date(Date.parse(lastScanHeartbeat.at) + scanMinutes * 60000).toISOString() : null,
+            lastMonitorAt: lastMonitorHeartbeat ? lastMonitorHeartbeat.at : null,
+            nextMonitorWindowStart: monitorMinutes > 0
+              ? new Date(windowStartFor(now, monitorMinutes * 60000) + monitorMinutes * 60000).toISOString() : null,
+            lastMonitorSummary: monitorState.lastSummary,
+            recentProviderFailures: monitorState.recentProviderFailures,
+            note: 'nextScanAtEstimate is last completed scan + interval (the interval timer is not wall-clock aligned). '
+              + RENDER_FREE_LIMITATION,
+          },
+          heartbeatGaps: heartbeatGaps(heartbeats, { now, intervalMinutes: monitorMinutes || 5 }),
+          frequency: frequencyDiagnostics({
+            scanRuns: runs, heartbeats, outbox: db.data.telegramOutbox || [],
+            now, window: windowParam, windowMs: WINDOWS[windowParam],
+            scanInterval: scanMinutes, monitorInterval: monitorMinutes,
+          }),
+          providers: {
+            twelvedata: providers.twelvedata,
+            binance: providers.binance,
+            cache: providers.cache || null,
+            quotaNote: 'Twelve Data budget counter is in-memory and resets on restart/sleep; the same-hour candle cache is what keeps H1 scanning inside the free tier. The 5-minute monitor spends no Twelve Data credits.',
+          },
+          staleInstruments: freshness.stale,
+          freshness: { staleCount: freshness.staleCount, freshCount: freshness.freshCount, note: freshness.note },
+          activeSignals: db.data.signals.filter(x => x.status === 'active').map(x => ({
+            id: x.id, symbol: x.symbol, instrument: x.instrument || null,
+            assetClass: x.assetClass || null, direction: x.direction,
+            createdAt: x.createdAt,
+            lowerTfPolling: x.assetClass === 'crypto' ? '5m_binance' : 'none_h1_scan_only',
+          })),
+          newsBlocked: newsBlockedNow(now),
+          telegram: {
+            ...telegramHealth({
+              outbox: db.data.telegramOutbox || [],
+              signals: db.data.signals || [],
+              heartbeats,
+              configured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
+              allowlist: telegramAllowlist(env),
+              now,
+            }),
+            dailySummary: {
+              status: 'deferred',
+              reason: 'No daily summary is sent yet: it needs an agreed timezone/send time and per-day dedupe state so a sleeping/restarting Render free process cannot spam or silently skip days. Signal, TP-milestone and resolution updates already go through the deduped outbox.',
+            },
+          },
+          lowerTimeframeLimitation: LOWER_TF_LIMITATION,
+          renderFreeLimitation: RENDER_FREE_LIMITATION,
+          entryGeneration: 'Only on a new completed H1 candle: repeated scans of the same sourceCandleCloseTime are blocked as blocked_duplicate_candle (recorded on the scan_run). The monitor never creates entries.',
+        });
+      }
+      if (p === '/api/admin/monitor' && req.method === 'POST') {
+        if (!requireAdmin()) return;
+        const body = await readBody(req).catch(() => ({}));
+        return sendJson(res, 200, await monitorOnce({
+          source: 'monitor', force: Boolean(body && body.force),
+        }));
       }
       if (p === '/api/admin/telegram-health' && req.method === 'GET') {
         if (!requireAdmin()) return;
@@ -1090,7 +1498,7 @@ function createApp({
   });
 
   return {
-    server, scan, resolveActive, init, flushTelegramOutbox,
+    server, scan, monitorOnce, resolveActive, init, flushTelegramOutbox,
     store: db, instruments: registry, marketData: market, calendar: calendarProvider, backtestJobs,
   };
 }

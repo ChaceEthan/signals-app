@@ -426,7 +426,8 @@ Set these in **Render → your service → Environment**. See `backend/.env.exam
 | `TWELVEDATA_API_KEY` | from your free Twelve Data account (copied, **only in Render env, never in chat/GitHub**; without it forex/metals stay disabled) |
 | `INSTRUMENTS_ENABLED` / `INSTRUMENTS_DISABLED` | optional, e.g. `EUR/USD,XAU/USD,BTC/USD` (typed) |
 | `TWELVEDATA_DAILY_BUDGET` / `TWELVEDATA_PER_MINUTE` | optional guardrails, defaults `700` / `8` (typed) |
-| `SCAN_INTERVAL_MINUTES` | `15` (typed; `0` = scheduler off; signals only change on completed 1h candles, scans also update trailing stops) |
+| `SCAN_INTERVAL_MINUTES` | `15` (typed; `0` = scheduler off; entry generation only on a new completed 1h candle — repeated scans of the same candle are blocked as `duplicate_candle`) |
+| `MONITOR_INTERVAL_MINUTES` | `5` default when unset (typed; `0` = monitor off; 5-minute server monitor — freshness/active/news/Telegram outbox, crypto 5m resolution checks, forex/gold not 5m-polled for Twelve Data quota; only runs while the process is awake, Render free sleep pauses it — see `docs/MONITORING.md`) |
 | `SIGNAL_COOLDOWN_HOURS` | `4` (typed) |
 | `ADMIN_TOKEN` | invent a long random value (typed by you, only in Render) |
 | `TELEGRAM_BOT_TOKEN` | from @BotFather (copied, only in Render) |
@@ -512,6 +513,8 @@ Set these in **Render → your service → Environment**. See `backend/.env.exam
 | `POST /api/scan` | `x-admin-token` header | run a scan now (scheduler does this automatically) |
 | `GET /api/admin/diagnostics?window=24h\|7d\|30d` | `x-admin-token` header | rejection-code funnel per instrument (first gate + all codes) + Telegram health + scheduler heartbeat |
 | `GET /api/admin/telegram-health` | `x-admin-token` header | last sent/failed/published, pending, recent errors, heartbeat (no token/chat id shown) |
+| `GET /api/admin/monitoring?window=24h\|7d\|30d` | `x-admin-token` header | scheduler/monitor status, heartbeat gaps, frequency diagnostics (expected/completed/missed windows, rejection rates, approved, Telegram deliveries), Twelve Data budget + cache stats, stale instruments |
+| `POST /api/admin/monitor` | `x-admin-token` header | run one monitor window now (idempotent per 5-minute window unless `{"force":true}`) |
 
 ## Honest limits / not done yet
 
