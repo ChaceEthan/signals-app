@@ -43,9 +43,9 @@ function formatSignal(sig) {
 
 function formatResolution(sig) {
   const win = (sig.resultR || 0) > 0;
-  const label = sig.outcome === 'timeout' ? '⏱ TIME STOP (closed at market)'
-    : win ? '✅ TRAILING STOP — closed in profit' : '❌ STOP LOSS HIT';
-  const milestones = [sig.tp1HitAt ? 'TP1 reached' : null, sig.tp2HitAt ? 'TP2 reached' : null].filter(Boolean).join(', ');
+  const label = sig.outcome === 'timeout' ? '⏱ TIME STOP / EXPIRED (closed at market)'
+    : win ? '✅ TRAILING STOP — closed in profit' : '❌ SL hit — STOP LOSS HIT';
+  const milestones = [sig.tp1HitAt ? 'TP1 done ✅' : null, sig.tp2HitAt ? 'TP2 done ✅' : null].filter(Boolean).join(', ');
   const cost = sig.costR !== null && sig.costR !== undefined
     ? `\nNet ${esc(sig.resultR)}R after estimated round-trip cost ${esc(sig.costR)}R (gross ${esc(sig.grossResultR)}R).`
     : '';
@@ -61,7 +61,57 @@ function formatResolution(sig) {
 function formatMilestone(sig, kind) {
   const level = kind === 'tp2' ? sig.takeProfit2 : sig.takeProfit1;
   const label = kind === 'tp2' ? 'TP2' : 'TP1';
-  return `🧪 <b>PAPER / UNVALIDATED</b>\n<b>${esc(sig.symbol)} ${esc(sig.direction)} — ${label} reached</b> (${fmt(level)})\nEntry ${fmt(sig.entry)} · trailing stop now ${fmt(sig.trailingStop)}. Milestone only, not an exit; the trailing stop governs the close. Result will be recorded in public history (wins and losses).`;
+  return `🧪 <b>PAPER / UNVALIDATED</b>\n<b>${esc(sig.symbol)} ${esc(sig.direction)} — ${label} done ✅</b> (${fmt(level)})\nEntry ${fmt(sig.entry)} · trailing stop now ${fmt(sig.trailingStop)}. Milestone only, not an exit; the trailing stop governs the close. Result will be recorded in public history (wins and losses).`;
+}
+
+
+/**
+ * Crypto market-status digest (Telegram lifecycle PR): a periodic,
+ * honest watchlist summary so the channel is not silent between rare
+ * qualifying signals. Crypto only — gold/forex latest rows are filtered
+ * by the caller AND here (assetClass check) because Twelve Data free-tier
+ * licensing + no proven forex edge keep them app-only. NO_TRADE rows
+ * carry bias/confluence/ADX only: no entry/TP/SL is invented.
+ */
+function telegramDigestHours(env = process.env) {
+  const raw = env.TELEGRAM_DIGEST_HOURS;
+  if (raw === undefined || raw === null || raw === '') return 4;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) return 4;
+  return Math.min(24, n); // 0 = off
+}
+function digestWindowStart(now, hours) {
+  const ms = hours * 3600000;
+  return Math.floor(now / ms) * ms;
+}
+function formatMarketDigest(rows = [], { now = Date.now(), hours = 4 } = {}) {
+  const crypto = (rows || []).filter(r => r && r.assetClass === 'crypto');
+  const lines = [
+    '📊 <b>Crypto market status</b> (BTC/ETH/SOL watchlist)',
+    '🧪 <b>PAPER / UNVALIDATED</b> — market observation, not a signal. No profit guarantee.',
+  ];
+  if (!crypto.length) {
+    lines.push('No fresh crypto scan data yet — status unavailable, nothing invented.');
+  }
+  for (const r of crypto) {
+    const bias = r.marketBias || 'neutral';
+    const conf = r.confluence && r.confluence.label ? r.confluence.label : 'Confluence unavailable';
+    const adx = r.indicators && r.indicators.adx !== null && r.indicators.adx !== undefined
+      ? `ADX ${esc(r.indicators.adx)}` : 'ADX unavailable';
+    if (r.activeSignal) {
+      const a = r.activeSignal;
+      lines.push(`• <b>${esc(r.symbol)}</b>: ACTIVE ${esc(a.direction)} paper signal · entry ${fmt(a.entry)} · TP1 ${fmt(a.takeProfit1)} · TP2 ${fmt(a.takeProfit2)} · SL/trailing ${fmt(a.currentTrailingStop ?? a.trailingStop)} · ${esc(conf)} · ${adx}`);
+    } else {
+      const state = r.watchlistClassification === 'WATCHLIST_NEAR_SETUP' ? 'WATCHING (near setup, not a signal)'
+        : ['WAIT_FOR_NEWS', 'DATA_UNAVAILABLE', 'MARKET_CLOSED'].includes(r.scanStatus || r.status)
+          ? String(r.scanStatus || r.status).replace(/_/g, ' ')
+          : 'NO QUALIFYING SETUP';
+      lines.push(`• <b>${esc(r.symbol)}</b>: bias ${esc(bias)} · ${esc(conf)} · ${adx} · ${state} (needs 5/7 + ADX ≥30)`);
+    }
+  }
+  lines.push('Gold/forex stay app-only (data licensing + no proven edge). Signals are paper/unvalidated — do not trade real money on this.');
+  lines.push(`Digest ${new Date(now).toISOString()} · next in ~${esc(hours)}h (TELEGRAM_DIGEST_HOURS).`);
+  return lines.join('\n');
 }
 
 async function sendTelegram(text, { token = process.env.TELEGRAM_BOT_TOKEN, chatId = process.env.TELEGRAM_CHAT_ID, fetchImpl = fetch } = {}) {
@@ -90,4 +140,4 @@ async function sendTelegram(text, { token = process.env.TELEGRAM_BOT_TOKEN, chat
   return { sent: true };
 }
 
-module.exports = { formatSignal, formatResolution, formatMilestone, sendTelegram };
+module.exports = { formatSignal, formatResolution, formatMilestone, formatMarketDigest, telegramDigestHours, digestWindowStart, sendTelegram };

@@ -9,7 +9,7 @@ const { createMarketData } = require('./marketdata');
 const { createStoreFromEnv } = require('./store');
 const { evaluateResolution } = require('./resolution');
 const { hashPassword, verifyPassword, newSessionToken, safeEqual } = require('./auth');
-const { formatSignal, formatResolution, formatMilestone, sendTelegram } = require('./telegram');
+const { formatSignal, formatResolution, formatMilestone, formatMarketDigest, telegramDigestHours, digestWindowStart, sendTelegram } = require('./telegram');
 const { loadCalendar, newsConfig, protectionFor, calendarStatus, publicEvent } = require('./calendar');
 const { sessionsAt } = require('./sessions');
 const { createBacktestJobRunner } = require('./backtest-job');
@@ -205,6 +205,15 @@ function createApp({
       // be posted to the channel as if it were fresh. Record it as expired
       // (visible in outbox counts/history), never silently dropped or sent late.
       const createdMs = Date.parse(entry.createdAt || '');
+      // A market-status digest is only true for its window: never post a
+      // stale digest late as if it were current status.
+      const maxDigestAgeMs = Number(env.TELEGRAM_DIGEST_MAX_AGE_MINUTES || 60) * 60000;
+      if (entry.kind === 'digest' && Number.isFinite(createdMs) && now - createdMs > maxDigestAgeMs) {
+        const ageMin = Math.round((now - createdMs) / 60000);
+        results.push(await db.markTelegramExpired(entry.id,
+          `stale_digest_not_sent: age ${ageMin}m exceeds ${Math.round(maxDigestAgeMs / 60000)}m`, now));
+        continue;
+      }
       if (entry.kind === 'signal' && Number.isFinite(createdMs) && now - createdMs > maxSignalAgeMs) {
         const ageMin = Math.round((now - createdMs) / 60000);
         console.error(`telegram signal expired not sent: ${entry.dedupeKey} age ${ageMin}m > ${Math.round(maxSignalAgeMs / 60000)}m`);
@@ -253,6 +262,40 @@ function createApp({
     // Return the post-flush record: diagnostics need the real delivery
     // status (sent/pending/failed), not the pre-flush pending clone.
     return (db.data.telegramOutbox || []).find(o => o.id === entry.id) || entry;
+  }
+
+
+  /**
+   * Periodic crypto market-status digest through the same deduped
+   * outbox (kind digest, one per TELEGRAM_DIGEST_HOURS window, default
+   * 4h, 0=off). Dedupe key carries the window start, so restarts/sleep
+   * catch-up cannot spam duplicates and missed windows are not replayed.
+   * Skipped (recorded in the return value, not queued) when Telegram is
+   * not configured or no crypto scan exists yet — no invented status.
+   * Gold/forex rows never enter the digest (licensing + no edge).
+   */
+  async function maybeEnqueueTelegramDigest(now = nowFn()) {
+    const hours = telegramDigestHours(env);
+    if (hours === 0) return { status: 'disabled', hours };
+    if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) {
+      return { status: 'skipped_not_configured', hours };
+    }
+    const rows = latestWithActiveState().filter(r => r.assetClass === 'crypto'
+      && telegramAllowed({ symbol: r.symbol, instrument: r.instrument, assetClass: r.assetClass }, env));
+    if (!rows.length) return { status: 'skipped_no_crypto_scan', hours };
+    const windowStart = digestWindowStart(now, hours);
+    const dedupeKey = `digest:${new Date(windowStart).toISOString()}`;
+    const { created, entry } = await db.enqueueTelegram({
+      dedupeKey, kind: 'digest', signalId: null,
+      text: formatMarketDigest(rows, { now, hours }), now,
+    });
+    if (created) await flushTelegramOutbox(now);
+    const recorded = (db.data.telegramOutbox || []).find(o => o.id === entry.id) || entry;
+    return {
+      status: created ? recorded.status : 'duplicate_window',
+      hours, windowStart: new Date(windowStart).toISOString(),
+      outboxId: recorded.id, symbols: rows.map(r => r.symbol),
+    };
   }
 
   // Admin Telegram connectivity test: ONE clearly-labelled message through
@@ -825,6 +868,15 @@ function createApp({
         } catch (e) {
           telegramFlushError = e.message;
         }
+        // Crypto market-status digest (default every 4h, deduped per
+        // window). A digest failure must not fail the monitor run.
+        let telegramDigest = null;
+        try {
+          telegramDigest = await maybeEnqueueTelegramDigest(now);
+        } catch (e) {
+          telegramDigest = { status: 'failed', error: e.message };
+          console.error('telegram digest failed:', e.message);
+        }
         const providerFailures = [...active.providerFailures];
         for (const entry of freshness.stale) {
           if (entry.latestDirection === 'DATA_UNAVAILABLE') {
@@ -856,6 +908,7 @@ function createApp({
           expiryDue: active.expiryDue,
           lowerTfSkipped: active.lowerTfSkipped,
           telegramFlush: telegramCounts,
+          telegramDigest,
           providerFailures,
           lowerTimeframeLimitation: LOWER_TF_LIMITATION,
         };
@@ -1005,6 +1058,7 @@ function createApp({
             : 'disabled: TWELVEDATA_API_KEY not set in host env — crypto still works',
           telegramConfigured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
           telegramInstruments: telegramAllowlist(env),
+          telegramDigestHours: telegramDigestHours(env),
           paperTrading: paperTradingStatus(db.data.signals, { now: nowFn(), env }),
           calendar: calendarStatus(calendarProvider, newsCfg, nowFn()),
           sessions: sessionsAt(nowFn()),
@@ -1332,9 +1386,17 @@ function createApp({
               allowlist: telegramAllowlist(env),
               now,
             }),
-            dailySummary: {
-              status: 'deferred',
-              reason: 'No daily summary is sent yet: it needs an agreed timezone/send time and per-day dedupe state so a sleeping/restarting Render free process cannot spam or silently skip days. Signal, TP-milestone and resolution updates already go through the deduped outbox.',
+            marketDigest: {
+              status: telegramDigestHours(env) === 0 ? 'disabled' : 'enabled',
+              intervalHours: telegramDigestHours(env),
+              env: 'TELEGRAM_DIGEST_HOURS (default 4, 0=off)',
+              scope: 'crypto watchlist only (BTC/ETH/SOL); gold/forex app-only (licensing + no proven edge)',
+              dedupe: 'one digest per window via outbox dedupe_key digest:<windowStart>; stale digests expire instead of posting late',
+              lastDigest: (() => {
+                const rows = (db.data.telegramOutbox || []).filter(o => o.kind === 'digest')
+                  .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''));
+                return rows.length ? { status: rows[0].status, createdAt: rows[0].createdAt, sentAt: rows[0].sentAt || null } : null;
+              })(),
             },
           },
           lowerTimeframeLimitation: LOWER_TF_LIMITATION,
@@ -1507,7 +1569,7 @@ function createApp({
   });
 
   return {
-    server, scan, monitorOnce, resolveActive, init, flushTelegramOutbox,
+    server, scan, monitorOnce, resolveActive, init, flushTelegramOutbox, maybeEnqueueTelegramDigest,
     store: db, instruments: registry, marketData: market, calendar: calendarProvider, backtestJobs,
   };
 }
