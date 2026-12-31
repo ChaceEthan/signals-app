@@ -32,6 +32,11 @@
     alert('Signal copied — paste it anywhere. Paper/unvalidated.');
   }
 
+  // One auth system (app.js): every gated control goes to login first
+  // and returns to the exact tab/section/tool/card after login.
+  const gated = intent => !window.SignalsAuth || window.SignalsAuth.requireAuth(intent);
+  const remember = intent => { if (window.SignalsAuth) window.SignalsAuth.rememberDestination(intent); };
+
   // ---- Bottom nav: Home / Signals / News / Tools (Journal via drawer) ----
   const NAV = { markets: '🏠 Home', signals: '📈 Signals', calendar: '📰 News', more: '🧰 Tools' };
   document.querySelectorAll('.tabBtn').forEach(b => {
@@ -60,8 +65,10 @@
   const toggleDrawer = open => { $('drawer').classList.toggle('hidden', !open); $('drawerOverlay').classList.toggle('hidden', !open); };
   burger.onclick = () => toggleDrawer(true);
   $('drawerOverlay').onclick = () => toggleDrawer(false);
-  bell.onclick = () => gotoSection('more', 'settingsSection');
+  bell.onclick = () => { if (gated({ tab: 'more', section: 'settingsSection' })) gotoSection('more', 'settingsSection'); };
   function gotoSection(tab, section) {
+    if (section && !gated({ tab, section })) return;
+    remember({ tab, section });
     const btn = document.querySelector(`.tabBtn[data-tab="${tab}"]`);
     if (btn) btn.click();
     if (section) setTimeout(() => { const el = $(section); if (el) el.scrollIntoView({ behavior: 'smooth' }); }, 80);
@@ -94,7 +101,7 @@
     <div id="homeLatest" class="grid"><p class="muted">Loading…</p></div>
     <p class="muted">Confluence is an indicator count (x/7), never a win probability. Losses are included; small samples prove nothing.</p>`;
   if (marketsPanel) marketsPanel.prepend(home);
-  const allBtn = $('homeAllSignals'); if (allBtn) allBtn.onclick = () => gotoSection('signals');
+  const allBtn = $('homeAllSignals'); if (allBtn) allBtn.onclick = () => { if (gated({ tab: 'signals' })) gotoSection('signals'); };
 
   let historyCache = [];
   async function loadHome() {
@@ -133,11 +140,11 @@
   loadHome();
   document.addEventListener('click', e => {
     const fav = e.target.closest('[data-fav]');
-    if (fav) { e.stopPropagation(); const id = fav.dataset.fav;
+    if (fav) { e.stopPropagation(); if (!gated({ tab: 'markets' })) return; const id = fav.dataset.fav;
       favs.has(id) ? favs.delete(id) : favs.add(id);
       localStorage.setItem('signalsFavs', JSON.stringify([...favs])); fav.textContent = favs.has(id) ? '★' : '☆'; return; }
     const sh = e.target.closest('[data-share]');
-    if (sh) { e.stopPropagation(); const s = historyCache.find(x => (x.id || x.symbol) === sh.dataset.share); if (s) shareSignal(s); }
+    if (sh) { e.stopPropagation(); if (!gated({ tab: 'markets' })) return; const s = historyCache.find(x => (x.id || x.symbol) === sh.dataset.share); if (s) shareSignal(s); }
   });
 
   // ---- Signal detail: TP checklist (2 real targets), share, favorite ----
@@ -167,7 +174,7 @@
       <div class="row"><button type="button" id="detailShare">↗ Share Signal</button>
       <button type="button" class="secondary" id="detailFav">${favs.has(s.id || s.symbol) ? '★ Favorited' : '☆ Favorite'}</button></div>`;
     detail.appendChild(box);
-    box.querySelector('#detailShare').onclick = () => shareSignal(s);
+    box.querySelector('#detailShare').onclick = () => { if (gated({ symbol: sym, tab: 'markets' })) shareSignal(s); };
     box.querySelector('#detailFav').onclick = ev => {
       const id = s.id || s.symbol; favs.has(id) ? favs.delete(id) : favs.add(id);
       localStorage.setItem('signalsFavs', JSON.stringify([...favs]));
@@ -193,72 +200,126 @@
   if (toolsPanel) {
     const grid = document.createElement('section');
     grid.className = 'card'; grid.id = 'toolsGridSection';
+    const TOOL_DEFS = [['pipCalc', '🧮', 'Pip Calculator', 'Calculate pips in seconds'], ['lotCalc', '📐', 'Lot Size Calculator', 'Lot size based on risk'],
+      ['riskCalc', '🛡️', 'Risk Calculator', 'Calculate your risk amount'], ['sessionsTool', '🕐', 'Trading Sessions', 'Session times (Kigali)'],
+      ['calendarTool', '📅', 'Economic Calendar', 'Track important events'], ['strengthTool', '💪', 'Currency Strength', 'Derived from scan bias']];
     grid.innerHTML = `<h2>🧰 Tools</h2><div class="toolsGrid">
-      ${[['pipCalc', '🧮', 'Pip Calculator', 'Calculate pips in seconds'], ['lotCalc', '📐', 'Lot Calculator', 'Lot size based on risk'],
-         ['riskCalc', '🛡️', 'Risk Calculator', 'Calculate your risk amount'], ['sessionsTool', '🕐', 'Trading Sessions', 'Session times (Kigali)'],
-         ['calendarTool', '📅', 'Economic Calendar', 'Track important events'], ['strengthTool', '💪', 'Currency Strength', 'Derived from scan bias']]
-        .map(([id, icon, t, d]) => `<button type="button" class="toolCard" data-tool="${id}"><span class="toolIcon">${icon}</span><strong>${t}</strong><small>${d}</small></button>`).join('')}
-      </div>
-      <div id="toolBody"></div>`;
+      ${TOOL_DEFS.map(([id, icon, t, d]) => `<button type="button" class="toolCard" data-tool="${id}"><span class="toolIcon">${icon}</span><strong>${t}</strong><small>${d}</small></button>`).join('')}
+      </div>`;
     toolsPanel.prepend(grid);
-    const body = grid.querySelector('#toolBody');
+
+    // Each tool opens its OWN full-screen view (sessions/strength as a
+    // bottom sheet) replacing the grid — never appended below it, so
+    // there is no scroll-hunting. Back returns to Tools.
+    const toolView = document.createElement('div');
+    toolView.id = 'toolView'; toolView.className = 'toolView hidden';
+    toolView.setAttribute('role', 'dialog'); toolView.setAttribute('aria-modal', 'true');
+    toolView.innerHTML = `<div class="toolSheet">
+      <div class="toolHead"><button type="button" class="secondary backBtn" id="toolBack">← Back</button>
+      <h2 id="toolTitle" tabindex="-1">Tool</h2></div>
+      <div id="toolBody"></div></div>`;
+    document.body.appendChild(toolView);
+    const body = toolView.querySelector('#toolBody');
     const num = id => Number($(id) && $(id).value);
+    const field = (label, control) => `<label class="field"><span>${label}</span>${control}</label>`;
+    const resultCard = (label, id) => `<div class="resultCard"><span>${label}</span><p id="${id}" class="toolOut">—</p></div>`;
+    let openToolName = null;
+    function closeTool() {
+      toolView.classList.add('hidden');
+      document.body.classList.remove('tool-open');
+      const card = grid.querySelector(`[data-tool="${openToolName}"]`);
+      openToolName = null;
+      const btn = document.querySelector('.tabBtn[data-tab="more"]');
+      if (btn) btn.click();
+      if (card) card.focus({ preventScroll: true });
+    }
+    toolView.querySelector('#toolBack').onclick = closeTool;
+    toolView.addEventListener('click', e => { if (e.target === toolView) closeTool(); });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !toolView.classList.contains('hidden')) closeTool();
+    });
+    function openTool(name) {
+      if (!gated({ tab: 'more', tool: name })) return;
+      if (name === 'calendarTool') { gotoSection('calendar'); return; }
+      remember({ tab: 'more', tool: name });
+      openToolName = name;
+      const def = TOOL_DEFS.find(d => d[0] === name);
+      toolView.querySelector('#toolTitle').textContent = def ? def[2] : 'Tool';
+      toolView.classList.toggle('sheet', name === 'sessionsTool' || name === 'strengthTool');
+      toolView.classList.remove('hidden');
+      document.body.classList.add('tool-open');
+      body.innerHTML = '';
+      tools[name]();
+      toolView.querySelector('#toolTitle').focus({ preventScroll: true });
+      toolView.scrollTop = 0;
+    }
+    // After login (or session-expiry re-login), reopen the exact tool.
+    document.addEventListener('signals:pending-intent', e => {
+      const intent = e.detail || {};
+      if (intent.tool) openTool(intent.tool);
+      else if (intent.section) {
+        const el = $(intent.section);
+        if (el) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+      }
+    });
     const tools = {
       pipCalc() {
-        body.innerHTML = `<h3>Pip Calculator</h3><div class="row">
-          <select id="pPair" aria-label="Pair"><option>EUR/USD</option><option>GBP/USD</option><option>USD/JPY</option><option>XAU/USD</option><option>BTC/USD</option></select>
-          <input id="pLots" type="number" step="any" value="0.10" aria-label="Lot size">
-          <input id="pPips" type="number" step="any" value="12" aria-label="Number of pips"></div>
-          <button type="button" id="pGo">Calculate</button><p id="pOut" class="toolOut"></p>
-          <p class="muted">Estimate for USD-quoted pairs / gold (1 lot = 100,000 units, gold 100 oz). Your broker contract may differ.</p>`;
+        body.innerHTML = `<div class="toolForm">
+          ${field('Currency Pair', '<select id="pPair"><option>EUR/USD</option><option>GBP/USD</option><option>USD/JPY</option><option>XAU/USD</option><option>BTC/USD</option></select>')}
+          ${field('Lot Size', '<input id="pLots" type="number" step="any" value="0.10">')}
+          ${field('Number of Pips', '<input id="pPips" type="number" step="any" value="12">')}
+          <button type="button" class="toolGo" id="pGo">Calculate</button>
+          ${resultCard('Pip Value', 'pOut')}
+          <p class="muted">Estimate for USD-quoted pairs / gold (1 lot = 100,000 units, gold 100 oz). Your broker contract may differ.</p></div>`;
         $('pGo').onclick = () => {
           const pair = $('pPair').value, lots = num('pLots'), pips = num('pPips');
           const pipSize = pair.includes('JPY') ? 0.01 : pair.includes('XAU') ? 0.1 : pair.includes('BTC') ? 1 : 0.0001;
           const units = pair.includes('XAU') ? 100 : pair.includes('BTC') ? 1 : 100000;
           const perPip = pipSize * units * lots;
-          $('pOut').textContent = `Pip value ≈ $${perPip.toFixed(2)} per pip · ${pips} pips ≈ $${(perPip * pips).toFixed(2)}`;
+          $('pOut').textContent = `$${perPip.toFixed(2)} per pip · ${pips} pips ≈ $${(perPip * pips).toFixed(2)}`;
         };
       },
       lotCalc() {
-        body.innerHTML = `<h3>Lot Size Calculator</h3><div class="row">
-          <input id="lBal" type="number" step="any" value="5000" aria-label="Account balance USD">
-          <input id="lRisk" type="number" step="any" value="1" aria-label="Risk percent">
-          <input id="lSl" type="number" step="any" value="20" aria-label="Stop loss pips">
-          <input id="lPipVal" type="number" step="any" value="10" aria-label="Pip value per lot USD"></div>
-          <button type="button" id="lGo">Calculate</button><p id="lOut" class="toolOut"></p>
-          <p class="muted">Arithmetic, not advice. If the result is below your broker minimum lot, SKIP the trade.</p>`;
+        body.innerHTML = `<div class="toolForm">
+          ${field('Account Balance (USD)', '<input id="lBal" type="number" step="any" value="5000">')}
+          ${field('Risk (%)', '<input id="lRisk" type="number" step="any" value="1">')}
+          ${field('Stop Loss (Pips)', '<input id="lSl" type="number" step="any" value="20">')}
+          ${field('Pip Value per Lot (USD)', '<input id="lPipVal" type="number" step="any" value="10">')}
+          <button type="button" class="toolGo" id="lGo">Calculate</button>
+          ${resultCard('Recommended Lot Size', 'lOut')}
+          <p class="muted">Arithmetic, not advice. If the result is below your broker minimum lot, SKIP the trade.</p></div>`;
         $('lGo').onclick = () => {
           const riskUsd = num('lBal') * num('lRisk') / 100;
           const lots = riskUsd / (num('lSl') * num('lPipVal'));
           $('lOut').textContent = Number.isFinite(lots) && lots > 0
-            ? `Recommended lot size ≈ ${lots.toFixed(2)} lots (risk $${riskUsd.toFixed(2)})` : 'Check your numbers.';
+            ? `${lots.toFixed(2)} Lots (risk $${riskUsd.toFixed(2)})` : 'Check your numbers.';
         };
       },
       riskCalc() {
-        body.innerHTML = `<h3>Risk Calculator</h3><div class="row">
-          <input id="rBal" type="number" step="any" value="100" aria-label="Balance USD">
-          <input id="rPct" type="number" step="any" value="1" max="2" aria-label="Risk percent"></div>
-          <button type="button" id="rGo">Calculate</button><p id="rOut" class="toolOut"></p>
-          <p class="muted">Keep risk ≤1–2% per trade. No sizing rule makes a signal unable to lose.</p>`;
+        body.innerHTML = `<div class="toolForm">
+          ${field('Account Balance (USD)', '<input id="rBal" type="number" step="any" value="100">')}
+          ${field('Risk (%)', '<input id="rPct" type="number" step="any" value="1" max="2">')}
+          <button type="button" class="toolGo" id="rGo">Calculate</button>
+          ${resultCard('Risk Amount', 'rOut')}
+          <p class="muted">Keep risk ≤1–2% per trade. No sizing rule makes a signal unable to lose.</p></div>`;
         $('rGo').onclick = () => {
           const pct = Math.min(num('rPct'), 2), amt = num('rBal') * pct / 100;
-          $('rOut').textContent = `Risk amount $${amt.toFixed(2)} (${pct}% of $${num('rBal')}) · daily stop (3%) $${(num('rBal') * 0.03).toFixed(2)}`;
+          $('rOut').textContent = `$${amt.toFixed(2)} (${pct}% of $${num('rBal')}) · daily stop (3%) $${(num('rBal') * 0.03).toFixed(2)}`;
         };
       },
       async sessionsTool() {
-        body.innerHTML = '<h3>Trading Sessions</h3><p class="muted">Loading…</p>';
+        body.innerHTML = '<p class="muted">Loading…</p>';
         try {
           const ses = await (await fetch('/api/sessions')).json();
-          body.innerHTML = `<h3>Trading Sessions <small class="muted">(Kigali time, DST-correct)</small></h3>` +
+          body.innerHTML = `<p class="muted">Kigali time, DST-correct</p>` +
             ses.sessions.map(s => `<div class="tpRow"><span class="tpDot ${s.active ? 'hit' : ''}"></span>
               <span><strong>${esc(s.name)}</strong></span>
               <span>${new Date(s.openUtc).toLocaleTimeString('en-GB', { timeZone: 'Africa/Kigali', hour: '2-digit', minute: '2-digit' })} – ${new Date(s.closeUtc).toLocaleTimeString('en-GB', { timeZone: 'Africa/Kigali', hour: '2-digit', minute: '2-digit' })} CAT</span>
               ${s.active ? '<span class="badge buy">OPEN</span>' : ''}</div>`).join('');
-        } catch { body.innerHTML = '<h3>Trading Sessions</h3><p class="muted">Sessions unavailable right now.</p>'; }
+        } catch { body.innerHTML = '<p class="muted">Sessions unavailable right now.</p>'; }
       },
-      calendarTool() { gotoSection('calendar'); },
       async strengthTool() {
-        body.innerHTML = '<h3>Currency Strength</h3><p class="muted">Loading…</p>';
+        body.innerHTML = '<p class="muted">Loading…</p>';
         try {
           const d = await (await fetch('/api/insights')).json();
           const score = {};
@@ -267,19 +328,18 @@
           (d.weeklyOutlook.bullish || []).forEach(r => add(r.symbol, 1));
           (d.weeklyOutlook.bearish || []).forEach(r => add(r.symbol, -1));
           const rows = Object.entries(score).sort((x, y) => y[1] - x[1]);
-          body.innerHTML = `<h3>Currency Strength</h3>` + (rows.length ? rows.map(([c, v]) => {
+          body.innerHTML = (rows.length ? rows.map(([c, v]) => {
             const pct = Math.max(5, Math.min(95, 50 + v * 12));
             const col = pct >= 60 ? 'var(--green)' : pct <= 40 ? 'var(--red)' : 'var(--amber)';
             return `<div class="strengthRow"><strong>${esc(c)}</strong><span class="meter"><i style="width:${pct}%;background:${col}"></i></span><b style="color:${col}">${Math.round(pct)}</b></div>`;
           }).join('') : '<p class="muted">No scan bias yet.</p>')
             + '<p class="muted">Derived from our latest scan bias (bullish/bearish counts) — an observation, not a real-time strength feed and not a signal.</p>';
-        } catch { body.innerHTML = '<h3>Currency Strength</h3><p class="muted">Unavailable right now.</p>'; }
+        } catch { body.innerHTML = '<p class="muted">Unavailable right now.</p>'; }
       },
     };
     grid.addEventListener('click', e => {
       const b = e.target.closest('[data-tool]'); if (!b) return;
-      tools[b.dataset.tool]();
-      body.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      openTool(b.dataset.tool);
     });
 
     // ---- Settings + About (honest premium stays in premiumSection) ----
@@ -294,23 +354,20 @@
           <input type="checkbox" data-pref="${k}" ${prefs[k] ? 'checked' : ''}></label>`).join('')}
       <p class="muted" id="pushState"></p>
       <p class="muted">PREFERENCES</p>
-      <label class="settingRow"><span><strong>Language</strong><br><small class="muted">Ururimi</small></span>
-        <select id="langSel" aria-label="Language"><option value="en">English</option><option value="rw">Kinyarwanda</option></select></label>
+      <label class="settingRow"><span><strong>Language</strong><br><small class="muted">English only</small></span>
+        <select id="langSel" aria-label="Language"><option value="en" selected>English</option></select></label>
       <p class="muted">ACCOUNT</p>
       <button type="button" class="secondary" data-drawer-link="aboutSection">Privacy / Manual / Support / About</button>`;
     toolsPanel.appendChild(settings);
     const langSel = settings.querySelector('#langSel');
-    langSel.value = prefs.lang || 'en';
-    const applyLang = () => {
-      const rw = langSel.value === 'rw';
-      const labels = rw ? { markets: '🏠 Ahabanza', signals: '📈 Signals', calendar: '📰 Amakuru', more: '🧰 Ibikoresho' } : NAV;
-      document.querySelectorAll('.tabBtn').forEach(b => {
-        if (labels[b.dataset.tab]) b.innerHTML = '<span aria-hidden="true">' + labels[b.dataset.tab].split(' ')[0] + '</span>' + labels[b.dataset.tab].split(' ').slice(1).join(' ');
-      });
-      document.documentElement.lang = rw ? 'rw' : 'en';
-    };
-    applyLang();
-    langSel.onchange = () => { prefs.lang = langSel.value; savePrefs(); applyLang(); };
+    // English only: clear any saved non-English preference and restore
+    // English labels everywhere.
+    prefs.lang = 'en'; savePrefs();
+    document.documentElement.lang = 'en';
+    document.querySelectorAll('.tabBtn').forEach(b => {
+      if (NAV[b.dataset.tab]) b.innerHTML = '<span aria-hidden="true">' + NAV[b.dataset.tab].split(' ')[0] + '</span>' + NAV[b.dataset.tab].split(' ')[1];
+    });
+    langSel.onchange = () => { langSel.value = 'en'; prefs.lang = 'en'; savePrefs(); };
     settings.addEventListener('change', async e => {
       const box = e.target.closest('[data-pref]'); if (!box) return;
       prefs[box.dataset.pref] = box.checked; savePrefs();

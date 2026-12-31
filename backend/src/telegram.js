@@ -49,7 +49,7 @@ function dirEmoji(direction) {
   return direction === 'BUY' ? '🟢' : direction === 'SELL' ? '🔴' : '⚪';
 }
 const PAPER_LINE = '🧪 <b>Paper signal</b> · unvalidated — not real money';
-const RISK_LINE = '⚠️ Risk: Nta nyungu yizewe. Paper gusa — do not trade real money on this.';
+const RISK_LINE = '⚠️ Risk: No profit guarantee. Paper only — do not trade real money on this.';
 
 function formatSignal(sig) {
   const sym = sig.symbol;

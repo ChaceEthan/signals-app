@@ -24,6 +24,8 @@ const fmtR = n => n === null || n === undefined || !Number.isFinite(Number(n)) ?
 const fmt1 = n => n === null || n === undefined || !Number.isFinite(Number(n)) ? '-' : Number(n).toFixed(1);
 let currentUser = null;
 let pendingIntent = null;
+let lastDestination = { tab: 'markets' };
+const GATED_TABS = ['signals', 'journal', 'calendar', 'more'];
 let detailReturnTab = 'markets';
 // Compact detail tiles: label above value, 2 per row. Long values (UUIDs)
 // must never squeeze a label column into vertical letter-by-letter text.
@@ -47,7 +49,8 @@ function currentTab() {
 // remember where the user wanted to be, and return there after login.
 function requireAuth(intent) {
   if (currentUser) return true;
-  pendingIntent = intent || { tab: currentTab() };
+  pendingIntent = intent || lastDestination || { tab: currentTab() };
+  lastDestination = pendingIntent;
   showTab('markets');
   const login = $('loginSection');
   if (login) {
@@ -64,13 +67,24 @@ function runPendingIntent() {
   if (!pendingIntent || !currentUser) return;
   const intent = pendingIntent;
   pendingIntent = null;
+  lastDestination = intent;
   if (intent.symbol) { openSignalBySymbol(intent.symbol, intent.tab || 'markets'); return; }
   showTab(intent.tab || 'markets');
-  if (intent.section) {
+  // Redesign layer (tools/settings/drawer destinations) listens for this
+  // and reopens the exact tool/section the user originally tapped.
+  document.dispatchEvent(new CustomEvent('signals:pending-intent', { detail: intent }));
+  if (intent.section && !intent.tool) {
     const el = $(intent.section);
     if (el) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   }
 }
+// Bridge for redesign.js: one auth system everywhere, no bypass.
+window.SignalsAuth = {
+  isLoggedIn: () => Boolean(currentUser),
+  requireAuth,
+  currentTab,
+  rememberDestination: intent => { lastDestination = intent; },
+};
 let latestMarkets = [];
 let historySignals = [];
 let activeSignals = [];
@@ -99,7 +113,7 @@ async function api(path, opts = {}) {
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith('/api/auth') && path !== '/api/me') {
       currentUser = null;
-      requireAuth({ tab: currentTab() });
+      requireAuth(pendingIntent || lastDestination || { tab: currentTab() });
     }
     const err = new Error(data.error || ('HTTP ' + res.status));
     err.code = data.code || null;
@@ -426,6 +440,7 @@ async function refreshAuth() {
     $('logoutBtn').onclick = async () => { currentUser = null; await api('/api/auth/logout', { method: 'POST', body: '{}' }); location.reload(); };
     await loadSignals().catch(e => { $('signalsMeta').textContent = e.message; });
     loadJournal().catch(() => {});
+    if (pendingIntent) setTimeout(runPendingIntent, 60);
     api('/api/tools/preferences').then(({ preferences }) => {
       if (preferences) $('notifyInApp').checked = Boolean(preferences.notifyInApp);
     }).catch(() => {});
@@ -434,7 +449,7 @@ async function refreshAuth() {
     $('headerLoginBtn').onclick = () => requireAuth({ tab: currentTab() });
     $('loginSection').classList.remove('hidden');
     $('signalsSection').classList.add('hidden');
-    if ((location.hash || '') === '#journal') requireAuth({ tab: 'journal' });
+    if (GATED_TABS.includes(currentTab())) requireAuth({ tab: currentTab() });
   }
   return user;
 }
@@ -738,7 +753,8 @@ $('journalImport').addEventListener('change', async e => {
   } catch (err) { $('journalMsg').textContent = err.message; }
 });
 $('calcForm').addEventListener('submit', async e => {
-  e.preventDefault(); $('calcMsg').textContent = '';
+  e.preventDefault();
+  if (!requireAuth({ tab: 'more', section: 'calcForm' })) return; $('calcMsg').textContent = '';
   try {
     const r = await api('/api/tools/position-size', { method: 'POST', body: JSON.stringify({
       balance: $('cBalance').value, riskPct: $('cRisk').value,
@@ -790,6 +806,7 @@ $('scannerBtn').onclick = async () => {
   } catch (err) { $('scannerBox').textContent = err.message; }
 };
 $('researchBtn').onclick = async () => {
+  if (!requireAuth({ tab: 'more', section: 'researchBtn' })) return;
   try {
     const r = await api('/api/tools/research');
     $('researchBox').innerHTML = `
@@ -901,7 +918,8 @@ function showTab(name) {
   window.scrollTo({ top: 0 });
 }
 document.querySelectorAll('.tabBtn').forEach(btn => btn.addEventListener('click', () => {
-  if (btn.dataset.tab === 'journal' && !requireAuth({ tab: 'journal' })) return;
+  if (GATED_TABS.includes(btn.dataset.tab) && !requireAuth({ tab: btn.dataset.tab })) return;
+  lastDestination = { tab: btn.dataset.tab };
   $('panel-markets').classList.remove('detail-open');
   $('marketDetail').classList.add('hidden');
   showTab(btn.dataset.tab);
@@ -919,9 +937,10 @@ document.addEventListener('click', e => {
   if (gotoBtn) {
     const target = gotoBtn.dataset.goto;
     if (['markets', 'signals', 'journal', 'calendar', 'more'].includes(target)) {
-      if (target === 'journal' && !requireAuth({ tab: 'journal' })) return;
+      if (GATED_TABS.includes(target) && !requireAuth({ tab: target })) return;
       showTab(target);
     } else {
+      if (!requireAuth({ tab: 'more', section: target })) return;
       showTab('more');
       const el = $(target);
       if (el) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
