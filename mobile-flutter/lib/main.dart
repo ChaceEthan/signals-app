@@ -11,10 +11,10 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'Signals App',
+      title: 'ForexWise Signals',
       home: Scaffold(
         appBar: AppBar(
-          title: const Text('Signals App Login'),
+          title: const Text('ForexWise Signals Login'),
         ),
         body: const Center(
           child: Text(

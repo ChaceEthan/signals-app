@@ -53,7 +53,7 @@
   const drawer = document.createElement('div');
   drawer.innerHTML = `<div id="drawerOverlay" class="drawerOverlay hidden"></div>
   <aside id="drawer" class="drawer hidden" aria-label="Menu">
-    <div class="drawerHead"><strong>Signals App</strong><small>Live Buy/Sell</small></div>
+    <div class="drawerHead"><strong>ForexWise Signals</strong><small>Live Buy/Sell</small></div>
     <button type="button" class="drawerVip" data-drawer="premium">⭐ Premium — coming soon (payments off)</button>
     ${[['markets', '🏠 Home'], ['signals', '📈 Signals'], ['journal', '📓 Journal'], ['calendar', '📰 News & Calendar'], ['more', '🧰 Tools'], ['insights', '💡 Insights & Education'], ['research', '🔬 Research'], ['settings', '⚙️ Settings'], ['manual', '📖 User Manual'], ['support', '❓ Help & Support'], ['about', 'ℹ️ About'], ['privacy', '🔒 Privacy & Policies'], ['admin', '🔐 Admin (owner only)'], ['share', '↗️ Share App']]
       .map(([k, label]) => `<button type="button" class="drawerItem" data-drawer="${k}">${label}</button>`).join('')}
@@ -105,8 +105,8 @@
     else if (k === 'insights' || k === 'research' || k === 'admin' || k === 'privacy') openScreenLater(k);
     else if (k === 'manual' || k === 'about' || k === 'support') gotoSection('more', 'aboutSection');
     else if (k === 'share') {
-      const text = 'Signals App — honest paper signals, losses public: ' + location.origin;
-      if (navigator.share) { try { await navigator.share({ title: 'Signals App', text, url: location.origin }); } catch {} }
+      const text = 'ForexWise Signals — honest paper signals, losses public: ' + location.origin;
+      if (navigator.share) { try { await navigator.share({ title: 'ForexWise Signals', text, url: location.origin }); } catch {} }
       else if (navigator.clipboard) { await navigator.clipboard.writeText(text).catch(() => {}); alert('App link copied.'); }
     }
   });
@@ -117,7 +117,7 @@
   home.className = 'card homeCard'; home.id = 'homeCard';
   const hourKigali = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Kigali', hour: 'numeric', hour12: false }).format(new Date()));
   const greet = hourKigali < 12 ? 'Good Morning' : hourKigali < 18 ? 'Good Afternoon' : 'Good Night';
-  home.innerHTML = `<small class="muted">${greet}</small><h2>Signals App</h2>
+  home.innerHTML = `<small class="muted">${greet}</small><h2>ForexWise Signals</h2>
     <div class="homeStats" id="homeStats"><div class="stat"><b>…</b><span>Today</span></div>
     <div class="stat"><b>…</b><span>Win rate</span></div><div class="stat"><b>…</b><span>Open</span></div></div>
     <div class="chartCard" id="homeChart">
@@ -554,7 +554,7 @@
 
     const about = document.createElement('section');
     about.className = 'card'; about.id = 'aboutSection';
-    about.innerHTML = `<h2>ℹ️ About / Manual / Support</h2>
+    about.innerHTML = `<h2>ℹ️ About ForexWise Signals</h2>
       <p><strong>How it works:</strong> completed 1h candles + 4h trend, BUY/SELL only at confluence ≥5/7 and ADX ≥30, else NO TRADE.
       TP1 ≈1.5R, TP2 ≈2.5R, initial SL 2×ATR then trailing. Paper/unvalidated — demo only, no profit guarantee, losses public.</p>
       <p><strong>Privacy:</strong> your journal and account are yours; API keys/tokens stay in server env, never in the browser.
@@ -565,6 +565,7 @@
     const privacy = document.createElement('section');
     privacy.className = 'card'; privacy.id = 'privacySection';
     privacy.innerHTML = `<h2>🔒 Privacy & Policies</h2>
+      <p><strong>ForexWise Signals</strong></p>
       <h3>Privacy</h3>
       <p>Your account and journal are yours. We do not sell your data. Favorites and settings are stored only on this device.</p>
       <h3>Data & keys</h3>

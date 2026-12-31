@@ -1105,7 +1105,7 @@ function createApp({
         && !p.startsWith('/api/admin/') && p !== '/api/scan') {
         authedUser = await sessionUser(req);
         if (!authedUser) {
-          return sendJson(res, 401, { error: 'Login required. Register or log in to use Signals App.' });
+          return sendJson(res, 401, { error: 'Login required. Register or log in to use ForexWise Signals.' });
         }
       }
 
