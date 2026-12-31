@@ -193,6 +193,11 @@ class CandleCache {
     this.sets += 1;
     this.entries.set(key, { candles, fetchedAt: now });
   }
+  /** Any cached entry regardless of hour (market-closed chart reuse). */
+  peek(key) {
+    const entry = this.entries.get(key);
+    return entry ? entry.candles : null;
+  }
   clear() { this.entries.clear(); }
   /** Admin monitoring: cache size/freshness + hit/miss counters (keys are symbols only, no secrets). */
   stats(now = Date.now()) {
@@ -261,13 +266,14 @@ function createMarketData({
    * rate_limited / timeout / provider_error). One instrument throwing must
    * never abort the whole scan — the caller catches per instrument.
    */
-  async function getCandles(instrument, { now = nowFn(), limit = 300 } = {}) {
+  async function getCandles(instrument, { now = nowFn(), limit = 300, allowClosed = false } = {}) {
     const provider = providerFor(instrument);
-    if (instrument.tradingHours !== '24_7' && !isMarketOpen(instrument, now)) {
+    const closed = instrument.tradingHours !== '24_7' && !isMarketOpen(instrument, now);
+    if (closed && !allowClosed) {
       throw new MarketDataError(`${instrument.symbol}: market closed (weekend) — no fetch`, 'market_closed');
     }
     if (provider === 'twelvedata') {
-      const hourly = await twelvedata.fetchHourlyCandles(instrument, { limit, now });
+      const hourly = await twelvedata.fetchHourlyCandles(instrument, { limit, now, reuseStaleCache: closed });
       const candles = normalizeCandles(hourly, { now });
       return {
         candles, higherCandles: deriveH4(candles, { now }), provider,
@@ -300,6 +306,47 @@ function createMarketData({
     return {
       candles, higherCandles, provider,
       freshness: assessFreshness(candles, instrument, { now }),
+    };
+  }
+
+  /**
+   * Home chart candles: completed H1 (or H4 derived from the same H1
+   * fetch — no extra provider request) reusing the scan's same-hour
+   * cache and the shared Twelve Data budget. Completed candles only,
+   * never fabricated; a closed weekend market reuses cached candles
+   * and is labelled as such instead of refetching every hour.
+   */
+  async function getChartCandles(instrument, { now = nowFn(), timeframe = 'H1' } = {}) {
+    const tf = String(timeframe || 'H1').toUpperCase();
+    if (!['H1', 'H4'].includes(tf)) {
+      throw new MarketDataError(`Unsupported chart timeframe ${timeframe} (H1 or H4)`, 'bad_timeframe');
+    }
+    const marketOpen = instrument.tradingHours === '24_7' || isMarketOpen(instrument, now);
+    // limit 300 matches the scan fetch, so the chart normally hits the
+    // same-hour cache the scanner already paid for.
+    const data = await getCandles(instrument, { now, limit: 300, allowClosed: true });
+    const all = tf === 'H4' ? data.higherCandles : data.candles;
+    const candles = all.slice(tf === 'H4' ? -60 : -72);
+    if (!candles.length) {
+      throw new MarketDataError(`${instrument.symbol}: no completed ${tf} candles returned`, 'no_data');
+    }
+    const last = candles[candles.length - 1];
+    const prev = candles.length > 1 ? candles[candles.length - 2] : null;
+    const first = candles[0];
+    const pct = (a, b) => (a && b ? Math.round(((a - b) / b) * 10000) / 100 : null);
+    return {
+      symbol: instrument.symbol, timeframe: tf, provider: data.provider,
+      candles, lastPrice: last.close,
+      changePct: pct(last.close, prev && prev.close),
+      windowChangePct: pct(last.close, first.open),
+      marketOpen,
+      freshness: {
+        ...data.freshness,
+        stale: data.freshness.stale || !marketOpen,
+        reason: !marketOpen ? 'market closed — last completed candles' : data.freshness.reason,
+        ageMinutes: data.freshness.ageMs === null ? null : Math.round(data.freshness.ageMs / 60000),
+      },
+      note: 'Completed candles only (forming candle excluded). H4 is derived from the same H1 data — no extra provider request.',
     };
   }
 
@@ -362,7 +409,7 @@ function createMarketData({
     quoteCache.set(instrument.symbol, { price, windowStart });
     return { price, source: 'twelvedata_price', cached: false };
   }
-  return { getCandles, getLowerTimeframeCandles, getPrice, getIntradayPrice, providerStatus, budget, cache, twelvedata };
+  return { getCandles, getChartCandles, getLowerTimeframeCandles, getPrice, getIntradayPrice, providerStatus, budget, cache, twelvedata };
 }
 
 module.exports = {

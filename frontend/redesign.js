@@ -104,6 +104,18 @@
   home.innerHTML = `<small class="muted">${greet}</small><h2>Signals App</h2>
     <div class="homeStats" id="homeStats"><div class="stat"><b>…</b><span>Today</span></div>
     <div class="stat"><b>…</b><span>Win rate</span></div><div class="stat"><b>…</b><span>Open</span></div></div>
+    <div class="chartCard" id="homeChart">
+      <div class="sectionHead"><h3>Market Chart</h3>
+        <div class="tfToggle" role="group" aria-label="Timeframe">
+          <button type="button" class="tfBtn" data-tf="H1">H1</button>
+          <button type="button" class="tfBtn" data-tf="H4">H4</button>
+        </div></div>
+      <div class="pairChips" id="pairChips" aria-label="Choose pair"></div>
+      <div class="chartHead"><strong id="chartPair">—</strong>
+        <span id="chartPrice"></span><span id="chartChange"></span></div>
+      <canvas id="chartCanvas" height="220" aria-label="Candlestick chart"></canvas>
+      <p class="muted chartMeta" id="chartMeta">Loading chart…</p>
+    </div>
     <div class="sectionHead"><h3>Latest Signals</h3><button type="button" class="secondary" id="homeAllSignals">All ›</button></div>
     <div id="homeLatest" class="grid"><p class="muted">Loading…</p></div>
     <p class="muted">Confluence x/7 · not a win probability.</p>`;
@@ -143,6 +155,130 @@
         </article>`).join('') || '<p class="muted">No signals yet — NO TRADE is honest.</p>';
     } catch { const el = $('homeLatest'); if (el) el.textContent = 'Signals unavailable right now.'; }
   }
+  // ---- Home candlestick chart: real completed candles only ----
+  let chartPair = prefs.chartPair || 'GBP/USD';
+  let chartTf = prefs.chartTf === 'H4' ? 'H4' : 'H1';
+  let chartData = null;
+  function drawChart() {
+    const canvas = $('chartCanvas');
+    if (!canvas || !chartData || !chartData.candles || !chartData.candles.length) return;
+    const candles = chartData.candles;
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth || 320, h = 220;
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+    const levels = [];
+    const a = chartData.activeSignal;
+    if (a) {
+      if (Number.isFinite(a.entry)) levels.push(['Entry', a.entry, '#e2e8f0']);
+      const sl = a.trailingStop ?? a.stopLoss;
+      if (Number.isFinite(sl)) levels.push(['SL', sl, '#f87171']);
+      if (Number.isFinite(a.takeProfit1)) levels.push(['TP1', a.takeProfit1, '#10c98d']);
+      if (Number.isFinite(a.takeProfit2)) levels.push(['TP2', a.takeProfit2, '#10c98d']);
+    }
+    let min = Math.min(...candles.map(c => c.low), ...levels.map(l => l[1]));
+    let max = Math.max(...candles.map(c => c.high), ...levels.map(l => l[1]));
+    const pad = (max - min) * 0.08 || max * 0.001 || 1;
+    min -= pad; max += pad;
+    const axisW = 64, plotW = Math.max(40, w - axisW - 6), plotH = h - 24;
+    const y = v => 6 + (max - v) / (max - min) * plotH;
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.strokeStyle = 'rgba(71,85,105,.35)'; ctx.fillStyle = '#94a3b8'; ctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const v = min + (max - min) * i / 4, yy = y(v);
+      ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(plotW, yy); ctx.stroke();
+      ctx.fillText(price(chartData.symbol, v), plotW + 5, yy + 4);
+    }
+    const step = plotW / candles.length;
+    const bodyW = Math.max(2, Math.min(10, step * 0.62));
+    candles.forEach((c, i) => {
+      const x = i * step + step / 2;
+      const up = c.close >= c.open;
+      ctx.strokeStyle = up ? '#10c98d' : '#f87171';
+      ctx.fillStyle = up ? '#10c98d' : '#f87171';
+      ctx.beginPath(); ctx.moveTo(x, y(c.high)); ctx.lineTo(x, y(c.low)); ctx.stroke();
+      const top = y(Math.max(c.open, c.close));
+      const height = Math.max(1, Math.abs(y(c.open) - y(c.close)));
+      ctx.fillRect(x - bodyW / 2, top, bodyW, height);
+    });
+    ctx.setLineDash([5, 4]);
+    for (const [label, v, color] of levels) {
+      ctx.strokeStyle = color; ctx.fillStyle = color;
+      ctx.beginPath(); ctx.moveTo(0, y(v)); ctx.lineTo(plotW, y(v)); ctx.stroke();
+      ctx.fillText(label, 4, y(v) - 4);
+    }
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#94a3b8';
+    const fmtT = t => new Date(t).toLocaleString('en-GB', { timeZone: 'Africa/Kigali', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+    ctx.fillText(fmtT(candles[0].openTime), 0, h - 6);
+    const lastLabel = fmtT(candles[candles.length - 1].openTime) + ' CAT';
+    ctx.fillText(lastLabel, Math.max(0, plotW - ctx.measureText(lastLabel).width), h - 6);
+  }
+  async function loadChart() {
+    const meta = $('chartMeta');
+    document.querySelectorAll('.tfBtn').forEach(b => b.classList.toggle('active', b.dataset.tf === chartTf));
+    if (meta) meta.textContent = 'Loading chart…';
+    try {
+      const r = await fetch('/api/chart?symbol=' + encodeURIComponent(chartPair) + '&timeframe=' + chartTf);
+      const d = await r.json().catch(() => null);
+      if (d && Array.isArray(d.pairs) && d.pairs.length) {
+        $('pairChips').innerHTML = d.pairs.map(p =>
+          `<button type="button" class="pairChip${p === chartPair ? ' active' : ''}" data-pair="${esc(p)}">${flagsOf(p)} ${esc(p)}</button>`).join('');
+      }
+      if (!r.ok || !d || !d.available || !d.candles || !d.candles.length) {
+        chartData = null;
+        const canvas = $('chartCanvas');
+        if (canvas) { const ctx = canvas.getContext('2d'); ctx && ctx.clearRect(0, 0, canvas.width, canvas.height); }
+        $('chartPair').textContent = chartPair + ' · ' + chartTf;
+        $('chartPrice').textContent = ''; $('chartChange').textContent = '';
+        if (meta) meta.textContent = 'Chart unavailable right now — no data is invented. Try another pair or later.';
+        return;
+      }
+      chartData = d;
+      $('chartPair').textContent = d.symbol + ' · ' + d.timeframe;
+      $('chartPrice').textContent = price(d.symbol, d.lastPrice);
+      const ch = d.changePct;
+      $('chartChange').textContent = ch === null || ch === undefined ? '' : (ch >= 0 ? '▲ +' : '▼ ') + ch.toFixed(2) + '%';
+      $('chartChange').style.color = ch >= 0 ? 'var(--green)' : 'var(--red, #f87171)';
+      const last = d.candles[d.candles.length - 1];
+      const when = new Date(last.closeTime).toLocaleString('en-GB', { timeZone: 'Africa/Kigali', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' CAT';
+      const stale = !d.marketOpen ? 'Market closed — last completed candles.'
+        : d.freshness && d.freshness.stale ? 'Stale — last completed candle ' + when + '.' : 'Last completed candle ' + when + '.';
+      const sig = d.activeSignal ? ` Active ${d.activeSignal.direction} levels shown.` : '';
+      if (meta) meta.textContent = stale + sig + ' Completed candles only.';
+      drawChart();
+    } catch {
+      if (meta) meta.textContent = 'Chart unavailable right now — no data is invented.';
+    }
+  }
+  document.addEventListener('click', e => {
+    const chip = e.target.closest('[data-pair]');
+    if (chip) {
+      if (!gated({ tab: 'markets' })) return;
+      chartPair = chip.dataset.pair; prefs.chartPair = chartPair; savePrefs(); loadChart(); return;
+    }
+    const tf = e.target.closest('.tfBtn');
+    if (tf) {
+      if (!gated({ tab: 'markets' })) return;
+      chartTf = tf.dataset.tf; prefs.chartTf = chartTf; savePrefs(); loadChart();
+    }
+  });
+  let chartResizeTimer = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(chartResizeTimer);
+    chartResizeTimer = setTimeout(drawChart, 150);
+  });
+  document.addEventListener('signals:login', loadChart);
+  document.addEventListener('signals:logout', () => {
+    chartData = null;
+    const chips = $('pairChips'); if (chips) chips.innerHTML = '';
+    const meta = $('chartMeta'); if (meta) meta.textContent = '';
+    const canvas = $('chartCanvas');
+    if (canvas) { const ctx = canvas.getContext('2d'); ctx && ctx.clearRect(0, 0, canvas.width, canvas.height); }
+  });
+
   // Auth wall: home signal cards load only after login; logout clears
   // the cache and rendered cards so nothing leaks on the landing.
   document.addEventListener('signals:login', loadHome);
