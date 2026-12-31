@@ -53,7 +53,7 @@ test('settings toggles, English only, loaded and cached by service worker v17', 
   assert.match(telegram, /No profit guarantee\. Paper only/);
   assert.match(html, /redesign\.css/);
   assert.match(html, /redesign\.js/);
-  assert.match(sw, /signals-app-v19/);
+  assert.match(sw, /signals-app-v20/);
   assert.match(sw, /redesign\.js/);
 });
 
@@ -100,4 +100,41 @@ test('clean header/cards: no duplicate PAPER, round profile/bell icons, short wo
   assert.match(js, /gated\(\{ tab: 'more', section: 'settingsSection' \}\)/);
   assert.match(css, /\.roundIcon\{width:44px;height:44px/);
   assert.match(js, /'Win rate \(losses incl\.\)'/);
+});
+
+test('one screen per section: Tools grid only, drawer screens, Back, no mixed scroll page', () => {
+  // Generic full-screen view + hidden stash; sections move, not copy.
+  assert.match(js, /screenStash/);
+  assert.match(js, /id = 'screenView'/);
+  assert.match(js, /← Back/);
+  assert.match(js, /screenStack/);
+  assert.match(css, /#screenStash\{display:none/);
+  assert.match(css, /body\.auth-locked #screenView/);
+  // Every dumped section has its own screen.
+  for (const name of ['position', 'guard', 'portfolio', 'scanner', 'calendar',
+    'daily', 'weekly', 'education', 'insights', 'premium', 'research',
+    'researchLab', 'howItWorks', 'admin', 'settings', 'about',
+    'markets', 'overview', 'performance', 'history'])
+    assert.ok(js.includes(name + ': {'), name);
+  // Drawer reaches Insights/Research/Admin(owner)/Settings/About screens.
+  for (const item of ["'insights', '💡 Insights & Education'", "'research', '🔬 Research'",
+    "'admin', '🔐 Admin (owner only)'", "'settings', '⚙️ Settings'", "'about', 'ℹ️ About'"])
+    assert.ok(js.includes(item), item);
+  // Tools grid gains the former below-the-grid sections as cards;
+  // panel titles of the old mixed page are removed.
+  for (const card of ['Position Size', 'Small Account Guard', 'Portfolio Risk', 'Market Scanner'])
+    assert.ok(js.includes(card), card);
+  assert.match(js, /#panel-more > \.panelTitle/);
+  // News/Home/Signals tabs: menu entries, content on own screens.
+  assert.match(js, /data-open-screen="\$\{screen\}"/);
+  for (const entry of ["['calendar', '📅', 'Economic Calendar'", "['daily', '🌅', 'Daily Market Summary'",
+    'data-open-screen="markets"', 'data-open-screen="performance"', 'data-open-screen="history"'])
+    assert.ok(js.includes(entry), entry);
+  // Auth + exact return: screen intent remembered, logout closes screen.
+  assert.match(js, /gated\(\{ tab: def\.tab, screen: name \}\)/);
+  assert.match(js, /intent\.screen/);
+  assert.match(js, /signals:logout/);
+  // Legacy jumps open screens instead of scrolling the mixed page.
+  assert.match(js, /SECTION_SCREEN/);
+  assert.match(js, /profileSettingsBtn/);
 });

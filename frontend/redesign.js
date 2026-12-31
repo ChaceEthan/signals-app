@@ -36,6 +36,9 @@
   // and returns to the exact tab/section/tool/card after login.
   const gated = intent => !window.SignalsAuth || window.SignalsAuth.requireAuth(intent);
   const remember = intent => { if (window.SignalsAuth) window.SignalsAuth.rememberDestination(intent); };
+  // Screen system is built at the end of this file (it needs every
+  // section to exist first); call it lazily at click time.
+  const openScreenLater = name => { if (window.SignalsScreens) window.SignalsScreens.open(name); };
 
   // ---- Bottom nav: Home / Signals / News / Tools (Journal via drawer) ----
   const NAV = { markets: '🏠 Home', signals: '📈 Signals', calendar: '📰 News', more: '🧰 Tools' };
@@ -52,7 +55,7 @@
   <aside id="drawer" class="drawer hidden" aria-label="Menu">
     <div class="drawerHead"><strong>Signals App</strong><small>Live Buy/Sell</small></div>
     <button type="button" class="drawerVip" data-drawer="premium">⭐ Premium — coming soon (payments off)</button>
-    ${[['markets', '🏠 Home / Markets'], ['signals', '📈 Signals'], ['journal', '📓 Journal'], ['calendar', '📰 News & Calendar'], ['more', '🧰 Tools'], ['settings', '⚙️ Settings'], ['manual', '📖 User Manual'], ['support', '❓ Help & Support'], ['about', 'ℹ️ About'], ['share', '↗️ Share App']]
+    ${[['markets', '🏠 Home'], ['signals', '📈 Signals'], ['journal', '📓 Journal'], ['calendar', '📰 News & Calendar'], ['more', '🧰 Tools'], ['insights', '💡 Insights & Education'], ['research', '🔬 Research'], ['settings', '⚙️ Settings'], ['manual', '📖 User Manual'], ['support', '❓ Help & Support'], ['about', 'ℹ️ About'], ['admin', '🔐 Admin (owner only)'], ['share', '↗️ Share App']]
       .map(([k, label]) => `<button type="button" class="drawerItem" data-drawer="${k}">${label}</button>`).join('')}
     <small class="muted">Paper/unvalidated · no profit guarantee</small>
   </aside>`;
@@ -65,8 +68,11 @@
   const toggleDrawer = open => { $('drawer').classList.toggle('hidden', !open); $('drawerOverlay').classList.toggle('hidden', !open); };
   burger.onclick = () => toggleDrawer(true);
   $('drawerOverlay').onclick = () => toggleDrawer(false);
-  bell.onclick = () => { if (gated({ tab: 'more', section: 'settingsSection' })) gotoSection('more', 'settingsSection'); };
+  bell.onclick = () => { if (gated({ tab: 'more', section: 'settingsSection' })) openScreenLater('settings'); };
   function gotoSection(tab, section) {
+    // Sections live on their own screens now — never scroll-hunt a
+    // long mixed page to find one.
+    if (section && window.SignalsScreens && window.SignalsScreens.openSection(section)) return;
     if (section && !gated({ tab, section })) return;
     remember({ tab, section });
     const btn = document.querySelector(`.tabBtn[data-tab="${tab}"]`);
@@ -80,6 +86,7 @@
     if (['markets', 'signals', 'journal', 'calendar', 'more'].includes(k)) gotoSection(k);
     else if (k === 'settings') gotoSection('more', 'settingsSection');
     else if (k === 'premium') gotoSection('more', 'premiumSection');
+    else if (k === 'insights' || k === 'research' || k === 'admin') openScreenLater(k);
     else if (k === 'manual' || k === 'about' || k === 'support') gotoSection('more', 'aboutSection');
     else if (k === 'share') {
       const text = 'Signals App — honest paper signals, losses public: ' + location.origin;
@@ -250,7 +257,7 @@
     });
     function openTool(name) {
       if (!gated({ tab: 'more', tool: name })) return;
-      if (name === 'calendarTool') { gotoSection('calendar'); return; }
+      if (name === 'calendarTool') { openScreenLater('calendar'); return; }
       remember({ tab: 'more', tool: name });
       openToolName = name;
       const def = TOOL_DEFS.find(d => d[0] === name);
@@ -267,7 +274,8 @@
     document.addEventListener('signals:pending-intent', e => {
       const intent = e.detail || {};
       if (intent.tool) openTool(intent.tool);
-      else if (intent.section) {
+      else if (intent.screen) openScreenLater(intent.screen);
+      else if (intent.section && !(window.SignalsScreens && window.SignalsScreens.openSection(intent.section))) {
         const el = $(intent.section);
         if (el) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
       }
@@ -402,5 +410,214 @@
       Favorites and settings above are stored only on this device.</p>
       <p><strong>Support:</strong> message the owner on Telegram channel @KIGALIFOREXSIGNALS. Premium is coming soon — payments are off, nothing is for sale.</p>`;
     toolsPanel.appendChild(about);
+  }
+
+  // ---- Screen restructure: one thing per screen, Back to return ----
+  // Isaac: everything was dumped in one long scroll (Tools grid +
+  // Insights/Premium + calculators + guard + portfolio + scanner +
+  // research/admin + Settings + About). Now every section lives in a
+  // hidden stash and opens on its OWN full screen; tabs show only
+  // their own menu/content. Nothing is appended below anything.
+  const stash = document.createElement('div');
+  stash.id = 'screenStash'; stash.className = 'hidden'; stash.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(stash);
+  const sectionOf = id => { const el = $(id); return el ? el.closest('section') : null; };
+  const byHeading = (panelId, text) => {
+    const panel = $(panelId); if (!panel) return null;
+    return [...panel.querySelectorAll(':scope > section')]
+      .find(s => { const h = s.querySelector('h2'); return h && h.textContent.trim() === text; }) || null;
+  };
+  const menuNode = items => {
+    const sec = document.createElement('section');
+    sec.className = 'card';
+    sec.innerHTML = `<div class="toolsGrid">${items.map(([screen, icon, t, d]) =>
+      `<button type="button" class="toolCard" data-open-screen="${screen}"><span class="toolIcon">${icon}</span><strong>${t}</strong><small>${d}</small></button>`).join('')}</div>`;
+    return sec;
+  };
+  const signalsSections = [...document.querySelectorAll('#panel-signals > section')];
+  const SCREENS = {
+    // Tools (grid cards)
+    position: { title: 'Position Size Calculator', tab: 'more', nodes: [sectionOf('calcForm')] },
+    guard: { title: 'Small Account Guard', tab: 'more', nodes: [$('guardSection')] },
+    portfolio: { title: 'Portfolio Risk', tab: 'more', nodes: [$('riskSection')] },
+    scanner: { title: 'Market Scanner', tab: 'more', nodes: [$('scannerSection')] },
+    calendar: { title: 'Economic Calendar', tab: 'calendar', nodes: [byHeading('panel-calendar', 'Economic calendar & sessions')] },
+    // News / Insights
+    daily: { title: 'Daily Market Summary', tab: 'calendar', nodes: [$('dailySummarySection')] },
+    weekly: { title: 'Weekly Outlook', tab: 'calendar', nodes: [$('weeklyOutlookSection')] },
+    education: { title: 'Education', tab: 'calendar', nodes: [$('educationSection')] },
+    insights: { title: 'Insights & Education', tab: 'more', nodes: [menuNode([
+      ['daily', '🌅', 'Daily Market Summary', 'Today from our scans'],
+      ['weekly', '🗓️', 'Weekly Outlook', 'Bias for the week'],
+      ['education', '🎓', 'Education Lessons', 'Learn the basics'],
+      ['premium', '⭐', 'Free vs Premium', 'Coming soon — payments off']])] },
+    premium: { title: 'Free vs Premium', tab: 'more', nodes: [$('premiumSection')] },
+    // Drawer screens
+    research: { title: 'Research', tab: 'more', nodes: [menuNode([
+      ['researchLab', '🔬', 'Research Laboratory', 'Honest record, incl. failures'],
+      ['howItWorks', '⚙️', 'How It Works', 'Strategy rules and limits']])] },
+    researchLab: { title: 'Research Laboratory', tab: 'more', nodes: [sectionOf('researchBtn')] },
+    howItWorks: { title: 'How It Works', tab: 'more',
+      nodes: [byHeading('panel-more', 'How it works'), document.querySelector('#panel-markets .hero')] },
+    admin: { title: 'Admin (owner only)', tab: 'more', nodes: [$('adminSection')] },
+    settings: { title: 'Settings', tab: 'more', nodes: [$('settingsSection')] },
+    about: { title: 'About / Manual / Support', tab: 'more', nodes: [$('aboutSection')] },
+    // Home extras
+    markets: { title: 'Markets', tab: 'markets', nodes: [$('signalsSection')] },
+    overview: { title: 'Market Overview', tab: 'markets', nodes: [byHeading('panel-markets', 'Market overview')] },
+    dashboard: { title: 'Dashboard', tab: 'markets', nodes: [byHeading('panel-markets', 'Dashboard')] },
+    // Signals extras
+    performance: { title: 'Performance', tab: 'signals', nodes: [signalsSections[1]] },
+    history: { title: 'History', tab: 'signals', nodes: [signalsSections[2]] },
+  };
+  for (const def of Object.values(SCREENS)) {
+    def.nodes = def.nodes.filter(Boolean);
+    def.nodes.forEach(n => stash.appendChild(n));
+  }
+  const SECTION_SCREEN = {
+    dailySummarySection: 'daily', weeklyOutlookSection: 'weekly',
+    educationSection: 'education', premiumSection: 'premium',
+    settingsSection: 'settings', aboutSection: 'about',
+    guardSection: 'guard', riskSection: 'portfolio',
+    scannerSection: 'scanner', adminSection: 'admin',
+  };
+
+  const screenView = document.createElement('div');
+  screenView.id = 'screenView'; screenView.className = 'toolView hidden';
+  screenView.setAttribute('role', 'dialog'); screenView.setAttribute('aria-modal', 'true');
+  screenView.innerHTML = `<div class="toolSheet">
+    <div class="toolHead"><button type="button" class="secondary backBtn" id="screenBack">← Back</button>
+    <h2 id="screenTitle" tabindex="-1">Screen</h2></div>
+    <div id="screenBody"></div></div>`;
+  document.body.appendChild(screenView);
+  const screenBody = screenView.querySelector('#screenBody');
+  let currentScreen = null;
+  let screenReturnTab = null;
+  const screenStack = [];
+  function stashCurrent() {
+    if (!currentScreen) return;
+    SCREENS[currentScreen].nodes.forEach(n => stash.appendChild(n));
+    currentScreen = null;
+  }
+  function renderScreen(name) {
+    stashCurrent();
+    currentScreen = name;
+    screenView.querySelector('#screenTitle').textContent = SCREENS[name].title;
+    SCREENS[name].nodes.forEach(n => screenBody.appendChild(n));
+    screenView.classList.remove('hidden');
+    document.body.classList.add('tool-open');
+    screenView.scrollTop = 0;
+    screenView.querySelector('#screenTitle').focus({ preventScroll: true });
+  }
+  function closeScreen() {
+    const tab = screenReturnTab || (currentScreen ? SCREENS[currentScreen].tab : 'markets');
+    screenReturnTab = null;
+    stashCurrent();
+    screenStack.length = 0;
+    screenView.classList.add('hidden');
+    document.body.classList.remove('tool-open');
+    const btn = document.querySelector(`.tabBtn[data-tab="${tab}"]`);
+    if (btn) btn.click();
+  }
+  function openScreen(name) {
+    const def = SCREENS[name];
+    if (!def || !def.nodes.length) return false;
+    if (!gated({ tab: def.tab, screen: name })) return true;
+    remember({ tab: def.tab, screen: name });
+    if (!currentScreen) screenReturnTab = window.SignalsAuth ? window.SignalsAuth.currentTab() : def.tab;
+    if (currentScreen && currentScreen !== name) screenStack.push(currentScreen);
+    renderScreen(name);
+    return true;
+  }
+  screenView.querySelector('#screenBack').onclick = () => {
+    if (screenStack.length) renderScreen(screenStack.pop());
+    else closeScreen();
+  };
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !screenView.classList.contains('hidden')) {
+      if (screenStack.length) renderScreen(screenStack.pop()); else closeScreen();
+    }
+  });
+  document.addEventListener('signals:logout', () => {
+    stashCurrent(); screenStack.length = 0;
+    screenView.classList.add('hidden');
+    document.body.classList.remove('tool-open');
+  });
+  window.SignalsScreens = {
+    open: openScreen,
+    openSection: id => SECTION_SCREEN[id] ? openScreen(SECTION_SCREEN[id]) : false,
+  };
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-open-screen]');
+    if (b) openScreen(b.dataset.openScreen);
+  });
+  // Legacy jumps (dashboard cards, empty-state button, profile menu)
+  // open the right screen instead of scrolling a mixed page.
+  document.addEventListener('click', e => {
+    const gotoBtn = e.target.closest('[data-goto]');
+    if (gotoBtn) {
+      const target = gotoBtn.dataset.goto;
+      if (SECTION_SCREEN[target] || target === 'markets') {
+        e.preventDefault(); e.stopPropagation();
+        if (target === 'markets') openScreen('markets');
+        else openScreen(SECTION_SCREEN[target]);
+      }
+      return;
+    }
+    if (e.target.closest('#profileSettingsBtn')) {
+      e.preventDefault(); e.stopPropagation();
+      const menu = $('profileMenu'); if (menu) menu.classList.add('hidden');
+      openScreen('settings');
+    }
+  }, true);
+
+  // Tools tab: ONLY the grid. Extra tool cards for the sections that
+  // used to sit below it.
+  const toolsGridEl = document.querySelector('#toolsGridSection .toolsGrid');
+  if (toolsGridEl) {
+    toolsGridEl.insertAdjacentHTML('beforeend', [
+      ['position', '🧮', 'Position Size', 'Exact lots from entry + SL'],
+      ['guard', '🛡️', 'Small Account Guard', '$5 / $10 / $100 check'],
+      ['portfolio', '📊', 'Portfolio Risk', 'Open risk + correlation'],
+      ['scanner', '🔎', 'Market Scanner', 'Latest scan observations'],
+    ].map(([screen, icon, t, d]) =>
+      `<button type="button" class="toolCard" data-open-screen="${screen}"><span class="toolIcon">${icon}</span><strong>${t}</strong><small>${d}</small></button>`).join(''));
+  }
+  document.querySelectorAll('#panel-more > .panelTitle').forEach(el => el.remove());
+
+  // News tab: menu only — calendar/summary/outlook/education each
+  // open on their own screen.
+  const newsNote = document.querySelector('#panel-calendar > section');
+  if (newsNote) {
+    newsNote.insertAdjacentHTML('beforeend', `<div class="toolsGrid">${[
+      ['calendar', '📅', 'Economic Calendar', 'Official schedules + sessions'],
+      ['daily', '🌅', 'Daily Market Summary', 'Today from our scans'],
+      ['weekly', '🗓️', 'Weekly Outlook', 'Bias for the week'],
+      ['education', '🎓', 'Education Lessons', 'Learn the basics'],
+    ].map(([screen, icon, t, d]) =>
+      `<button type="button" class="toolCard" data-open-screen="${screen}"><span class="toolIcon">${icon}</span><strong>${t}</strong><small>${d}</small></button>`).join('')}</div>`);
+  }
+
+  // Home: greeting/stats/latest only, plus entries to Markets and
+  // Market Overview screens. Signal detail stays as its own view.
+  const homeCard = $('homeCard');
+  if (homeCard) {
+    homeCard.insertAdjacentHTML('beforeend', `<div class="toolsGrid">
+      <button type="button" class="toolCard" data-open-screen="markets"><span class="toolIcon">🌍</span><strong>Markets</strong><small>All instruments, latest scan</small></button>
+      <button type="button" class="toolCard" data-open-screen="overview"><span class="toolIcon">🧭</span><strong>Market Overview</strong><small>Bias counts from latest scan</small></button>
+    </div>`);
+  }
+
+  // Signals tab: signal list only; Performance and History are
+  // their own screens.
+  const signalsPanel = $('panel-signals');
+  if (signalsPanel) {
+    const navRow = document.createElement('section');
+    navRow.className = 'card';
+    navRow.innerHTML = `<div class="toolsGrid">
+      <button type="button" class="toolCard" data-open-screen="performance"><span class="toolIcon">📊</span><strong>Performance</strong><small>Losses included</small></button>
+      <button type="button" class="toolCard" data-open-screen="history"><span class="toolIcon">🗂️</span><strong>History</strong><small>Wins and losses</small></button>
+    </div>`;
+    signalsPanel.prepend(navRow);
   }
 })();
