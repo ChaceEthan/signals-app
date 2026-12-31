@@ -57,7 +57,10 @@ body.tool-open{overflow:hidden}
    protected data is fetched or rendered before that. */
 body.auth-locked .top, body.auth-locked main, body.auth-locked .tabNav,
 body.auth-locked footer, body.auth-locked #drawer, body.auth-locked #drawerOverlay,
-body.auth-locked #toolView { display: none !important; }
+body.auth-locked #toolView, body.auth-locked #screenView { display: none !important; }
+/* Screen stash: sections wait here hidden until their screen opens */
+#screenStash{display:none !important}
+#screenBody .card{margin:0 0 12px}
 body.authed #authWall { display: none; }
 #authWall { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 20px 14px; }
 .authWallCard { width: 100%; max-width: 440px; background: var(--card, #111827); border: 1px solid var(--line, #1f2937); border-radius: 20px; padding: 24px 20px; display: grid; gap: 12px; }
