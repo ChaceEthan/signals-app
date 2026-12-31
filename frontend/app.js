@@ -337,18 +337,17 @@ function openMarketDetail(symbol) {
     <div class="sectionHead"><h2 tabindex="-1" id="detailTitle">${esc(symbol)}</h2></div>
     <p>${badge(active ? `ACTIVE ${active.direction}` : approved ? s.direction : decisionLabel(s))} <span class="badge notrade">PAPER / UNVALIDATED</span></p>
     ${active ? `<div class="activeSignalBox">
-      <h3>Active ${esc(active.direction)} paper signal</h3>${lifecycleBanner(active)}
+      <h3>Active ${esc(active.direction)}</h3>${lifecycleBanner(active)}
       ${active.staleWarning?`<p class="warn">${esc(active.staleWarning)}</p>`:''}<p class="muted">Still open. The latest scan below is about opening a new signal — it does not close or hide this one.</p>
       ${kvTiles([
         ['Signal ID', idValue(active.id)], ['Direction', 'ACTIVE '+esc(active.direction)],
         ['Entry', fmtPrice(s.symbol, active.entry)], ['Initial SL', fmtPrice(symbol, active.initialStopLoss ?? active.stopLoss)],
         ['Trailing stop', fmtPrice(symbol, active.trailingStop)], ['TP1 / TP2', fmtPrice(symbol, active.takeProfit1)+' / '+fmtPrice(symbol, active.takeProfit2)],
         ['Reference Price', fmtPrice(symbol, active.referencePrice ?? s.referencePrice)],
-        ['Unrealized R', active.unrealizedR===null||active.unrealizedR===undefined ? 'unavailable' : fmtR(active.unrealizedR)+' gross'],
+        ['Unrealized R', active.unrealizedR===null||active.unrealizedR===undefined ? '—' : fmtR(active.unrealizedR)],
         ['Created', fmtWhen(active.createdAt)], ['Last monitored', fmtWhen(active.lastMonitoredAt)],
         ['Strategy', esc(active.strategyLabel || ('Strategy '+(active.strategy||'v2')+' (frozen)'))],
-        ['Paper', esc(active.paperLabel || 'Experimental paper signal')],
-      ])}
+              ])}
     </div>` : ''}
     <h3>Latest scan (new-signal decision)</h3><p class="muted">NO TRADE here only means no NEW signal now. A closed signal in history below (e.g. SL HIT ❌, TP not reached) stays closed — it is a different signal.</p>
     <p>${badge(decisionLabel(s))}</p>
@@ -434,7 +433,7 @@ function renderApprovedSignals() {
     else if (st.includes('invalid')) groups.Invalidated.push(s);
     else groups.Completed.push(s);
   });
-  const card = s => `<article class="signal signalCard" role="button" tabindex="0" data-open-symbol="${esc(s.symbol)}" aria-label="Open ${esc(s.symbol)} detail">${lifecycleBanner(s)}<h3>${esc(s.symbol)} ${badge(s.status === 'active' ? `ACTIVE ${s.direction}` : s.direction)} <span class="badge notrade">EXPERIMENTAL PAPER</span></h3>
+  const card = s => `<article class="signal signalCard" role="button" tabindex="0" data-open-symbol="${esc(s.symbol)}" aria-label="Open ${esc(s.symbol)} detail">${lifecycleBanner(s)}<h3>${esc(s.symbol)} ${badge(s.status === 'active' ? `ACTIVE ${s.direction}` : s.direction)} </h3>
     ${kvTiles([
       ['Signal ID', idValue(s.id)], ['Entry', fmtPrice(s.symbol,s.entry)],
       ['Initial SL', fmtPrice(s.symbol,s.initialStopLoss ?? s.stopLoss)],
@@ -442,7 +441,7 @@ function renderApprovedSignals() {
       ['TP1 / TP2', fmtPrice(s.symbol,s.takeProfit1)+' / '+fmtPrice(s.symbol,s.takeProfit2)],
       ...(s.status==='active' ? [
         ['Reference Price', fmtPrice(s.symbol,s.referencePrice)],
-        ['Unrealized R', s.unrealizedR===null||s.unrealizedR===undefined ? 'unavailable' : fmtR(s.unrealizedR)+' gross'],
+        ['Unrealized R', s.unrealizedR===null||s.unrealizedR===undefined ? '—' : fmtR(s.unrealizedR)],
         ['Last monitored', fmtWhen(s.lastMonitoredAt)],
         ['Strategy', esc(s.strategyLabel || 'Strategy v2 (frozen)')],
       ] : []),
@@ -474,9 +473,11 @@ async function refreshAuth() {
   if (user) {
     document.body.classList.remove('auth-locked');
     document.body.classList.add('authed');
-    $('authArea').innerHTML = `<div class="profileWrap"><button type="button" id="profileBtn" class="secondary" aria-haspopup="true" aria-expanded="false" aria-label="Profile menu">Profile</button>
+    $('authArea').innerHTML = `<div class="profileWrap"><button type="button" id="profileBtn" class="secondary roundIcon avatarBtn" aria-haspopup="true" aria-expanded="false" aria-label="Profile" title="Profile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg></button>
       <div id="profileMenu" class="profileMenu hidden" role="menu"><div class="muted">${esc(user.email)}</div>
+      <button type="button" id="profileSettingsBtn" class="secondary">Settings</button>
       <button type="button" id="logoutBtn" class="secondary">Logout</button></div></div>`;
+    $('profileSettingsBtn').onclick = () => { $('profileMenu').classList.add('hidden'); const b=document.querySelector('.tabBtn[data-tab="more"]'); if(b) b.click(); setTimeout(()=>{const el=$('settingsSection'); if(el) el.scrollIntoView({behavior:'smooth'});},80); };
     $('profileBtn').onclick = () => {
       const menu = $('profileMenu');
       const open = menu.classList.toggle('hidden') === false;

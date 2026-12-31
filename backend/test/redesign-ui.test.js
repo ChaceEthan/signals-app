@@ -19,16 +19,16 @@ test('bottom nav Home/Signals/News/Tools, journal reachable via drawer', () => {
 });
 
 test('home stats honest: win rate with sample n, confluence not possibility', () => {
-  assert.match(js, /Paper win rate, losses incl\./);
+  assert.match(js, /Win rate \(losses incl\.\)/);
   assert.match(js, /n=' \+ resolved\.length/);
-  assert.match(js, /never a win probability/);
+  assert.match(js, /not a win probability/);
   assert.doesNotMatch(js, /Possibility/);
 });
 
 test('detail checklist has only the 2 real targets, share and favorite', () => {
   assert.match(js, /2 targets/);
   assert.doesNotMatch(js, /TP 3|TP3/);
-  assert.match(js, /Share Signal/);
+  assert.match(js, /aria-label="Share"/);
   assert.match(js, /signalsFavs/);
 });
 
@@ -53,7 +53,7 @@ test('settings toggles, English only, loaded and cached by service worker v17', 
   assert.match(telegram, /No profit guarantee\. Paper only/);
   assert.match(html, /redesign\.css/);
   assert.match(html, /redesign\.js/);
-  assert.match(sw, /signals-app-v18/);
+  assert.match(sw, /signals-app-v19/);
   assert.match(sw, /redesign\.js/);
 });
 
@@ -85,4 +85,19 @@ test('each tool opens own full-screen view or sheet, Back returns to Tools', () 
   assert.match(css, /\.toolView\{position:fixed;inset:0/);
   assert.match(css, /\.toolView\.sheet/);
   assert.match(css, /\.resultCard/);
+});
+
+test('clean header/cards: no duplicate PAPER, round profile/bell icons, short words', () => {
+  assert.doesNotMatch(html, /paperPill/);
+  assert.doesNotMatch(js, /paperPill|Share signal|Paper win rate|H-1 · PAPER/);
+  assert.match(html, /Paper trading only/); // one login disclaimer
+  assert.match(html, /Paper\/unvalidated · No profit guarantee/); // footer
+  assert.match(appJs, /roundIcon avatarBtn/);
+  assert.doesNotMatch(appJs, />Profile<\/button>/);
+  assert.match(appJs, /profileSettingsBtn/);
+  assert.match(js, /roundIcon/);
+  assert.match(js, /aria-label', 'Notifications'/);
+  assert.match(js, /gated\(\{ tab: 'more', section: 'settingsSection' \}\)/);
+  assert.match(css, /\.roundIcon\{width:44px;height:44px/);
+  assert.match(js, /'Win rate \(losses incl\.\)'/);
 });
