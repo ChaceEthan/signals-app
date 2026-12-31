@@ -142,6 +142,9 @@ th,td{white-space:normal}
 .linkBtn{background:none;color:var(--text);text-align:left;padding:8px 4px;min-height:44px;width:100%;font-weight:400;line-height:1.5}
 .linkBtn:hover{color:#7dd3fc}
 .backBtn{margin-bottom:12px}
+html{scroll-padding-top:84px}
+#marketDetail{scroll-margin-top:84px;padding-top:6px}
+#detailTitle{line-height:1.25;padding-top:2px}
 #panel-markets.detail-open>*:not(#marketDetail){display:none}
 details{margin:8px 0}
 details summary{cursor:pointer;padding:10px 0;min-height:44px}

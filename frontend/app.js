@@ -385,9 +385,11 @@ function openMarketDetail(symbol) {
     <div id="detailAnalysis" class="hidden">
     <button type="button" class="secondary backBtn" data-detail-back>← Back</button>
     <h2>${esc(symbol)} Analysis</h2>
-    <h3>Latest scan</h3>
-    <p class="muted">NO TRADE here only means no NEW signal — an active signal stays open.</p>
-    <p>${badge(decisionLabel(s))}</p>
+    ${active ? `<p class="warn">✅ Active ${esc(active.direction)} stays open — this signal is still running.</p>
+    <h3>Latest scan: no NEW signal</h3>
+    <p class="muted">The latest scan only decides whether to open another signal. It does not close or cancel the active ${esc(active.direction)} above.</p>`
+    : `<h3>Latest scan</h3>
+    <p>${badge(decisionLabel(s))}</p>`}
     <p class="muted">${esc(s.presentationLabel || '')} · Bias ${esc(s.marketBias || 'neutral')} · ${esc(s.confluence ? s.confluence.label : '')} (count, not a win probability) · scan ${esc(ageLabel(s.createdAt))}</p>
     ${kvTiles([
       ['Reference Price', fmtPrice(symbol, s.referencePrice)],
