@@ -53,7 +53,7 @@ test('settings toggles, English only, loaded and cached by service worker v17', 
   assert.match(telegram, /Past performance does not guarantee/);
   assert.match(html, /redesign\.css/);
   assert.match(html, /redesign\.js/);
-  assert.match(sw, /signals-app-v26/);
+  assert.match(sw, /signals-app-v27/);
   assert.match(sw, /redesign\.js/);
 });
 
