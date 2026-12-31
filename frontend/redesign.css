@@ -31,3 +31,18 @@ body{background:var(--bg)}
 .settingRow select{width:auto;margin:0}
 @media(min-width:760px){.toolsGrid{grid-template-columns:repeat(3,minmax(0,1fr))}.tabNav.nav4{display:flex}}
 @media(max-width:400px){.homeStats{grid-template-columns:repeat(3,minmax(0,1fr))}.homeStats .stat b{font-size:15px}.toolCard{padding:12px;min-height:104px}}
+/* Full-screen tool view / bottom sheet: replaces grid, no scroll-hunt */
+body.tool-open{overflow:hidden}
+.toolView{position:fixed;inset:0;z-index:60;background:var(--bg);overflow-y:auto;padding:16px}
+.toolView.sheet{background:rgba(0,0,0,.55);display:flex;align-items:flex-end;padding:0}
+.toolSheet{max-width:640px;margin:0 auto;width:100%}
+.toolView.sheet .toolSheet{background:#141d33;border-radius:22px 22px 0 0;padding:20px 18px 28px;max-height:86vh;overflow-y:auto}
+.toolHead{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.toolHead h2{margin:0;font-size:24px}
+.toolForm{display:grid;gap:14px}
+.field{display:grid;gap:6px;color:var(--muted);font-weight:600}
+.field input,.field select{width:100%;margin:0;padding:16px;border-radius:14px;font-size:17px;box-sizing:border-box}
+.toolGo{width:100%;padding:16px;border-radius:14px;font-size:17px;background:var(--green);color:#04120a}
+.resultCard{background:var(--surface);border:1px solid rgba(16,201,141,.5);border-radius:16px;padding:18px;text-align:center}
+.resultCard span{color:var(--muted)}
+.resultCard .toolOut{font-size:26px;margin:6px 0 0;overflow-wrap:anywhere}
