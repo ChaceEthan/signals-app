@@ -68,6 +68,22 @@
   const toggleDrawer = open => { $('drawer').classList.toggle('hidden', !open); $('drawerOverlay').classList.toggle('hidden', !open); };
   burger.onclick = () => toggleDrawer(true);
   $('drawerOverlay').onclick = () => toggleDrawer(false);
+
+  // Header logo + name: tap anywhere -> Home, closing every overlay.
+  const brandHome = $('brandHome');
+  if (brandHome) brandHome.onclick = () => {
+    if (document.body.classList.contains('auth-locked')) return; // logged out: landing stays
+    if (window.SignalsAuth && window.SignalsAuth.isLoggedIn && !window.SignalsAuth.isLoggedIn()) return;
+    toggleDrawer(false);
+    const menu = $('profileMenu'); if (menu) menu.classList.add('hidden');
+    const tv = $('toolView'); if (tv) tv.classList.add('hidden');
+    if (window.SignalsScreens && window.SignalsScreens.closeAll) window.SignalsScreens.closeAll();
+    const detail = $('marketDetail'); if (detail) detail.classList.add('hidden');
+    document.body.classList.remove('tool-open', 'detail-open');
+    const btn = document.querySelector('.tabBtn[data-tab="markets"]');
+    if (btn) btn.click();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
   bell.onclick = () => { if (gated({ tab: 'more', section: 'settingsSection' })) openScreenLater('settings'); };
   function gotoSection(tab, section) {
     // Sections live on their own screens now — never scroll-hunt a
@@ -696,6 +712,7 @@
   });
   window.SignalsScreens = {
     open: openScreen,
+    closeAll: () => { stashCurrent(); screenStack.length = 0; screenReturnTab = null; screenView.classList.add('hidden'); document.body.classList.remove('tool-open'); },
     openSection: id => SECTION_SCREEN[id] ? openScreen(SECTION_SCREEN[id]) : false,
   };
   document.addEventListener('click', e => {
