@@ -10,18 +10,27 @@
 <link rel="stylesheet" href="/styles.css">
 <link rel="stylesheet" href="/redesign.css">
 </head>
-<body>
+<body class="auth-locked">
 <header class="top">
-  <div class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 14 21 5"/><polyline points="15 5 21 5 21 11"/></svg></span><div><strong>Signals App</strong><small>Algorithm signals · TP / SL · public history</small></div></div>
+  <div class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 14 21 5"/><polyline points="15 5 21 5 21 11"/></svg></span><div><strong>Signals App</strong><small>Algorithm signals · TP / SL · paper trading</small></div></div>
   <span class="paperPill">PAPER</span><div id="authArea"></div>
 </header>
 
+<section id="authWall" aria-label="Welcome">
+  <div class="authWallCard">
+    <div class="brand"><span class="logo" aria-hidden="true">📈</span><div><strong>Signals App</strong><small>Honest algorithm signals</small></div></div>
+    <span class="paperPill">PAPER / UNVALIDATED</span>
+    <h1>Register or log in to continue</h1>
+    <p class="warn"><strong>Paper trading only.</strong> Signals are experimental and unvalidated. No profit guarantee — never trade real money on them.</p>
+    <div id="authWallForm"></div>
+  </div>
+</section>
 <main>
 <div class="tabPanel" id="panel-markets" role="tabpanel" aria-label="Markets">
 <section class="hero">
-    <h1>Isoko rigiye he? Algorithm irabigereranya — ntibeshya.</h1>
+    <h1>Where is the market going? The algorithm estimates — it does not lie.</h1>
     <p>The algorithm reads real market candles (EMA trend, RSI, MACD, ADX, ATR on completed 1h candles, confirmed by the 4h trend; crypto via Binance, gold/forex via Twelve Data — Phase 4/4b backtests found no edge on forex majors) and only gives BUY or SELL when indicators agree strongly. Otherwise it honestly says <strong>NO TRADE</strong>.</p>
-    <div class="warn"><strong>Trading ifite risk.</strong> No algorithm knows the future and there is <strong>no guaranteed profit</strong>. Confluence is an indicator count (x/7), not a probability of winning. Never risk money you cannot afford to lose. Past results do not guarantee future results.</div>
+    <div class="warn"><strong>Trading involves risk.</strong> No algorithm knows the future and there is <strong>no guaranteed profit</strong>. Confluence is an indicator count (x/7), not a probability of winning. Never risk money you cannot afford to lose. Past results do not guarantee future results.</div>
     <div class="warn"><strong>Paper trading focus: Crypto signals to Telegram.</strong> Gold + forex majors: app-only research/paper (data licensing + no proven edge), not sent to Telegram.</div>
   </section>
 <section class="card" aria-label="Dashboard">
@@ -36,7 +45,7 @@
   </section>
 <section id="loginSection" class="card">
     <h2>Login / Create account</h2>
-    <p class="muted">Live signals are for logged-in users. History and stats below are public for everyone — wins <em>and</em> losses.</p>
+    <p class="muted">Signals, history, tools and news are for registered users only.</p>
     <p class="muted"><strong>New here?</strong> Type your email + a password (8+ characters), then tap <strong>Create account</strong>. Already created one? Tap <strong>Login</strong> with the same password.</p>
     <form id="authForm">
       <input id="email" type="email" placeholder="Email" autocomplete="email" required aria-label="Email">
@@ -81,7 +90,7 @@
     <div id="groupStats" class="muted"></div>
   </section>
 <section>
-    <h2>Public history — wins and losses</h2>
+    <h2>History — wins and losses</h2>
     <div class="tableWrap"><table>
       <thead><tr><th>Pair</th><th>Direction</th><th>Entry</th><th>TP1</th><th>SL</th><th>Status</th><th>Result</th><th>Time</th></tr></thead>
       <tbody id="history"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
@@ -220,7 +229,7 @@
       <li><strong>Trend:</strong> EMA20 vs EMA50 on completed 1h candles, confirmed by the 4h trend, only when ADX ≥ 30 (real trend, not sideways chop).</li>
       <li><strong>Momentum:</strong> MACD histogram + RSI zone (overbought/oversold = caution, not chasing).</li>
       <li><strong>Stop Loss:</strong> initial stop 2×ATR, then it trails 4×ATR behind the best price so a winning trend can run. Time stop closes the trade after 144h.</li>
-      <li><strong>Take Profit milestones:</strong> TP1 ≈ 1.5R, TP2 ≈ 2.5R are reference levels recorded when reached; the trailing stop governs the actual close. Results are net of estimated trading costs, wins and losses public.</li>
+      <li><strong>Take Profit milestones:</strong> TP1 ≈ 1.5R, TP2 ≈ 2.5R are reference levels recorded when reached; the trailing stop governs the actual close. Results are net of estimated trading costs, wins and losses shown.</li>
       <li><strong>NO TRADE</strong> most of the time is normal and honest.</li>
       <li><strong>News protection:</strong> 30 minutes before/after high-impact releases (NFP, CPI, FOMC…) no new signals — <strong>WAIT FOR NEWS</strong>. Sessions (Sydney/Tokyo/London/New York) are shown above and recorded per scan.</li>
     </ul>

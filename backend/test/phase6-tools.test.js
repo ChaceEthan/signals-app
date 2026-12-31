@@ -138,11 +138,11 @@ test('journal API: auth required, user scoping (no cross-user leak), CRUD, CSV',
 
     // Calculator + research + scanner + risk + preferences
     const calc = await (await fetch(base + '/api/tools/position-size', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+      method: 'POST', headers: { 'content-type': 'application/json', cookie: cookieA },
       body: JSON.stringify({ balance: 1000, riskPct: 1, instrument: 'EUR/USD', slDistance: 50, slUnit: 'pips' }),
     })).json();
     assert.equal(calc.lots, 0.02);
-    const research = await (await fetch(base + '/api/tools/research')).json();
+    const research = await (await fetch(base + '/api/tools/research', { headers: { cookie: cookieA } })).json();
     assert.equal(research.hypotheses.length, 5);
     assert.ok(research.hypotheses.some(h => h.id === 'H02' && h.status === 'BLOCKED'));
     const scanner = await (await fetch(base + '/api/tools/scanner', { headers: { cookie: cookieA } })).json();

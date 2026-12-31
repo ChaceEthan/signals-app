@@ -112,13 +112,15 @@ test('status/stats expose paper focus honestly', async () => {
   await new Promise(r => app.server.listen(0, r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   try {
-    const status = await (await fetch(base + '/api/status')).json();
+    const signup = await fetch(base + '/api/auth/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'a@b.rw', password: 'password123' }) });
+    const cookie = signup.headers.get('set-cookie');
+    const status = await (await fetch(base + '/api/status', { headers: { cookie } })).json();
     assert.deepEqual(status.telegramInstruments, ['BTCUSDT', 'ETHUSDT', 'SOLUSDT']);
     assert.match(status.paperTrading.banner, /app-only research\/paper/);
     assert.equal(status.paperTrading.startDate, '2026-12-28');
     assert.equal(status.paperTrading.goldAppResolved, 1);
     assert.equal(status.paperTrading.cryptoTelegramResolved, 0);
-    const stats = await (await fetch(base + '/api/stats')).json();
+    const stats = await (await fetch(base + '/api/stats', { headers: { cookie } })).json();
     assert.equal(stats.groups.goldApp.totalR, 2);
     assert.equal(stats.groups.majorsResearch.totalR, -1);
     const home = await (await fetch(base + '/')).text();

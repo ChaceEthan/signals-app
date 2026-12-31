@@ -68,5 +68,5 @@ test('frontend has dashboard cards + insights sections, SW bumped', () => {
   assert.match(html, /data-goto="dailySummarySection"/);
   assert.match(html, /coming soon \/ validation/);
   const sw = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'sw.js'), 'utf8');
-  assert.match(sw, /signals-app-v17/);
+  assert.match(sw, /signals-app-v18/);
 });

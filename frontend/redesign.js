@@ -137,7 +137,18 @@
         </article>`).join('') || '<p class="muted">No signals yet — NO TRADE is honest.</p>';
     } catch { const el = $('homeLatest'); if (el) el.textContent = 'Signals unavailable right now.'; }
   }
-  loadHome();
+  // Auth wall: home signal cards load only after login; logout clears
+  // the cache and rendered cards so nothing leaks on the landing.
+  document.addEventListener('signals:login', loadHome);
+  document.addEventListener('signals:logout', () => {
+    historyCache = [];
+    favs.clear();
+    const latest = $('homeLatest'); if (latest) latest.innerHTML = '';
+    const stats = $('homeStats'); if (stats) stats.innerHTML = '';
+    toggleDrawer(false);
+    const tv = $('toolView'); if (tv) tv.classList.add('hidden');
+    document.body.classList.remove('tool-open');
+  });
   document.addEventListener('click', e => {
     const fav = e.target.closest('[data-fav]');
     if (fav) { e.stopPropagation(); if (!gated({ tab: 'markets' })) return; const id = fav.dataset.fav;

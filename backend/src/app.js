@@ -1054,16 +1054,35 @@ function createApp({
       const p = url.pathname;
       res.setHeader('x-content-type-options', 'nosniff');
       res.setHeader('referrer-policy', 'no-referrer');
+      // Auth wall: only health/minimal status, session check and the
+      // auth endpoints are public. Every data API (signals, history,
+      // insights, markets, calendar, journal, tools, stats, research)
+      // requires a logged-in session; admin routes keep their own
+      // ADMIN_TOKEN gate. No signal details leak to logged-out callers.
+      const PUBLIC_API = ['/api/health', '/api/status', '/api/me',
+        '/api/auth/signup', '/api/auth/login', '/api/auth/logout'];
+      let authedUser = null;
+      if (p.startsWith('/api/') && !PUBLIC_API.includes(p)
+        && !p.startsWith('/api/admin/') && p !== '/api/scan') {
+        authedUser = await sessionUser(req);
+        if (!authedUser) {
+          return sendJson(res, 401, { error: 'Login required. Register or log in to use Signals App.' });
+        }
+      }
 
       if (p === '/api/health') return sendJson(res, 200, {
         ok: true, service: 'signals-app', time: new Date().toISOString(),
-        storage: db.status(),
-        providers: {
-          binance: { configured: true },
-          twelvedata: { configured: market.providerStatus().twelvedata.configured },
-        },
+        paper: true, authRequired: true,
       });
       if (p === '/api/status') {
+        // Logged-out status is minimal: no instruments, signals, stats
+        // or provider detail. Full status needs a session (or admin).
+        const statusUser = authedUser || await sessionUser(req);
+        if (!statusUser) return sendJson(res, 200, {
+          ok: true, service: 'signals-app', paper: true,
+          authRequired: true,
+          disclaimer: 'Paper/unvalidated signals. No profit guarantee. Register or log in to view the app.',
+        });
         const providers = market.providerStatus();
         const enabled = enabledInstruments();
         const storage = db.status();
@@ -1168,7 +1187,7 @@ function createApp({
       }
       if (p === '/api/signals' && req.method === 'GET') {
         const user = await sessionUser(req);
-        if (!user) return sendJson(res, 401, { error: 'Login required to see live signals. History and stats are public.' });
+        if (!user) return sendJson(res, 401, { error: 'Login required to see signals.' });
         const latestRows = latestWithActiveState();
         return sendJson(res, 200, {
           latest: latestRows,

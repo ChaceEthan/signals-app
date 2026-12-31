@@ -367,12 +367,14 @@ test('status + instruments endpoints: providers reported, secret never shown', a
   await new Promise(r => app.server.listen(0, r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   try {
-    const status = await (await fetch(base + '/api/status')).json();
+    const signup = await fetch(base + '/api/auth/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'a@b.rw', password: 'password123' }) });
+    const cookie = signup.headers.get('set-cookie');
+    const status = await (await fetch(base + '/api/status', { headers: { cookie } })).json();
     assert.equal(status.twelvedataConfigured, true);
     assert.equal(status.instrumentsDefined, 25);
     assert.equal(status.instrumentsEnabled, 11);
     assert.equal(status.providers.twelvedata.budget.dailyCap, 700);
-    const instruments = await (await fetch(base + '/api/instruments')).json();
+    const instruments = await (await fetch(base + '/api/instruments', { headers: { cookie } })).json();
     assert.equal(instruments.instruments.length, 25);
     const xau = instruments.instruments.find(i => i.symbol === 'XAU/USD');
     assert.equal(xau.pipSize, 0.1);
