@@ -24,7 +24,7 @@ const sample = { symbol: 'BTCUSDT', direction: 'BUY', score: 6, confidence: 86, 
 
 test('telegram formatter includes TP/SL, disclaimer, escapes HTML', () => {
   const text = formatSignal(sample);
-  assert.match(text, /BTCUSDT — 🟢 BUY/);
+  assert.match(text, /🟢 <b>BTCUSDT — BUY<\/b>/);
   assert.match(text, /TP1:/); assert.match(text, /Stop Loss:/);
   assert.match(text, /Nta nyungu yizewe/);
   assert.doesNotMatch(text, /<script>/);

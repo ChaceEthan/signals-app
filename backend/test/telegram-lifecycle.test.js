@@ -16,13 +16,13 @@ const sig = {
 };
 
 test('lifecycle wording: TP1/TP2 done, SL hit, expired are unmistakable', () => {
-  assert.match(formatMilestone(sig, 'tp1'), /TP1 done ✅/);
-  assert.match(formatMilestone(sig, 'tp2'), /TP2 done ✅/);
-  assert.match(formatMilestone(sig, 'tp1'), /PAPER \/ UNVALIDATED/);
+  assert.match(formatMilestone(sig, 'tp1'), /✅ <b>BTCUSDT BUY — TP1 DONE<\/b>/);
+  assert.match(formatMilestone(sig, 'tp2'), /TP2 DONE/);
+  assert.match(formatMilestone(sig, 'tp1'), /Paper signal/);
   assert.match(formatResolution({ ...sig, outcome: 'trailing_stop', resultR: -1.02, resolvedPrice: 98 }),
-    /SL hit — STOP LOSS HIT/);
+    /❌ <b>BTCUSDT BUY — SL HIT — STOP LOSS HIT<\/b>/);
   assert.match(formatResolution({ ...sig, outcome: 'timeout', resultR: 0.2, resolvedPrice: 100.4 }),
-    /TIME STOP \/ EXPIRED/);
+    /⏱ <b>BTCUSDT BUY — EXPIRED<\/b>/);
   assert.match(formatResolution({ ...sig, outcome: 'trailing_stop', resultR: 1.4, resolvedPrice: 102.8, tp1HitAt: 'x' }),
     /TP1 done ✅/);
 });
@@ -46,7 +46,7 @@ test('digest: crypto only, NO_TRADE invents no TP/SL, active shows real levels',
   assert.match(text, /ETHUSDT.*ACTIVE SELL/);
   assert.doesNotMatch(text, /3542/, 'gold levels never enter Telegram digest');
   assert.doesNotMatch(text.split('\n').find(l => l.includes('BTCUSDT')), /TP1|SL\//);
-  assert.match(text, /PAPER \/ UNVALIDATED/);
+  assert.match(text, /Paper \/ unvalidated/);
   assert.match(text, /No profit guarantee/);
 });
 
@@ -88,7 +88,7 @@ test('digest enqueues once per 4h window via outbox, gold excluded, next window 
   const first = await app.maybeEnqueueTelegramDigest(nowRef.now);
   assert.equal(first.status, 'sent');
   assert.equal(sent.length, 1);
-  assert.match(sent[0], /Crypto market status/);
+  assert.match(sent[0], /Crypto Market Status/);
   assert.doesNotMatch(sent[0], /3554/);
   const again = await app.maybeEnqueueTelegramDigest(nowRef.now + 3600000);
   assert.equal(again.status, 'duplicate_window');

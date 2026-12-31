@@ -278,7 +278,7 @@ test('monitor: TP1 milestone enqueues telegram update once (crypto), signal stay
   const tp1 = store.data.telegramOutbox.filter(o => o.kind === 'tp1');
   assert.equal(tp1.length, 1);
   assert.equal(tp1[0].status, 'sent');
-  assert.ok(sent.some(t => /TP1 done ✅/.test(t)));
+  assert.ok(sent.some(t => /TP1 DONE/.test(t)));
   app.server.close();
 });
 
@@ -438,5 +438,5 @@ test('admin monitoring endpoint: auth, scheduler/quota/cache/stale/frequency/lim
 });
 
 test('monitoring limitation text is explicit about quota and sleep', () => {
-  assert.match(LOWER_TF_LIMITATION, /800 credits\/day/);
+  assert.match(LOWER_TF_LIMITATION, /96 credits\/day per active instrument/);
 });

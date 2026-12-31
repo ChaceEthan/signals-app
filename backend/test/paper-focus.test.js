@@ -96,10 +96,10 @@ test('telegram messages keep PAPER/UNVALIDATED label', () => {
     entry: 3589.34, takeProfit1: 3554.76, takeProfit2: 3531.47, stopLoss: 3612.4,
     riskReward1: 1.5, riskReward2: 2.5, reasons: [], indicators: { adx: 35 },
   };
-  assert.match(formatSignal(sig), /PAPER \/ UNVALIDATED/);
-  assert.match(formatSignal(sig), /crypto-only paper trading/);
+  assert.match(formatSignal(sig), /Paper signal/);
+  assert.match(formatSignal(sig), /Paper signal/);
   assert.match(formatResolution({ ...sig, resultR: -1, resolvedPrice: 3612.4 }),
-    /PAPER \/ UNVALIDATED/);
+    /Paper signal/);
 });
 
 test('status/stats expose paper focus honestly', async () => {

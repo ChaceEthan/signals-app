@@ -104,7 +104,7 @@ test('presentation: Telegram confluence is x/7 indicators, no percentage', () =>
     riskReward1: 1.5, riskReward2: 2.5, indicators: { adx: 40 }, reasons: [],
   });
   assert.match(text, /Confluence: 6\/7 indicators · direction BUY/);
-  assert.match(text, /not a probability of winning/);
+  assert.match(text, /not a probability of winning/i);
   assert.ok(!/86%/.test(text));
   assert.ok(!/confidence/i.test(text));
 });

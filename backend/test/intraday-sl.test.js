@@ -17,12 +17,12 @@ test('stale warning over 15 min',()=>{
 test('TP crossed by latest price shows TP DONE',()=>{
   assert.strictEqual(lifecycleOf(gold,{referencePrice:3510}).label,'TP1 DONE ✅');
 });
-test('monitor quotes active forex/gold only, 15m cache, SW v14, compact tiles',()=>{
+test('monitor quotes active forex/gold only, 15m cache, SW v15, compact tiles',()=>{
   const app=fs.readFileSync(path.join(__dirname,'../src/app.js'),'utf8');
   assert.ok(app.includes('getIntradayPrice')); assert.ok(app.includes('checked_intraday_quote'));
   const md=fs.readFileSync(path.join(__dirname,'../src/marketdata.js'),'utf8');
   assert.ok(md.includes('96 credits/day')); assert.ok(md.includes('15 * 60000'));
-  assert.ok(fs.readFileSync(path.join(__dirname,'../../frontend/sw.js'),'utf8').includes('signals-app-v14'));
+  assert.ok(fs.readFileSync(path.join(__dirname,'../../frontend/sw.js'),'utf8').includes('signals-app-v15'));
   assert.ok(fs.readFileSync(path.join(__dirname,'../../frontend/styles.css'),'utf8').includes('gap:5px'));
   assert.ok(fs.readFileSync(path.join(__dirname,'../../frontend/app.js'),'utf8').includes('NO TRADE here only means no NEW signal'));
 });
