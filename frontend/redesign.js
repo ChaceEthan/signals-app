@@ -24,7 +24,7 @@
     const pct = Math.abs(e - sl) / e * 100;
     return (pct < 0.4 ? 'Low' : pct < 1 ? 'Medium' : 'High') + ' · ' + pct.toFixed(2) + '%';
   };
-  const shareText = s => `${s.symbol} ${s.direction} (PAPER/unvalidated)\nEntry ${price(s.symbol, s.entry)} · TP1 ${price(s.symbol, s.takeProfit1)} · TP2 ${price(s.symbol, s.takeProfit2)} · SL ${price(s.symbol, s.trailingStop ?? s.stopLoss)}\nNo profit guarantee.`;
+  const shareText = s => `${s.symbol} ${s.direction} — ForexWise Signals\nEntry ${price(s.symbol, s.entry)} · TP1 ${price(s.symbol, s.takeProfit1)} · TP2 ${price(s.symbol, s.takeProfit2)} · SL ${price(s.symbol, s.trailingStop ?? s.stopLoss)}\nTrading involves risk; past performance does not guarantee future results.`;
   async function shareSignal(s) {
     const text = shareText(s);
     if (navigator.share) { try { await navigator.share({ title: 'Paper signal', text }); return; } catch {} }
@@ -57,7 +57,7 @@
     <button type="button" class="drawerVip" data-drawer="premium">⭐ Premium — coming soon (payments off)</button>
     ${[['markets', '🏠 Home'], ['signals', '📈 Signals'], ['journal', '📓 Journal'], ['calendar', '📰 News & Calendar'], ['more', '🧰 Tools'], ['insights', '💡 Insights & Education'], ['research', '🔬 Research'], ['settings', '⚙️ Settings'], ['manual', '📖 User Manual'], ['support', '❓ Help & Support'], ['about', 'ℹ️ About'], ['privacy', '🔒 Privacy & Policies'], ['admin', '🔐 Admin (owner only)'], ['share', '↗️ Share App']]
       .map(([k, label]) => `<button type="button" class="drawerItem" data-drawer="${k}">${label}</button>`).join('')}
-    <small class="muted">Paper/unvalidated · no profit guarantee</small>
+    <small class="muted">Market analysis for education. Trading involves risk; past performance does not guarantee future results.</small>
   </aside>`;
   document.body.appendChild(drawer);
   const burger = document.createElement('button');
@@ -105,7 +105,7 @@
     else if (k === 'insights' || k === 'research' || k === 'admin' || k === 'privacy') openScreenLater(k);
     else if (k === 'manual' || k === 'about' || k === 'support') gotoSection('more', 'aboutSection');
     else if (k === 'share') {
-      const text = 'ForexWise Signals — honest paper signals, losses public: ' + location.origin;
+      const text = 'ForexWise Signals — market analysis, transparent history including losses: ' + location.origin;
       if (navigator.share) { try { await navigator.share({ title: 'ForexWise Signals', text, url: location.origin }); } catch {} }
       else if (navigator.clipboard) { await navigator.clipboard.writeText(text).catch(() => {}); alert('App link copied.'); }
     }
@@ -556,7 +556,7 @@
     about.className = 'card'; about.id = 'aboutSection';
     about.innerHTML = `<h2>ℹ️ About ForexWise Signals</h2>
       <p><strong>How it works:</strong> completed 1h candles + 4h trend, BUY/SELL only at confluence ≥5/7 and ADX ≥30, else NO TRADE.
-      TP1 ≈1.5R, TP2 ≈2.5R, initial SL 2×ATR then trailing. Paper/unvalidated — demo only, no profit guarantee, losses public.</p>
+      TP1 ≈1.5R, TP2 ≈2.5R, initial SL 2×ATR then trailing. Results history is transparent, including losses.</p>
       <p><strong>Privacy:</strong> your journal and account are yours; API keys/tokens stay in server env, never in the browser.
       Favorites and settings above are stored only on this device.</p>
       <p><strong>Support:</strong> message the owner on Telegram channel @KIGALIFOREXSIGNALS. Premium is coming soon — payments are off, nothing is for sale.</p>`;
@@ -569,11 +569,11 @@
       <h3>Privacy</h3>
       <p>Your account and journal are yours. We do not sell your data. Favorites and settings are stored only on this device.</p>
       <h3>Data & keys</h3>
-      <p>API keys and tokens stay in server environment settings, never in the browser or in code. Market data is used for paper analysis inside the app; restricted instruments are never sent to Telegram.</p>
+      <p>API keys and tokens stay in server environment settings, never in the browser or in code. Some instruments are shown in the app only and are not sent to Telegram.</p>
       <h3>Risk policy</h3>
-      <p>Signals are paper/unvalidated educational analysis, not financial advice. No profit is guaranteed and losses are shown publicly. Do not trade real money on unproven signals; use demo/paper and small risk limits.</p>
+      <p>ForexWise Signals provides market analysis for education; it is not personal financial advice. Trading involves risk and you can lose money. Past performance does not guarantee future results, and no profit is guaranteed. Our history is shown transparently, including losses. You make your own trading decisions — always use risk management, sensible position sizing and a stop loss.</p>
       <h3>Terms</h3>
-      <p>Premium is coming soon — payments are off and nothing is for sale. Confluence (x/7) is an indicator count, not a win probability. NO TRADE is a normal result.</p>
+      <p>Premium is coming soon, focused on advanced analysis, tools and alerts — payments are off for now. Confluence (x/7) is an indicator count, not a win probability. NO TRADE is a normal result.</p>
       <h3>Support</h3>
       <p>Message the owner on Telegram: @KIGALIFOREXSIGNALS.</p>`;
     toolsPanel.appendChild(privacy);

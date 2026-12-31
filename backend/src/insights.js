@@ -12,8 +12,9 @@
 const { presentLatest } = require('./presentation');
 const { lifecycleOf } = require('./lifecycle');
 
-const DISCLAIMER = 'Paper/unvalidated educational analysis. Bias is an observation, not a prediction. '
-  + 'Confluence is an indicator count (x/7), not a probability of winning. No guaranteed profit.';
+const DISCLAIMER = 'Market analysis for education. Bias is an observation, not a prediction. '
+  + 'Confluence is an indicator count (x/7), not a probability of winning. Trading involves risk; '
+  + 'past performance does not guarantee future results and no profit is guaranteed.';
 
 function rows(latest) {
   return (Array.isArray(latest) ? latest : Object.values(latest || {}))
@@ -138,16 +139,16 @@ function premiumComparison() {
     status: 'coming_soon_validation',
     paymentsEnabled: false,
     indicativePriceUsdPerMonth: 9.90,
-    priceNote: 'Indicative placeholder only — nothing is for sale. Premium unlocks only after the forward paper record, '
-      + 'data-display licensing and legal review pass. Selling unproven signals would be dishonest.',
+    priceNote: 'Premium is coming soon, focused on advanced analysis, tools and alerts. '
+      + 'Payments are off for now; the indicative price is not a checkout price.',
     features: [
-      { feature: 'Crypto paper signals (Telegram + app)', free: 'Included', premium: 'Included' },
+      { feature: 'Crypto signals (Telegram + app)', free: 'Included', premium: 'Included' },
       { feature: 'Daily Market Summary + Weekly Outlook', free: 'Included', premium: 'Included' },
       { feature: 'Education lessons + risk tools (Small Account Guard)', free: 'Included', premium: 'Included' },
-      { feature: 'Public history incl. losses + research lab', free: 'Included', premium: 'Included' },
-      { feature: 'Advanced analysis deep-dives', free: 'Not included', premium: 'Planned (validation)' },
+      { feature: 'Transparent history incl. losses + research lab', free: 'Included', premium: 'Included' },
+      { feature: 'Advanced analysis deep-dives', free: 'Not included', premium: 'Planned' },
       { feature: 'Stock signals', free: 'Not available — data licence required', premium: 'Planned only if licensed' },
-      { feature: 'Priority alerts / dashboard extras', free: 'Not included', premium: 'Planned (validation)' },
+      { feature: 'Priority alerts / dashboard extras', free: 'Not included', premium: 'Planned' },
     ],
     stockSignals: {
       available: false,

@@ -265,7 +265,7 @@ test('engine on synthetic forex candles: BUY with pips, cost, unvalidated label'
   assert.equal(btc.estimatedRoundTripCost.pct, 0.15);
 
   const text = formatSignal(s);
-  assert.match(text, /Paper signal/);
+  assert.match(text, /Market analysis/);
   assert.match(text, /pips/);
 });
 
@@ -340,7 +340,7 @@ test('scan resilience: one instrument failure + one stale do not abort the scan'
   // Paper focus: EUR/USD major is research-only — recorded in-app but
   // NOT sent to Telegram (suppressed in outbox); BTC crypto still sends.
   assert.ok(!telegramSent.some(t => /EUR\/USD/.test(t)), 'majors must not reach Telegram');
-  assert.ok(telegramSent.some(t => /BTCUSDT/.test(t) && /Paper signal/.test(t)));
+  assert.ok(telegramSent.some(t => /BTCUSDT/.test(t) && /Market analysis/.test(t)));
   const suppressed = app.store.data.telegramOutbox.filter(o => o.status === 'suppressed');
   assert.equal(suppressed.length, 1);
   assert.match(suppressed[0].lastError, /telegram_allowlist/);

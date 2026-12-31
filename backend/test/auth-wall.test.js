@@ -77,7 +77,7 @@ test('auth wall UI: landing first, no protected fetch before login, logout clear
   assert.match(html, /<body class="auth-locked">/);
   assert.match(html, /id="authWall"/);
   assert.match(html, /Register or log in to continue/);
-  assert.match(html, /Paper trading only/);
+  assert.match(html, /Risk disclosure/);
   assert.match(css, /body\.auth-locked main/);
   assert.match(app, /function showAuthWall\(\)/);
   assert.match(app, /function clearRenderedData\(\)/);
@@ -91,5 +91,5 @@ test('auth wall UI: landing first, no protected fetch before login, logout clear
   assert.match(redesign, /historyCache = \[\]/);
   // English only on the landing/app shell.
   assert.doesNotMatch(html, /Isoko|ifite|Kinyarwanda/);
-  assert.match(sw, /signals-app-v25/);
+  assert.match(sw, /signals-app-v26/);
 });

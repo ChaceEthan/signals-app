@@ -50,10 +50,10 @@ test('settings toggles, English only, loaded and cached by service worker v17', 
   assert.match(js, /Notification\.requestPermission/);
   assert.doesNotMatch(js + html + telegram, /Kinyarwanda|Ururimi|Ahabanza|Amakuru|Ibikoresho|Nta nyungu|Paper gusa/);
   assert.match(js, /English only/);
-  assert.match(telegram, /No profit guarantee\. Paper only/);
+  assert.match(telegram, /Past performance does not guarantee/);
   assert.match(html, /redesign\.css/);
   assert.match(html, /redesign\.js/);
-  assert.match(sw, /signals-app-v25/);
+  assert.match(sw, /signals-app-v26/);
   assert.match(sw, /redesign\.js/);
 });
 
@@ -90,8 +90,8 @@ test('each tool opens own full-screen view or sheet, Back returns to Tools', () 
 test('clean header/cards: no duplicate PAPER, round profile/bell icons, short words', () => {
   assert.doesNotMatch(html, /paperPill/);
   assert.doesNotMatch(js, /paperPill|Share signal|Paper win rate|H-1 · PAPER/);
-  assert.match(html, /Paper trading only/); // one login disclaimer
-  assert.match(html, /Paper\/unvalidated · No profit guarantee/); // footer
+  assert.match(html, /Risk disclosure/); // one login disclaimer
+  assert.match(html, /past performance does not guarantee future results/); // footer
   assert.match(appJs, /roundIcon avatarBtn/);
   assert.doesNotMatch(appJs, />Profile<\/button>/);
   assert.match(appJs, /profileSettingsBtn/);
@@ -143,7 +143,7 @@ test('signal detail essentials only; Analysis/History separate; Privacy & Polici
   // Main detail: essentials + checklist slot + Analysis/History buttons.
   for (const t of ['detailMain', 'detailAnalysis', 'detailHistory', 'detailChecklistSlot',
     'data-detail-view="analysis"', 'data-detail-view="history"', 'data-detail-back',
-    '📊 Analysis', '🗂️ History', 'Paper/unvalidated · no profit guarantee.'])
+    '📊 Analysis', '🗂️ History', 'past performance does not guarantee future results.'])
     assert.ok(appJs.includes(t), t);
   // Verbose sections live in Analysis/History, not the main detail.
   const main = appJs.slice(appJs.indexOf('id="detailMain"'), appJs.indexOf('id="detailAnalysis"'));
@@ -170,7 +170,7 @@ test('signal detail essentials only; Analysis/History separate; Privacy & Polici
   assert.ok(js.includes("privacy: { title: 'Privacy & Policies'"));
   assert.ok(js.includes("privacySection: 'privacy'"));
   for (const t of ['<h3>Privacy</h3>', '<h3>Data & keys</h3>', '<h3>Risk policy</h3>',
-    '<h3>Terms</h3>', '<h3>Support</h3>', 'payments are off and nothing is for sale'])
+    '<h3>Terms</h3>', '<h3>Support</h3>', 'payments are off for now'])
     assert.ok(js.includes(t), t);
   // No Kinyarwanda fragment anywhere in app/backend source.
   const engine = fs.readFileSync(path.join(root, 'backend', 'src', 'engine.js'), 'utf8');
