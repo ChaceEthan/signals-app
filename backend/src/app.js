@@ -66,6 +66,32 @@ function statsFrom(signals) {
   };
 }
 
+// Non-reversible change detector for the logged-out minimal status:
+// the keep-awake monitor compares this hash between polls to notice a
+// new/closed/milestone signal without the auth wall leaking any signal
+// detail. Input is only signal ids, stored status/outcome, milestone
+// presence and counts — never instrument, direction or prices — and
+// only the SHA-256 hex leaves the server.
+function signalChangeHash(signals) {
+  const rows = (signals || []).filter(Boolean).map(s => [
+    String(s.id || ''),
+    String(s.status || ''),
+    String(s.outcome || ''),
+    s.tp1HitAt ? 1 : 0,
+    s.tp2HitAt ? 1 : 0,
+    (s.resolvedAt || s.closedAt) ? 1 : 0,
+  ]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const byStatus = {};
+  for (const row of rows) byStatus[row[1]] = (byStatus[row[1]] || 0) + 1;
+  const canonical = JSON.stringify({
+    total: rows.length,
+    active: byStatus.active || 0,
+    byStatus: Object.keys(byStatus).sort().map(k => [k, byStatus[k]]),
+    rows,
+  });
+  return crypto.createHash('sha256').update(canonical).digest('hex');
+}
+
 // API view: creation record is mirrored in top-level fields; don't send it twice.
 function publicSignal(signal) {
   // Strips creation record + legacy confidence %; adds honest labels.
@@ -1081,6 +1107,9 @@ function createApp({
         if (!statusUser) return sendJson(res, 200, {
           ok: true, service: 'signals-app', paper: true,
           authRequired: true,
+          // Hash only (see signalChangeHash): lets the keep-awake
+          // monitor detect signal changes logged-out, leaks nothing.
+          signalChangeHash: signalChangeHash(db.data.signals),
           disclaimer: 'Paper/unvalidated signals. No profit guarantee. Register or log in to view the app.',
         });
         const providers = market.providerStatus();
@@ -1630,4 +1659,4 @@ function createApp({
   };
 }
 
-module.exports = { createApp, statsFrom, symbolsFromEnv, displaySymbol, publicSignal };
+module.exports = { createApp, statsFrom, symbolsFromEnv, displaySymbol, publicSignal, signalChangeHash };

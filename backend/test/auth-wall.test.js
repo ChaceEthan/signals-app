@@ -33,6 +33,24 @@ test('auth wall: logged out gets landing only and every data API is 401', async 
     assert.equal(status.symbols, undefined);
     assert.equal(status.paperTrading, undefined);
     assert.ok(!JSON.stringify(status).includes('USD/JPY'));
+    // Keep-awake change detection: hash only, no signal detail/counts.
+    assert.match(status.signalChangeHash, /^[0-9a-f]{64}$/);
+    for (const leak of ['USD/JPY', 'BUY', '162.802', 's1', 'active']) {
+      assert.ok(!JSON.stringify(status).includes(leak), 'status must not leak ' + leak);
+    }
+    const again = await (await fetch(base + '/api/status')).json();
+    assert.equal(again.signalChangeHash, status.signalChangeHash, 'stable when unchanged');
+    store.data.signals[0].tp1HitAt = new Date().toISOString();
+    const milestone = await (await fetch(base + '/api/status')).json();
+    assert.notEqual(milestone.signalChangeHash, status.signalChangeHash, 'TP1 milestone changes hash');
+    store.data.signals[0].status = 'closed';
+    store.data.signals[0].resolvedAt = new Date().toISOString();
+    const closed = await (await fetch(base + '/api/status')).json();
+    assert.notEqual(closed.signalChangeHash, milestone.signalChangeHash, 'close changes hash');
+    store.data.signals.push({ id: 's2', symbol: 'EUR/USD', direction: 'SELL', entry: 1.1, status: 'active' });
+    const added = await (await fetch(base + '/api/status')).json();
+    assert.notEqual(added.signalChangeHash, closed.signalChangeHash, 'new signal changes hash');
+    assert.ok(!JSON.stringify(added).includes('EUR/USD'));
 
     // Register -> full app APIs open; logout -> wall again.
     const signup = await fetch(base + '/api/auth/signup', {
