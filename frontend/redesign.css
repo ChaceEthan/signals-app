@@ -1,0 +1,33 @@
+/* Competitor-inspired layer: dark navy/green, phone-first, no overflow */
+:root{--bg:#0a0f1c;--surface:#131c30;--surface2:#182238;--border:#24304d;--green:#10c98d}
+body{background:var(--bg)}
+.tabNav.nav4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.iconBtn{padding:8px 12px;min-height:40px}
+.drawerOverlay{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:50}
+.drawer{position:fixed;top:0;left:0;bottom:0;width:min(320px,86vw);z-index:51;background:#10182b;border-right:1px solid var(--border);padding:18px;display:grid;gap:6px;align-content:start;overflow-y:auto}
+.drawerHead{display:grid;gap:2px;margin-bottom:10px}.drawerHead strong{font-size:20px}.drawerHead small{color:var(--green);font-weight:700}
+.drawerVip{background:rgba(16,201,141,.14);color:var(--green);border:1px solid var(--green);text-align:left}
+.drawerItem{background:transparent;color:var(--text);text-align:left;padding:13px 10px;border-radius:12px}
+.drawerItem:hover{background:var(--surface2)}
+.homeStats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.homeStats .stat b{font-size:19px}
+.latestCard{border-color:rgba(16,201,141,.45)}
+.favBtn{background:transparent;color:#fbbf24;padding:2px 8px;min-height:32px;font-size:18px;margin-left:auto}
+.shareBtn{margin-top:8px}
+.tpChecklist{margin-top:14px;border-top:1px solid var(--border);padding-top:10px}
+.tpRow{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid rgba(36,48,77,.6);min-width:0}
+.tpRow>*{min-width:0}.tpRow b{margin-left:auto;font-variant-numeric:tabular-nums}
+.tpDot{width:26px;height:26px;flex:0 0 26px;border-radius:50%;border:2px solid #475569;display:grid;place-items:center;color:#04120a;font-weight:800}
+.tpDot.hit{background:var(--green);border-color:var(--green)}
+.toolsGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+.toolCard{display:grid;gap:4px;text-align:left;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:16px;padding:16px;min-height:118px;align-content:start}
+.toolCard small{color:var(--muted);font-weight:400;line-height:1.4}
+.toolIcon{font-size:22px;background:rgba(16,201,141,.15);border-radius:10px;width:40px;height:40px;display:grid;place-items:center}
+.toolOut{font-size:19px;font-weight:800;color:var(--green);min-height:26px}
+.strengthRow{display:grid;grid-template-columns:44px minmax(0,1fr) 34px;gap:10px;align-items:center;padding:7px 0}
+.strengthRow .meter{margin:0}
+.settingRow{display:flex;justify-content:space-between;align-items:center;gap:14px;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px;margin:8px 0;cursor:pointer}
+.settingRow input[type=checkbox]{width:26px;height:26px;accent-color:var(--green);flex:0 0 auto}
+.settingRow select{width:auto;margin:0}
+@media(min-width:760px){.toolsGrid{grid-template-columns:repeat(3,minmax(0,1fr))}.tabNav.nav4{display:flex}}
+@media(max-width:400px){.homeStats{grid-template-columns:repeat(3,minmax(0,1fr))}.homeStats .stat b{font-size:15px}.toolCard{padding:12px;min-height:104px}}
