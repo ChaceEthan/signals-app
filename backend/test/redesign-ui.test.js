@@ -53,7 +53,7 @@ test('settings toggles, English only, loaded and cached by service worker v17', 
   assert.match(telegram, /No profit guarantee\. Paper only/);
   assert.match(html, /redesign\.css/);
   assert.match(html, /redesign\.js/);
-  assert.match(sw, /signals-app-v23/);
+  assert.match(sw, /signals-app-v24/);
   assert.match(sw, /redesign\.js/);
 });
 
@@ -175,4 +175,21 @@ test('signal detail essentials only; Analysis/History separate; Privacy & Polici
   // No Kinyarwanda fragment anywhere in app/backend source.
   const engine = fs.readFileSync(path.join(root, 'backend', 'src', 'engine.js'), 'utf8');
   assert.doesNotMatch(appJs + js + engine, /isoko riri/);
+});
+
+test('header logo+name is a Home button closing overlays, logged-out no-op', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../../frontend/index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '../../frontend/redesign.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../../frontend/redesign.css'), 'utf8');
+  assert.match(html, /<button type="button" class="brand brandHome" id="brandHome" aria-label="Signals App — go to Home"/);
+  const handler = js.slice(js.indexOf("const brandHome"), js.indexOf("bell.onclick"));
+  assert.ok(handler.includes("auth-locked"), 'logged out stays on landing');
+  assert.ok(handler.includes('toggleDrawer(false)'));
+  assert.ok(handler.includes('SignalsScreens.closeAll'));
+  assert.ok(handler.includes("$('toolView')"));
+  assert.ok(handler.includes("$('marketDetail')"));
+  assert.ok(handler.includes('data-tab="markets"'), 'goes Home');
+  assert.ok(js.includes('closeAll:'));
+  assert.match(css, /\.top\{z-index:70\}/, 'header above drawer/screen overlays');
+  assert.match(css, /\.brandHome\{[^}]*min-height:44px/);
 });

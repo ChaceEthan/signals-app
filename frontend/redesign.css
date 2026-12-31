@@ -84,3 +84,11 @@ body.authed #authWall { display: none; }
 #chartChange{font-weight:700;font-variant-numeric:tabular-nums}
 #chartCanvas{display:block;width:100%;height:220px;background:rgba(19,28,48,.55);border:1px solid var(--border);border-radius:14px;box-sizing:border-box}
 .chartMeta{margin:8px 0 0;font-size:13px}
+
+/* Brand = Home button; header stays above drawer/screen overlays */
+.top{z-index:70}
+.brandHome{background:transparent;border:0;color:inherit;font:inherit;cursor:pointer;min-height:44px;padding:4px 6px;border-radius:12px;text-align:left}
+.brandHome:hover{background:rgba(255,255,255,.06)}
+.brandHome:focus-visible{outline:2px solid var(--accent,#22c55e);outline-offset:2px}
+.drawer{padding-top:84px}
+.toolView{padding-top:84px}
