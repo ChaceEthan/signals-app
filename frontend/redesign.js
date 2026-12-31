@@ -22,14 +22,14 @@
     const e = Number(s.entry), sl = Number(s.initialStopLoss ?? s.stopLoss);
     if (!e || !Number.isFinite(sl)) return '—';
     const pct = Math.abs(e - sl) / e * 100;
-    return (pct < 0.4 ? 'Low' : pct < 1 ? 'Medium' : 'High') + ' (' + pct.toFixed(2) + '% to SL)';
+    return (pct < 0.4 ? 'Low' : pct < 1 ? 'Medium' : 'High') + ' · ' + pct.toFixed(2) + '%';
   };
   const shareText = s => `${s.symbol} ${s.direction} (PAPER/unvalidated)\nEntry ${price(s.symbol, s.entry)} · TP1 ${price(s.symbol, s.takeProfit1)} · TP2 ${price(s.symbol, s.takeProfit2)} · SL ${price(s.symbol, s.trailingStop ?? s.stopLoss)}\nNo profit guarantee.`;
   async function shareSignal(s) {
     const text = shareText(s);
     if (navigator.share) { try { await navigator.share({ title: 'Paper signal', text }); return; } catch {} }
     if (navigator.clipboard) await navigator.clipboard.writeText(text).catch(() => {});
-    alert('Signal copied — paste it anywhere. Paper/unvalidated.');
+    alert('Copied.');
   }
 
   // One auth system (app.js): every gated control goes to login first
@@ -50,7 +50,7 @@
   const drawer = document.createElement('div');
   drawer.innerHTML = `<div id="drawerOverlay" class="drawerOverlay hidden"></div>
   <aside id="drawer" class="drawer hidden" aria-label="Menu">
-    <div class="drawerHead"><strong>Signals App</strong><small>Live Buy/Sell · PAPER</small></div>
+    <div class="drawerHead"><strong>Signals App</strong><small>Live Buy/Sell</small></div>
     <button type="button" class="drawerVip" data-drawer="premium">⭐ Premium — coming soon (payments off)</button>
     ${[['markets', '🏠 Home / Markets'], ['signals', '📈 Signals'], ['journal', '📓 Journal'], ['calendar', '📰 News & Calendar'], ['more', '🧰 Tools'], ['settings', '⚙️ Settings'], ['manual', '📖 User Manual'], ['support', '❓ Help & Support'], ['about', 'ℹ️ About'], ['share', '↗️ Share App']]
       .map(([k, label]) => `<button type="button" class="drawerItem" data-drawer="${k}">${label}</button>`).join('')}
@@ -60,7 +60,7 @@
   const burger = document.createElement('button');
   burger.type = 'button'; burger.className = 'secondary iconBtn'; burger.textContent = '☰'; burger.setAttribute('aria-label', 'Open menu');
   const bell = document.createElement('button');
-  bell.type = 'button'; bell.className = 'secondary iconBtn'; bell.textContent = '🔔'; bell.setAttribute('aria-label', 'Notification settings');
+  bell.type = 'button'; bell.className = 'secondary iconBtn'; bell.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>'; bell.classList.add('roundIcon'); bell.setAttribute('aria-label', 'Notifications'); bell.title = 'Notifications';
   if (top) { top.prepend(burger); top.appendChild(bell); }
   const toggleDrawer = open => { $('drawer').classList.toggle('hidden', !open); $('drawerOverlay').classList.toggle('hidden', !open); };
   burger.onclick = () => toggleDrawer(true);
@@ -94,12 +94,12 @@
   home.className = 'card homeCard'; home.id = 'homeCard';
   const hourKigali = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Kigali', hour: 'numeric', hour12: false }).format(new Date()));
   const greet = hourKigali < 12 ? 'Good Morning' : hourKigali < 18 ? 'Good Afternoon' : 'Good Night';
-  home.innerHTML = `<small class="muted">${greet}</small><h2>Signals App <span class="paperPill">PAPER</span></h2>
-    <div class="homeStats" id="homeStats"><div class="stat"><b>…</b><span>Today's signals</span></div>
-    <div class="stat"><b>…</b><span>Paper win rate</span></div><div class="stat"><b>…</b><span>Open trades</span></div></div>
+  home.innerHTML = `<small class="muted">${greet}</small><h2>Signals App</h2>
+    <div class="homeStats" id="homeStats"><div class="stat"><b>…</b><span>Today</span></div>
+    <div class="stat"><b>…</b><span>Win rate</span></div><div class="stat"><b>…</b><span>Open</span></div></div>
     <div class="sectionHead"><h3>Latest Signals</h3><button type="button" class="secondary" id="homeAllSignals">All ›</button></div>
     <div id="homeLatest" class="grid"><p class="muted">Loading…</p></div>
-    <p class="muted">Confluence is an indicator count (x/7), never a win probability. Losses are included; small samples prove nothing.</p>`;
+    <p class="muted">Confluence x/7 · not a win probability.</p>`;
   if (marketsPanel) marketsPanel.prepend(home);
   const allBtn = $('homeAllSignals'); if (allBtn) allBtn.onclick = () => { if (gated({ tab: 'signals' })) gotoSection('signals'); };
 
@@ -115,25 +115,24 @@
       const wins = resolved.filter(s => s.resultR > 0).length;
       const open = historyCache.filter(s => s.status === 'active').length;
       $('homeStats').innerHTML = [
-        [today, "Today's signals"],
-        [resolved.length ? Math.round(wins / resolved.length * 100) + '% (n=' + resolved.length + ')' : 'N/A (n=0)', 'Paper win rate, losses incl.'],
-        [open, 'Open trades'],
+        [today, "Today"],
+        [resolved.length ? Math.round(wins / resolved.length * 100) + '% (n=' + resolved.length + ')' : 'N/A (n=0)', 'Win rate (losses incl.)'],
+        [open, 'Open'],
       ].map(([v, l]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
       $('homeLatest').innerHTML = historyCache.slice(0, 5).map(s => `
         <article class="signal signalCard latestCard" data-open-symbol="${esc(s.symbol)}" role="button" tabindex="0">
           <h3>${flagsOf(s.symbol)} ${esc(s.symbol)} <span class="badge ${s.direction === 'BUY' ? 'buy' : 'sell'}">${esc(s.direction)}</span>
           <span class="badge notrade">${esc(s.status === 'active' ? 'ACTIVE' : 'CLOSED')}</span>
           <button type="button" class="favBtn" data-fav="${esc(s.id || s.symbol)}" aria-label="Favorite">${favs.has(s.id || s.symbol) ? '★' : '☆'}</button></h3>
-          <small class="muted">${kigali(s.createdAt)} · H-1 · PAPER</small>
+          <small class="muted">${kigali(s.createdAt)} · H1</small>
           <div class="kvTiles">
             <div class="tile"><span class="tileLabel">Entry</span><b class="tileValue">${price(s.symbol, s.entry)}</b></div>
             <div class="tile"><span class="tileLabel">Risk</span><b class="tileValue">${esc(riskLabel(s))}</b></div>
-            <div class="tile"><span class="tileLabel">Confluence</span><b class="tileValue">${s.confluence ? esc(s.confluence.label || s.confluence) : (s.score !== undefined && s.score !== null ? Math.abs(s.score) + '/7 indicators' : '—')}</b></div>
-            <div class="tile"><span class="tileLabel">${s.status === 'active' ? 'Live R' : 'Result'}</span><b class="tileValue">${s.status === 'active'
-              ? (s.unrealizedR !== null && s.unrealizedR !== undefined ? Number(s.unrealizedR).toFixed(2) + 'R gross' : 'unavailable')
-              : (s.resultR !== null && s.resultR !== undefined ? Number(s.resultR).toFixed(2) + 'R' : '—')}</b></div>
+            <div class="tile"><span class="tileLabel">Confluence</span><b class="tileValue">${s.confluence ? esc(String(s.confluence.label || s.confluence).replace(/Confluence:\s*/i,'').replace(/\s*indicators/i,'')) : (s.score !== undefined && s.score !== null ? Math.abs(s.score) + '/7' : '—')}</b></div>
+            ${s.status === 'active' && (s.unrealizedR === null || s.unrealizedR === undefined) ? '' :
+              `<div class="tile"><span class="tileLabel">${s.status === 'active' ? 'Live R' : 'Result'}</span><b class="tileValue">${s.status === 'active' ? Number(s.unrealizedR).toFixed(2) + 'R' : (s.resultR !== null && s.resultR !== undefined ? Number(s.resultR).toFixed(2) + 'R' : '—')}</b></div>`}
           </div>
-          <button type="button" class="secondary shareBtn" data-share="${esc(s.id || s.symbol)}">↗ Share signal</button>
+          <button type="button" class="secondary shareBtn iconShare" data-share="${esc(s.id || s.symbol)}" aria-label="Share" title="Share">↗</button>
         </article>`).join('') || '<p class="muted">No signals yet — NO TRADE is honest.</p>';
     } catch { const el = $('homeLatest'); if (el) el.textContent = 'Signals unavailable right now.'; }
   }
@@ -181,15 +180,15 @@
       ${row('Stop Loss', s.initialStopLoss ?? s.stopLoss, false)}
       ${breakeven ? row('Move SL to entry (trailing)', trail, true, s.lastMonitoredAt) : ''}
       <p class="muted">Result: ${s.resultR !== null && s.resultR !== undefined ? Number(s.resultR).toFixed(2) + 'R' : 'Waiting'} ·
-      Opened ${kigali(s.createdAt)}${s.resolvedAt ? ' · Closed ' + kigali(s.resolvedAt) : ''} · H-1 · PAPER</p>
-      <div class="row"><button type="button" id="detailShare">↗ Share Signal</button>
-      <button type="button" class="secondary" id="detailFav">${favs.has(s.id || s.symbol) ? '★ Favorited' : '☆ Favorite'}</button></div>`;
+      ${kigali(s.createdAt)}${s.resolvedAt ? ' → ' + kigali(s.resolvedAt) : ''} · H1</p><p class="muted">Paper/unvalidated · no profit guarantee.</p>
+      <div class="row"><button type="button" id="detailShare" aria-label="Share" title="Share">↗ Share</button>
+      <button type="button" class="secondary" id="detailFav">${favs.has(s.id || s.symbol) ? '★ Saved' : '☆ Save'}</button></div>`;
     detail.appendChild(box);
     box.querySelector('#detailShare').onclick = () => { if (gated({ symbol: sym, tab: 'markets' })) shareSignal(s); };
     box.querySelector('#detailFav').onclick = ev => {
       const id = s.id || s.symbol; favs.has(id) ? favs.delete(id) : favs.add(id);
       localStorage.setItem('signalsFavs', JSON.stringify([...favs]));
-      ev.target.textContent = favs.has(id) ? '★ Favorited' : '☆ Favorite';
+      ev.target.textContent = favs.has(id) ? '★ Saved' : '☆ Save';
     };
   }).observe(detail, { childList: true });
 
