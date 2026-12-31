@@ -103,7 +103,7 @@ function formatResolution(sig) {
   if (milestones) lines.push(milestones);
   const when = kigaliTime(sig.resolvedAt);
   if (when) lines.push(`🕐 ${when}`);
-  lines.push('Recorded in public history — wins and losses.');
+  lines.push('Recorded in app history — wins and losses.');
   return lines.join('\n');
 }
 

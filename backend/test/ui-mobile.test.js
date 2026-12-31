@@ -58,7 +58,8 @@ test('auth: unauthenticated taps go to login and return to the intent', () => {
   assert.match(app, /pendingIntent = intent/);
   assert.match(app, /function runPendingIntent\(\)/);
   assert.match(app, /runPendingIntent\(\);/); // after successful login
-  assert.match(app, /headerLoginBtn/);
+  assert.match(app, /showAuthWall/);
+  assert.match(html, /id="authWall"/);
   // Personal-tool controls are guarded, not dead ends.
   for (const guard of ["requireAuth({ tab: 'journal' })",
     "requireAuth({ tab: 'more', section: 'guardSection' })",
@@ -76,7 +77,7 @@ test('auth: unauthenticated taps go to login and return to the intent', () => {
 });
 
 test('service worker bumped for the new UI', () => {
-  assert.match(sw, /signals-app-v17/);
+  assert.match(sw, /signals-app-v18/);
 });
 
 test('detail is compact 2-column tiles, labels never vertical', () => {

@@ -40,10 +40,15 @@ test('stats include losses (v2 closed + legacy statuses)', () => {
   assert.equal(s.totalR, 1.6);
 });
 
-test('auth gate: signals require login; history/stats public; scan needs admin token', async () => {
+test('auth wall: every data API requires login; scan needs admin token', async () => {
   await withServer(async (base) => {
-    assert.equal((await fetch(base + '/api/history')).status, 200);
-    assert.equal((await fetch(base + '/api/stats')).status, 200);
+    for (const path of ['/api/history', '/api/stats', '/api/insights', '/api/calendar', '/api/instruments', '/api/sessions', '/api/scan-runs', '/api/tools/research']) {
+      assert.equal((await fetch(base + path)).status, 401, path);
+    }
+    const status = await (await fetch(base + '/api/status')).json();
+    assert.equal(status.authRequired, true);
+    assert.equal(status.symbols, undefined);
+    assert.equal(status.paperTrading, undefined);
     assert.equal((await fetch(base + '/api/signals')).status, 401);
     assert.equal((await fetch(base + '/api/scan', { method: 'POST' })).status, 401);
 

@@ -390,10 +390,11 @@ test('app: health/status report storage mode without secrets; auth rate limited'
   const base = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const health = await (await fetch(base + '/api/health')).json();
-    assert.equal(health.storage.mode, 'json');
-    assert.equal(health.storage.connected, true);
-    assert.match(health.storage.warning, /EPHEMERAL/);
-    const statusText = await (await fetch(base + '/api/status')).text();
+    assert.equal(health.ok, true);
+    assert.equal(health.storage, undefined); // minimal logged-out health
+    const signup = await fetch(base + '/api/auth/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'owner@b.rw', password: 'password123' }) });
+    const cookie = signup.headers.get('set-cookie');
+    const statusText = await (await fetch(base + '/api/status', { headers: { cookie } })).text();
     assert.ok(!statusText.includes('secretpass'));
     const status = JSON.parse(statusText);
     assert.equal(status.storage.mode, 'json');

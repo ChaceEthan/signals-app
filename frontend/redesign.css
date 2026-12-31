@@ -46,3 +46,17 @@ body.tool-open{overflow:hidden}
 .resultCard{background:var(--surface);border:1px solid rgba(16,201,141,.5);border-radius:16px;padding:18px;text-align:center}
 .resultCard span{color:var(--muted)}
 .resultCard .toolOut{font-size:26px;margin:6px 0 0;overflow-wrap:anywhere}
+
+/* Auth wall: logged out sees only the landing (Register/Login + paper
+   warning). App chrome and every panel stay hidden until login, and no
+   protected data is fetched or rendered before that. */
+body.auth-locked .top, body.auth-locked main, body.auth-locked .tabNav,
+body.auth-locked footer, body.auth-locked #drawer, body.auth-locked #drawerOverlay,
+body.auth-locked #toolView { display: none !important; }
+body.authed #authWall { display: none; }
+#authWall { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 20px 14px; }
+.authWallCard { width: 100%; max-width: 440px; background: var(--card, #111827); border: 1px solid var(--line, #1f2937); border-radius: 20px; padding: 24px 20px; display: grid; gap: 12px; }
+.authWallCard h1 { margin: 0; font-size: 1.5rem; }
+.authWallCard #loginSection { margin: 0; padding: 0; border: 0; background: transparent; }
+.authWallCard #authForm { display: grid; gap: 10px; }
+.authWallCard #authForm .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

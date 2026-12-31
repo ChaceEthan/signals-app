@@ -51,12 +51,7 @@ function requireAuth(intent) {
   if (currentUser) return true;
   pendingIntent = intent || lastDestination || { tab: currentTab() };
   lastDestination = pendingIntent;
-  showTab('markets');
-  const login = $('loginSection');
-  if (login) {
-    login.classList.remove('hidden');
-    login.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
+  showAuthWall();
   const msg = $('authMsg');
   if (msg) { msg.style.color = ''; msg.textContent = 'Login first — after login we take you straight back to what you tapped.'; }
   const email = $('email');
@@ -85,6 +80,53 @@ window.SignalsAuth = {
   currentTab,
   rememberDestination: intent => { lastDestination = intent; },
 };
+// ---- Auth wall ----------------------------------------------------
+// Logged out: only the landing (Register/Login + paper warning). No
+// protected API is called and no signal/tool/news content is rendered
+// until a session exists. Logout clears rendered data and caches.
+function showAuthWall() {
+  document.body.classList.add('auth-locked');
+  document.body.classList.remove('authed');
+  const login = $('loginSection');
+  if (login) login.classList.remove('hidden');
+  const email = $('email');
+  if (email) setTimeout(() => email.focus({ preventScroll: true }), 100);
+  window.scrollTo({ top: 0 });
+}
+function clearRenderedData() {
+  latestMarkets = []; historySignals = []; activeSignals = []; calendarEvents = [];
+  for (const id of ['signals', 'signalsApproved', 'history', 'stats',
+    'performanceGroups', 'groupStats', 'marketOverview', 'marketDetail',
+    'journalList', 'journalStats', 'calendarBox', 'dailySummaryBox',
+    'weeklyOutlookBox', 'educationBox', 'premiumBox', 'guardResult',
+    'riskBox', 'scannerBox', 'researchBox', 'calcResult']) {
+    const el = $(id); if (el) el.innerHTML = '';
+  }
+  const meta = $('signalsMeta'); if (meta) meta.textContent = '';
+  try {
+    localStorage.removeItem('signalsFavs');
+    localStorage.removeItem('signalsPrefs');
+  } catch {}
+  document.dispatchEvent(new CustomEvent('signals:logout'));
+}
+async function clearCaches() {
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map(k => caches.delete(k)));
+    }
+  } catch {}
+}
+let protectedLoaded = false;
+function loadProtectedData() {
+  if (!currentUser) return;
+  loadCalendar().catch(() => { const b = $('calendarBox'); if (b) b.textContent = 'Calendar unavailable.'; });
+  loadStats().catch(() => {});
+  loadHistory().catch(() => {});
+  loadInsights();
+  document.dispatchEvent(new CustomEvent('signals:login'));
+  protectedLoaded = true;
+}
 let latestMarkets = [];
 let historySignals = [];
 let activeSignals = [];
@@ -113,6 +155,7 @@ async function api(path, opts = {}) {
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith('/api/auth') && path !== '/api/me') {
       currentUser = null;
+      clearRenderedData();
       requireAuth(pendingIntent || lastDestination || { tab: currentTab() });
     }
     const err = new Error(data.error || ('HTTP ' + res.status));
@@ -429,6 +472,8 @@ async function refreshAuth() {
   const { user } = await api('/api/me');
   currentUser = user || null;
   if (user) {
+    document.body.classList.remove('auth-locked');
+    document.body.classList.add('authed');
     $('authArea').innerHTML = `<div class="profileWrap"><button type="button" id="profileBtn" class="secondary" aria-haspopup="true" aria-expanded="false" aria-label="Profile menu">Profile</button>
       <div id="profileMenu" class="profileMenu hidden" role="menu"><div class="muted">${esc(user.email)}</div>
       <button type="button" id="logoutBtn" class="secondary">Logout</button></div></div>`;
@@ -437,19 +482,24 @@ async function refreshAuth() {
       const open = menu.classList.toggle('hidden') === false;
       $('profileBtn').setAttribute('aria-expanded', open ? 'true' : 'false');
     };
-    $('logoutBtn').onclick = async () => { currentUser = null; await api('/api/auth/logout', { method: 'POST', body: '{}' }); location.reload(); };
+    $('logoutBtn').onclick = async () => {
+      try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch {}
+      currentUser = null; pendingIntent = null; protectedLoaded = false;
+      clearRenderedData();
+      await clearCaches();
+      $('authArea').innerHTML = '';
+      showAuthWall();
+    };
     await loadSignals().catch(e => { $('signalsMeta').textContent = e.message; });
+    loadProtectedData();
     loadJournal().catch(() => {});
     if (pendingIntent) setTimeout(runPendingIntent, 60);
     api('/api/tools/preferences').then(({ preferences }) => {
       if (preferences) $('notifyInApp').checked = Boolean(preferences.notifyInApp);
     }).catch(() => {});
   } else {
-    $('authArea').innerHTML = '<button type="button" id="headerLoginBtn" class="secondary">Login</button>';
-    $('headerLoginBtn').onclick = () => requireAuth({ tab: currentTab() });
-    $('loginSection').classList.remove('hidden');
-    $('signalsSection').classList.add('hidden');
-    if (GATED_TABS.includes(currentTab())) requireAuth({ tab: currentTab() });
+    clearRenderedData();
+    showAuthWall();
   }
   return user;
 }
@@ -470,7 +520,7 @@ async function auth(path) {
     const user = await refreshAuth();
     if (user) {
       msg.style.color = '#4ade80';
-      msg.textContent = (data.message || 'Logged in.') + ' Welcome — markets are below.';
+      msg.textContent = (data.message || 'Logged in.') + ' Welcome.';
       runPendingIntent();
     } else {
       // Server accepted, but the session cookie did not stick (in-app
@@ -514,10 +564,17 @@ async function loadCalendar() {
     ? `<div class="tableWrap"><table><thead><tr><th>Ccy</th><th>Event</th><th>When (your time)</th><th>Impact</th><th>Protection window</th></tr></thead><tbody>${rows}</tbody></table></div>`
     : 'No scheduled high/medium events in the next 14 days in the official seed.');
 }
-loadCalendar().catch(() => { $('calendarBox').textContent = 'Calendar unavailable.'; });
-loadStats().catch(() => {});
-loadHistory().catch(() => {});
-refreshAuth().catch(() => {});
+// The one login/register form lives on the auth wall landing.
+(function mountAuthWall() {
+  const slot = $('authWallForm');
+  const login = $('loginSection');
+  if (slot && login) slot.appendChild(login);
+  const heading = login && login.querySelector('h2');
+  if (heading) heading.textContent = 'Register / Login';
+  const signup = $('signupBtn');
+  if (signup) signup.textContent = 'Register';
+})();
+refreshAuth().catch(() => showAuthWall());
 
 // Admin Phase 4 backtest: token lives only in this input + request header.
 // Never localStorage, never logged. Polling keeps Render free awake.
@@ -1001,7 +1058,6 @@ async function loadInsights() {
     }
   }
 }
-loadInsights();
 
 // Mobile stacked tables: copy each column header onto its cells so the
 // CSS can show "Label: value" rows instead of a clipped wide table.
