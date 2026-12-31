@@ -53,7 +53,7 @@ test('settings toggles, English only, loaded and cached by service worker v17', 
   assert.match(telegram, /No profit guarantee\. Paper only/);
   assert.match(html, /redesign\.css/);
   assert.match(html, /redesign\.js/);
-  assert.match(sw, /signals-app-v21/);
+  assert.match(sw, /signals-app-v22/);
   assert.match(sw, /redesign\.js/);
 });
 
@@ -153,6 +153,15 @@ test('signal detail essentials only; Analysis/History separate; Privacy & Polici
   const analysis = appJs.slice(appJs.indexOf('id="detailAnalysis"'), appJs.indexOf('id="detailHistory"'));
   for (const t of ['Latest scan', 'Requirements', 'Why', 'News', 'Publishing'])
     assert.ok(analysis.includes(t), t);
+  // Active signal: Analysis leads with it staying open; latest scan is
+  // "no NEW signal", never a bare NO TRADE badge confusing the user.
+  assert.ok(analysis.includes('Active ${esc(active.direction)} stays open'));
+  assert.ok(analysis.includes('Latest scan: no NEW signal'));
+  assert.ok(analysis.indexOf('stays open') < analysis.indexOf('Latest scan: no NEW signal'));
+  // Detail title not clipped under sticky header.
+  const css = fs.readFileSync(path.join(__dirname, '../../frontend/styles.css'), 'utf8');
+  assert.match(css, /scroll-padding-top:84px/);
+  assert.match(css, /#marketDetail\{scroll-margin-top:84px/);
   // Checklist goes into the slot; no duplicate result/disclaimer there.
   assert.match(js, /detailChecklistSlot/);
   assert.doesNotMatch(js, /Result: \$\{s\.resultR/);
