@@ -328,7 +328,7 @@ function detailSubNav(symbol) {
   return `<div class="row detailNav">
     <button type="button" class="secondary" data-detail-view="analysis">📊 Analysis</button>
     <button type="button" class="secondary" data-detail-view="history">🗂️ History</button></div>
-    <p class="muted">Paper/unvalidated · no profit guarantee.</p>`;
+    <p class="muted">Market analysis for education. Trading involves risk; past performance does not guarantee future results.</p>`;
 }
 function wireDetailViews() {
   const root = $('marketDetail');

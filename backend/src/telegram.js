@@ -10,7 +10,7 @@
  * prices rounded to the instrument's precision (crypto 2dp — never a raw
  * float tail), Kigali time, and no internal/technical fields (no env
  * names, no ISO timestamps, no phase jargon). Every message stays
- * labelled paper/unvalidated with a risk note.
+ * with a concise professional risk disclosure.
  */
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -49,8 +49,9 @@ function dirEmoji(direction) {
   return direction === 'BUY' ? '🟢' : direction === 'SELL' ? '🔴' : '⚪';
 }
 const BRAND_LINE = '📈 <b>ForexWise Signals</b>';
-const PAPER_LINE = '🧪 <b>Paper signal</b> · unvalidated — not real money';
-const RISK_LINE = '⚠️ Risk: No profit guarantee. Paper only — do not trade real money on this.';
+const PAPER_LINE = '📊 <b>Market analysis</b> · educational';
+const RISK_LINE = '⚠️ Risk disclosure: Trading involves risk. Past performance does not guarantee';
+const RISK_LINE2 = 'future results. Always manage your risk.';
 
 function formatSignal(sig) {
   const sym = sig.symbol;
@@ -83,7 +84,7 @@ function formatSignal(sig) {
   }
   const when = kigaliTime(sig.createdAt);
   if (when) lines.push(`🕐 ${when}`);
-  lines.push(RISK_LINE);
+  lines.push(RISK_LINE, RISK_LINE2);
   return lines.join('\n');
 }
 
@@ -165,7 +166,7 @@ function formatMarketDigest(rows = [], { now = Date.now(), hours = 4 } = {}) {
     BRAND_LINE,
     '📊 <b>Crypto Market Status</b>',
     `🕐 ${kigaliTime(now)} · BTC / ETH / SOL`,
-    '🧪 <b>Paper / unvalidated</b> — market observation, not a signal. No profit guarantee.',
+    '📊 <b>Market observation</b> — educational analysis, not a signal.',
     SEP,
   ];
   if (!crypto.length) {
@@ -196,7 +197,7 @@ function formatMarketDigest(rows = [], { now = Date.now(), hours = 4 } = {}) {
       if (watching) lines.push('<i>Near setup, not a signal — needs 5/7 + ADX ≥ 30.</i>');
     }
   });
-  lines.push(SEP, RISK_LINE);
+  lines.push(SEP, RISK_LINE, RISK_LINE2);
   return lines.join('\n');
 }
 

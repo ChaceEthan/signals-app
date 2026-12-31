@@ -32,7 +32,7 @@ test('daily summary generated from scan/active/calendar, no invented levels', ()
   // NO_TRADE observation carries no entry/TP/SL
   const btc = [...d.watching, ...d.noQualifyingSetup.map(s => ({ symbol: s }))];
   assert.ok(btc.length >= 1);
-  assert.match(d.disclaimer, /No guaranteed profit/);
+  assert.match(d.disclaimer, /no profit is guaranteed/);
 });
 
 test('weekly outlook is bias/watchlist, not a forecast guarantee', () => {
@@ -54,7 +54,7 @@ test('premium is coming-soon validation, payments off, stocks licence-blocked', 
   assert.equal(p.status, 'coming_soon_validation');
   assert.equal(p.paymentsEnabled, false);
   assert.equal(p.indicativePriceUsdPerMonth, 9.90);
-  assert.match(p.priceNote, /nothing is for sale/i);
+  assert.match(p.priceNote, /Payments are off/);
   assert.equal(p.stockSignals.available, false);
   assert.match(p.stockSignals.note, /licence/);
   assert.ok(p.features.some(f => /Stock signals/.test(f.feature)));
@@ -66,7 +66,7 @@ test('frontend has dashboard cards + insights sections, SW bumped', () => {
     assert.ok(html.includes(id), id);
   }
   assert.match(html, /data-goto="dailySummarySection"/);
-  assert.match(html, /coming soon \/ validation/);
+  assert.match(html, /coming soon/);
   const sw = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'sw.js'), 'utf8');
-  assert.match(sw, /signals-app-v25/);
+  assert.match(sw, /signals-app-v26/);
 });
