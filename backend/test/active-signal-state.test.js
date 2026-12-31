@@ -236,10 +236,11 @@ test('active-signal: frontend shows ACTIVE + latest scan separately, SW bumped',
     path.join(__dirname, '..', '..', 'frontend', 'sw.js'), 'utf8');
   assert.match(appJs, /ACTIVE \$\{active\.direction\}/);
   assert.match(appJs, /Latest scan:/);
-  assert.match(appJs, /Latest scan \(new-signal decision\)/);
+  assert.match(appJs, /<h3>Latest scan<\/h3>/); // in Analysis screen, separate from main detail
+  assert.match(appJs, /id="detailAnalysis"/);
   assert.match(appJs, /Publishing restricted — app-only/);
   assert.match(appJs, /Initial SL/);
   assert.match(appJs, /Trailing stop/);
   assert.match(appJs, /Unrealized R/);
-  assert.match(sw, /signals-app-v20/);
+  assert.match(sw, /signals-app-v21/);
 });

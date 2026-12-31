@@ -55,7 +55,7 @@
   <aside id="drawer" class="drawer hidden" aria-label="Menu">
     <div class="drawerHead"><strong>Signals App</strong><small>Live Buy/Sell</small></div>
     <button type="button" class="drawerVip" data-drawer="premium">⭐ Premium — coming soon (payments off)</button>
-    ${[['markets', '🏠 Home'], ['signals', '📈 Signals'], ['journal', '📓 Journal'], ['calendar', '📰 News & Calendar'], ['more', '🧰 Tools'], ['insights', '💡 Insights & Education'], ['research', '🔬 Research'], ['settings', '⚙️ Settings'], ['manual', '📖 User Manual'], ['support', '❓ Help & Support'], ['about', 'ℹ️ About'], ['admin', '🔐 Admin (owner only)'], ['share', '↗️ Share App']]
+    ${[['markets', '🏠 Home'], ['signals', '📈 Signals'], ['journal', '📓 Journal'], ['calendar', '📰 News & Calendar'], ['more', '🧰 Tools'], ['insights', '💡 Insights & Education'], ['research', '🔬 Research'], ['settings', '⚙️ Settings'], ['manual', '📖 User Manual'], ['support', '❓ Help & Support'], ['about', 'ℹ️ About'], ['privacy', '🔒 Privacy & Policies'], ['admin', '🔐 Admin (owner only)'], ['share', '↗️ Share App']]
       .map(([k, label]) => `<button type="button" class="drawerItem" data-drawer="${k}">${label}</button>`).join('')}
     <small class="muted">Paper/unvalidated · no profit guarantee</small>
   </aside>`;
@@ -86,7 +86,7 @@
     if (['markets', 'signals', 'journal', 'calendar', 'more'].includes(k)) gotoSection(k);
     else if (k === 'settings') gotoSection('more', 'settingsSection');
     else if (k === 'premium') gotoSection('more', 'premiumSection');
-    else if (k === 'insights' || k === 'research' || k === 'admin') openScreenLater(k);
+    else if (k === 'insights' || k === 'research' || k === 'admin' || k === 'privacy') openScreenLater(k);
     else if (k === 'manual' || k === 'about' || k === 'support') gotoSection('more', 'aboutSection');
     else if (k === 'share') {
       const text = 'Signals App — honest paper signals, losses public: ' + location.origin;
@@ -181,16 +181,15 @@
       && (s.direction === 'BUY' ? trail >= entry : trail <= entry) && s.status === 'active';
     const box = document.createElement('div');
     box.className = 'tpChecklist';
-    box.innerHTML = `<h3>Take Profit Targets <span class="badge notrade">2 targets</span></h3>
+    box.innerHTML = `<h3>Targets</h3>
       ${row('TP 1 — 1st Target', s.takeProfit1, !!s.tp1HitAt, s.tp1HitAt)}
       ${row('TP 2 — Final Target', s.takeProfit2, !!s.tp2HitAt, s.tp2HitAt)}
       ${row('Stop Loss', s.initialStopLoss ?? s.stopLoss, false)}
       ${breakeven ? row('Move SL to entry (trailing)', trail, true, s.lastMonitoredAt) : ''}
-      <p class="muted">Result: ${s.resultR !== null && s.resultR !== undefined ? Number(s.resultR).toFixed(2) + 'R' : 'Waiting'} ·
-      ${kigali(s.createdAt)}${s.resolvedAt ? ' → ' + kigali(s.resolvedAt) : ''} · H1</p><p class="muted">Paper/unvalidated · no profit guarantee.</p>
       <div class="row"><button type="button" id="detailShare" aria-label="Share" title="Share">↗ Share</button>
       <button type="button" class="secondary" id="detailFav">${favs.has(s.id || s.symbol) ? '★ Saved' : '☆ Save'}</button></div>`;
-    detail.appendChild(box);
+    const slot = detail.querySelector('#detailChecklistSlot');
+    if (slot) slot.appendChild(box); else detail.appendChild(box);
     box.querySelector('#detailShare').onclick = () => { if (gated({ symbol: sym, tab: 'markets' })) shareSignal(s); };
     box.querySelector('#detailFav').onclick = ev => {
       const id = s.id || s.symbol; favs.has(id) ? favs.delete(id) : favs.add(id);
@@ -375,7 +374,7 @@
       <label class="settingRow"><span><strong>Language</strong><br><small class="muted">English only</small></span>
         <select id="langSel" aria-label="Language"><option value="en" selected>English</option></select></label>
       <p class="muted">ACCOUNT</p>
-      <button type="button" class="secondary" data-drawer-link="aboutSection">Privacy / Manual / Support / About</button>`;
+      <button type="button" class="secondary" data-drawer-link="privacySection">Privacy & Policies</button>`;
     toolsPanel.appendChild(settings);
     const langSel = settings.querySelector('#langSel');
     // English only: clear any saved non-English preference and restore
@@ -399,7 +398,7 @@
       }
       if (box.dataset.pref === 'vibration' && box.checked && navigator.vibrate) navigator.vibrate(80);
     });
-    settings.querySelector('[data-drawer-link]').onclick = () => gotoSection('more', 'aboutSection');
+    settings.querySelector('[data-drawer-link]').onclick = () => gotoSection('more', 'privacySection');
 
     const about = document.createElement('section');
     about.className = 'card'; about.id = 'aboutSection';
@@ -410,6 +409,21 @@
       Favorites and settings above are stored only on this device.</p>
       <p><strong>Support:</strong> message the owner on Telegram channel @KIGALIFOREXSIGNALS. Premium is coming soon — payments are off, nothing is for sale.</p>`;
     toolsPanel.appendChild(about);
+
+    const privacy = document.createElement('section');
+    privacy.className = 'card'; privacy.id = 'privacySection';
+    privacy.innerHTML = `<h2>🔒 Privacy & Policies</h2>
+      <h3>Privacy</h3>
+      <p>Your account and journal are yours. We do not sell your data. Favorites and settings are stored only on this device.</p>
+      <h3>Data & keys</h3>
+      <p>API keys and tokens stay in server environment settings, never in the browser or in code. Market data is used for paper analysis inside the app; restricted instruments are never sent to Telegram.</p>
+      <h3>Risk policy</h3>
+      <p>Signals are paper/unvalidated educational analysis, not financial advice. No profit is guaranteed and losses are shown publicly. Do not trade real money on unproven signals; use demo/paper and small risk limits.</p>
+      <h3>Terms</h3>
+      <p>Premium is coming soon — payments are off and nothing is for sale. Confluence (x/7) is an indicator count, not a win probability. NO TRADE is a normal result.</p>
+      <h3>Support</h3>
+      <p>Message the owner on Telegram: @KIGALIFOREXSIGNALS.</p>`;
+    toolsPanel.appendChild(privacy);
   }
 
   // ---- Screen restructure: one thing per screen, Back to return ----
@@ -462,6 +476,7 @@
     admin: { title: 'Admin (owner only)', tab: 'more', nodes: [$('adminSection')] },
     settings: { title: 'Settings', tab: 'more', nodes: [$('settingsSection')] },
     about: { title: 'About / Manual / Support', tab: 'more', nodes: [$('aboutSection')] },
+    privacy: { title: 'Privacy & Policies', tab: 'more', nodes: [$('privacySection')] },
     // Home extras
     markets: { title: 'Markets', tab: 'markets', nodes: [$('signalsSection')] },
     overview: { title: 'Market Overview', tab: 'markets', nodes: [byHeading('panel-markets', 'Market overview')] },
@@ -477,7 +492,7 @@
   const SECTION_SCREEN = {
     dailySummarySection: 'daily', weeklyOutlookSection: 'weekly',
     educationSection: 'education', premiumSection: 'premium',
-    settingsSection: 'settings', aboutSection: 'about',
+    settingsSection: 'settings', aboutSection: 'about', privacySection: 'privacy',
     guardSection: 'guard', riskSection: 'portfolio',
     scannerSection: 'scanner', adminSection: 'admin',
   };

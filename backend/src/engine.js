@@ -111,8 +111,8 @@ function analyze({ symbol, candles, higherCandles = [], config = {}, now = Date.
   let score = 0;
   const reasons = [];
 
-  if (emaFast > emaSlow) { score += 2; reasons.push('1h trend is up: EMA20 is above EMA50 (isoko riri kuzamuka).'); }
-  else if (emaFast < emaSlow) { score -= 2; reasons.push('1h trend is down: EMA20 is below EMA50 (isoko riri kumanuka).'); }
+  if (emaFast > emaSlow) { score += 2; reasons.push('1h trend is up: EMA20 is above EMA50.'); }
+  else if (emaFast < emaSlow) { score -= 2; reasons.push('1h trend is down: EMA20 is below EMA50.'); }
 
   if (entry > emaFast) { score += 1; reasons.push('Price is above EMA20, buyers are in control.'); }
   else if (entry < emaFast) { score -= 1; reasons.push('Price is below EMA20, sellers are in control.'); }

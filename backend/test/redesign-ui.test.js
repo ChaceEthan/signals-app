@@ -26,7 +26,7 @@ test('home stats honest: win rate with sample n, confluence not possibility', ()
 });
 
 test('detail checklist has only the 2 real targets, share and favorite', () => {
-  assert.match(js, /2 targets/);
+  assert.match(js, /<h3>Targets<\/h3>/);
   assert.doesNotMatch(js, /TP 3|TP3/);
   assert.match(js, /aria-label="Share"/);
   assert.match(js, /signalsFavs/);
@@ -53,7 +53,7 @@ test('settings toggles, English only, loaded and cached by service worker v17', 
   assert.match(telegram, /No profit guarantee\. Paper only/);
   assert.match(html, /redesign\.css/);
   assert.match(html, /redesign\.js/);
-  assert.match(sw, /signals-app-v20/);
+  assert.match(sw, /signals-app-v21/);
   assert.match(sw, /redesign\.js/);
 });
 
@@ -137,4 +137,33 @@ test('one screen per section: Tools grid only, drawer screens, Back, no mixed sc
   // Legacy jumps open screens instead of scrolling the mixed page.
   assert.match(js, /SECTION_SCREEN/);
   assert.match(js, /profileSettingsBtn/);
+});
+
+test('signal detail essentials only; Analysis/History separate; Privacy & Policies screen', () => {
+  // Main detail: essentials + checklist slot + Analysis/History buttons.
+  for (const t of ['detailMain', 'detailAnalysis', 'detailHistory', 'detailChecklistSlot',
+    'data-detail-view="analysis"', 'data-detail-view="history"', 'data-detail-back',
+    '📊 Analysis', '🗂️ History', 'Paper/unvalidated · no profit guarantee.'])
+    assert.ok(appJs.includes(t), t);
+  // Verbose sections live in Analysis/History, not the main detail.
+  const main = appJs.slice(appJs.indexOf('id="detailMain"'), appJs.indexOf('id="detailAnalysis"'));
+  for (const verbose of ['Latest scan', 'Requirements', 'Why', 'News', 'Signal history',
+    'PAPER / UNVALIDATED', 'lifecycleBanner(active)'])
+    assert.ok(!main.includes(verbose), verbose);
+  const analysis = appJs.slice(appJs.indexOf('id="detailAnalysis"'), appJs.indexOf('id="detailHistory"'));
+  for (const t of ['Latest scan', 'Requirements', 'Why', 'News', 'Publishing'])
+    assert.ok(analysis.includes(t), t);
+  // Checklist goes into the slot; no duplicate result/disclaimer there.
+  assert.match(js, /detailChecklistSlot/);
+  assert.doesNotMatch(js, /Result: \$\{s\.resultR/);
+  // Privacy & Policies: drawer item + own screen, concise English.
+  assert.ok(js.includes("'privacy', '🔒 Privacy & Policies'"));
+  assert.ok(js.includes("privacy: { title: 'Privacy & Policies'"));
+  assert.ok(js.includes("privacySection: 'privacy'"));
+  for (const t of ['<h3>Privacy</h3>', '<h3>Data & keys</h3>', '<h3>Risk policy</h3>',
+    '<h3>Terms</h3>', '<h3>Support</h3>', 'payments are off and nothing is for sale'])
+    assert.ok(js.includes(t), t);
+  // No Kinyarwanda fragment anywhere in app/backend source.
+  const engine = fs.readFileSync(path.join(root, 'backend', 'src', 'engine.js'), 'utf8');
+  assert.doesNotMatch(appJs + js + engine, /isoko riri/);
 });

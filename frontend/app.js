@@ -320,6 +320,35 @@ function filterChecks(s) {
   return checks.map(([label, ok]) => `<li class="${ok ? 'pass' : 'fail'}">${ok ? 'Passed' : 'Failed'} — ${esc(label)}</li>`).join('')
     + (codes.length ? `<li>Rejection codes: ${esc(codes.join(', '))}</li>` : '');
 }
+function detailStatus(sig) {
+  const lc = lifecycleOf(sig);
+  return lc ? lc.label : (sig.status === 'active' ? 'ACTIVE ' + sig.direction : sig.direction);
+}
+function detailSubNav(symbol) {
+  return `<div class="row detailNav">
+    <button type="button" class="secondary" data-detail-view="analysis">📊 Analysis</button>
+    <button type="button" class="secondary" data-detail-view="history">🗂️ History</button></div>
+    <p class="muted">Paper/unvalidated · no profit guarantee.</p>`;
+}
+function wireDetailViews() {
+  const root = $('marketDetail');
+  root.querySelectorAll('[data-detail-view]').forEach(b => {
+    b.onclick = () => {
+      root.querySelector('#detailMain').classList.add('hidden');
+      root.querySelector('#detailAnalysis').classList.toggle('hidden', b.dataset.detailView !== 'analysis');
+      root.querySelector('#detailHistory').classList.toggle('hidden', b.dataset.detailView !== 'history');
+      window.scrollTo({ top: 0 });
+    };
+  });
+  root.querySelectorAll('[data-detail-back]').forEach(b => {
+    b.onclick = () => {
+      root.querySelector('#detailAnalysis').classList.add('hidden');
+      root.querySelector('#detailHistory').classList.add('hidden');
+      root.querySelector('#detailMain').classList.remove('hidden');
+      window.scrollTo({ top: 0 });
+    };
+  });
+}
 function openMarketDetail(symbol) {
   const s = latestMarkets.find(x => x.symbol === symbol);
   if (!s) return;
@@ -331,45 +360,56 @@ function openMarketDetail(symbol) {
   const cat = categoryOfSymbol(symbol);
   const pub = s.publishingEligibility
     || (active && active.publishingEligibility) || null;
-  const when = iso => iso ? esc(new Date(iso).toLocaleString()) : 'unavailable';
+  const sig = active || (approved ? s : null);
   $('marketDetail').innerHTML = `
+    <div id="detailMain">
     <button type="button" class="secondary backBtn" id="closeDetail">← Back</button>
     <div class="sectionHead"><h2 tabindex="-1" id="detailTitle">${esc(symbol)}</h2></div>
-    <p>${badge(active ? `ACTIVE ${active.direction}` : approved ? s.direction : decisionLabel(s))} <span class="badge notrade">PAPER / UNVALIDATED</span></p>
-    ${active ? `<div class="activeSignalBox">
-      <h3>Active ${esc(active.direction)}</h3>${lifecycleBanner(active)}
-      ${active.staleWarning?`<p class="warn">${esc(active.staleWarning)}</p>`:''}<p class="muted">Still open. The latest scan below is about opening a new signal — it does not close or hide this one.</p>
-      ${kvTiles([
-        ['Signal ID', idValue(active.id)], ['Direction', 'ACTIVE '+esc(active.direction)],
-        ['Entry', fmtPrice(s.symbol, active.entry)], ['Initial SL', fmtPrice(symbol, active.initialStopLoss ?? active.stopLoss)],
-        ['Trailing stop', fmtPrice(symbol, active.trailingStop)], ['TP1 / TP2', fmtPrice(symbol, active.takeProfit1)+' / '+fmtPrice(symbol, active.takeProfit2)],
-        ['Reference Price', fmtPrice(symbol, active.referencePrice ?? s.referencePrice)],
-        ['Unrealized R', active.unrealizedR===null||active.unrealizedR===undefined ? '—' : fmtR(active.unrealizedR)],
-        ['Created', fmtWhen(active.createdAt)], ['Last monitored', fmtWhen(active.lastMonitoredAt)],
-        ['Strategy', esc(active.strategyLabel || ('Strategy '+(active.strategy||'v2')+' (frozen)'))],
-              ])}
-    </div>` : ''}
-    <h3>Latest scan (new-signal decision)</h3><p class="muted">NO TRADE here only means no NEW signal now. A closed signal in history below (e.g. SL HIT ❌, TP not reached) stays closed — it is a different signal.</p>
+    <p>${sig ? badge(sig.direction) + ' ' + badge(detailStatus(sig)) : badge(decisionLabel(s))}</p>
+    ${active && active.staleWarning ? `<p class="warn">${esc(active.staleWarning)}</p>` : ''}
+    ${sig ? kvTiles([
+      ['Entry', fmtPrice(symbol, sig.entry)],
+      ['Stop Loss', fmtPrice(symbol, sig.initialStopLoss ?? sig.stopLoss)],
+      ['Trailing stop', fmtPrice(symbol, sig.trailingStop ?? sig.stopLoss)],
+      ['Live price', fmtPrice(symbol, (active && active.referencePrice) ?? s.referencePrice)],
+      ['R', active ? (active.unrealizedR === null || active.unrealizedR === undefined ? '—' : fmtR(active.unrealizedR))
+        : (sig.resultR === null || sig.resultR === undefined ? 'Waiting' : fmtR(sig.resultR))],
+      ['Opened', fmtWhen(sig.createdAt)],
+    ]) : kvTiles([
+      ['Reference Price', fmtPrice(symbol, s.referencePrice)],
+      ['Scan', fmtWhen(s.createdAt)],
+    ])}
+    <div id="detailChecklistSlot"></div>
+    ${detailSubNav(symbol)}
+    </div>
+    <div id="detailAnalysis" class="hidden">
+    <button type="button" class="secondary backBtn" data-detail-back>← Back</button>
+    <h2>${esc(symbol)} Analysis</h2>
+    <h3>Latest scan</h3>
+    <p class="muted">NO TRADE here only means no NEW signal — an active signal stays open.</p>
     <p>${badge(decisionLabel(s))}</p>
-    <p class="muted"><strong>${esc(s.presentationLabel || '')}</strong> · ${esc(s.watchlistLabel || '')} · Market bias ${esc(s.marketBias || 'neutral')} · ${esc(s.confluence ? s.confluence.label : '')} (indicator count, not a probability of winning) · scan ${esc(ageLabel(s.createdAt))}</p>
-    <div class="emptyState">Price chart unavailable: no authorized candle-history endpoint is exposed to the app yet. No chart data is fabricated.</div>
+    <p class="muted">${esc(s.presentationLabel || '')} · Bias ${esc(s.marketBias || 'neutral')} · ${esc(s.confluence ? s.confluence.label : '')} (count, not a win probability) · scan ${esc(ageLabel(s.createdAt))}</p>
     ${kvTiles([
-      ...(approved && !active
-        ? [['Entry', fmtPrice(symbol,s.entry)],['Stop loss', fmtPrice(symbol,s.stopLoss)],
-           ['TP1 / TP2', fmtPrice(symbol,s.takeProfit1)+' / '+fmtPrice(symbol,s.takeProfit2)],
-           ['Risk-to-reward TP1', s.riskReward1 ? esc(s.riskReward1)+'R' : '-']]
-        : [['Reference Price', fmtPrice(symbol,s.referencePrice)],
-           ['Latest scan decision', esc(decisionLabel(s))+' — no new entry/TP/SL', true]]),
+      ['Reference Price', fmtPrice(symbol, s.referencePrice)],
       ['ADX', fmt1(s.indicators?.adx)], ['RSI', fmt1(s.indicators?.rsi)],
-      ['Support / Resistance', fmtPrice(symbol,s.indicators?.support)+' / '+fmtPrice(symbol,s.indicators?.resistance), true],
-      ['Research status', cat==='crypto' ? 'Crypto paper; Telegram if approved' : cat==='gold' ? 'Gold app-only paper; never Telegram' : 'Forex research only; never Telegram', true],
+      ['Support / Resistance', fmtPrice(symbol, s.indicators?.support) + ' / ' + fmtPrice(symbol, s.indicators?.resistance), true],
+      ...(active ? [['Signal ID', idValue(active.id)], ['Last monitored', fmtWhen(active.lastMonitoredAt)],
+        ['Strategy', esc(active.strategyLabel || 'Strategy v2 (frozen)')]] : []),
+      ['Research', cat === 'crypto' ? 'Crypto paper; Telegram if approved' : cat === 'gold' ? 'Gold app-only; never Telegram' : 'Forex research only; never Telegram', true],
       ['Publishing', pub ? esc(pub.label) : 'unknown', true],
     ])}
     ${pub && pub.publishingRestricted ? `<p class="warn">${esc(pub.reason)}</p>` : ''}
-    <h3>Strategy requirements (latest scan)</h3><ul class="checks">${filterChecks(s)}</ul>
-    <h3>Why this scan decision</h3><ul class="reasons">${(s.reasons || ['No explanation recorded for this scan.']).map(r => `<li>${esc(r)}</li>`).join('')}</ul>
-    <h3>Relevant scheduled news</h3>${news.length ? news.map(e => `<p class="muted">${esc(e.currency)} ${esc(e.name)} — ${esc(new Date(e.at).toLocaleString())} (${esc(e.impact)}). Schedule only; forecast/actual not shown (licensed).</p>`).join('') : '<p class="muted">No upcoming scheduled events for these currencies in the loaded calendar window.</p>'}
-    <h3>Signal history for ${esc(symbol)}</h3>${hist.length ? hist.map(x => `<div class="muted">${esc(x.direction)} ${lifecycleBanner(x)} · created ${esc(new Date(x.createdAt).toLocaleString())}</div>`).join('') : '<p class="muted">No approved signals recorded for this instrument yet.</p>'}`;
+    <h3>Requirements</h3><ul class="checks">${filterChecks(s)}</ul>
+    <h3>Why</h3><ul class="reasons">${(s.reasons || ['No explanation recorded for this scan.']).map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+    <h3>News</h3>${news.length ? news.map(e => `<p class="muted">${esc(e.currency)} ${esc(e.name)} — ${esc(new Date(e.at).toLocaleString())} (${esc(e.impact)}). Schedule only.</p>`).join('') : '<p class="muted">No upcoming events in the loaded calendar.</p>'}
+    <p class="muted">No chart: no authorized candle-history endpoint yet.</p>
+    </div>
+    <div id="detailHistory" class="hidden">
+    <button type="button" class="secondary backBtn" data-detail-back>← Back</button>
+    <h2>${esc(symbol)} History</h2>
+    ${hist.length ? hist.map(x => `<div class="muted">${esc(x.direction)} ${lifecycleBanner(x)} · ${fmtWhen(x.createdAt)}</div>`).join('') : '<p class="muted">No signals recorded yet.</p>'}
+    </div>`;
+  wireDetailViews();
   showDetailView();
 }
 function showDetailView() {
@@ -401,18 +441,41 @@ function openSignalBySymbol(symbol, returnTab) {
   // from the signal record itself, never invented levels.
   const sig = activeSignals.find(x => x.symbol === symbol)
     || historySignals.find(x => x.symbol === symbol);
+  const hist = historySignals.filter(x => x.symbol === symbol).slice(0, 5);
   $('marketDetail').innerHTML = `
+    <div id="detailMain">
     <button type="button" class="secondary backBtn" id="closeDetail">← Back</button>
     <div class="sectionHead"><h2 tabindex="-1" id="detailTitle">${esc(symbol)}</h2></div>
-    ${sig ? `${lifecycleBanner(sig)}<p>${badge(sig.status === 'active' ? `ACTIVE ${sig.direction}` : sig.direction)} <span class="badge notrade">PAPER / UNVALIDATED</span></p>
+    ${sig ? `<p>${badge(sig.direction)} ${badge(detailStatus(sig))}</p>
     ${kvTiles([
-      ['Signal ID', idValue(sig.id)], ['Entry', fmtPrice(symbol,sig.entry)],
-      ['Initial SL', fmtPrice(symbol,sig.initialStopLoss ?? sig.stopLoss)],
-      ['Trailing stop', fmtPrice(symbol,sig.trailingStop ?? sig.stopLoss)],
-      ['TP1 / TP2', fmtPrice(symbol,sig.takeProfit1)+' / '+fmtPrice(symbol,sig.takeProfit2)],
-      ['Status / result', sig.resultR===null||sig.resultR===undefined ? esc((sig.outcome||sig.status||'').replace(/_/g,' ')) : fmtR(sig.resultR)],
-      ['Created', fmtWhen(sig.createdAt)],
-    ])}` : '<p class="muted">No detail recorded for this instrument yet. Open Markets after login for the live scan.</p>'}`;
+      ['Entry', fmtPrice(symbol, sig.entry)],
+      ['Stop Loss', fmtPrice(symbol, sig.initialStopLoss ?? sig.stopLoss)],
+      ['Trailing stop', fmtPrice(symbol, sig.trailingStop ?? sig.stopLoss)],
+      ['Live price', fmtPrice(symbol, sig.referencePrice)],
+      ['R', sig.resultR === null || sig.resultR === undefined
+        ? (sig.unrealizedR === null || sig.unrealizedR === undefined ? 'Waiting' : fmtR(sig.unrealizedR))
+        : fmtR(sig.resultR)],
+      ['Opened', fmtWhen(sig.createdAt)],
+    ])}
+    <div id="detailChecklistSlot"></div>
+    ${detailSubNav(symbol)}` : '<p class="muted">No detail recorded yet.</p>'}
+    </div>
+    <div id="detailAnalysis" class="hidden">
+    <button type="button" class="secondary backBtn" data-detail-back>← Back</button>
+    <h2>${esc(symbol)} Analysis</h2>
+    ${sig ? kvTiles([
+      ['Signal ID', idValue(sig.id)],
+      ['Status', esc(detailStatus(sig))],
+      ['Last monitored', fmtWhen(sig.lastMonitoredAt)],
+      ['Strategy', esc(sig.strategyLabel || 'Strategy v2 (frozen)')],
+    ]) : '<p class="muted">No analysis recorded.</p>'}
+    </div>
+    <div id="detailHistory" class="hidden">
+    <button type="button" class="secondary backBtn" data-detail-back>← Back</button>
+    <h2>${esc(symbol)} History</h2>
+    ${hist.length ? hist.map(x => `<div class="muted">${esc(x.direction)} ${lifecycleBanner(x)} · ${fmtWhen(x.createdAt)}</div>`).join('') : '<p class="muted">No signals recorded yet.</p>'}
+    </div>`;
+  wireDetailViews();
   showDetailView();
 }
 function renderApprovedSignals() {

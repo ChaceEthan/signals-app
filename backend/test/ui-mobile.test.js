@@ -77,7 +77,7 @@ test('auth: unauthenticated taps go to login and return to the intent', () => {
 });
 
 test('service worker bumped for the new UI', () => {
-  assert.match(sw, /signals-app-v20/);
+  assert.match(sw, /signals-app-v21/);
 });
 
 test('detail is compact 2-column tiles, labels never vertical', () => {
@@ -93,8 +93,8 @@ test('detail is compact 2-column tiles, labels never vertical', () => {
     }
   }
   // All active-signal details present as tiles.
-  for (const label of ['Signal ID','Direction','Entry','Initial SL','Trailing stop',
-    'TP1 / TP2','Reference Price','Unrealized R','Created','Last monitored','Strategy']) {
+  for (const label of ['Signal ID','Entry','Stop Loss','Trailing stop',
+    'TP1 / TP2','Reference Price','Live price','R','Opened','Last monitored','Strategy']) {
     assert.ok(app.includes(`'${label}'`), label);
   }
 });
