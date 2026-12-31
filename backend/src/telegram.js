@@ -48,12 +48,14 @@ function kigaliTime(at) {
 function dirEmoji(direction) {
   return direction === 'BUY' ? '🟢' : direction === 'SELL' ? '🔴' : '⚪';
 }
+const BRAND_LINE = '📈 <b>ForexWise Signals</b>';
 const PAPER_LINE = '🧪 <b>Paper signal</b> · unvalidated — not real money';
 const RISK_LINE = '⚠️ Risk: No profit guarantee. Paper only — do not trade real money on this.';
 
 function formatSignal(sig) {
   const sym = sig.symbol;
   const lines = [
+    BRAND_LINE,
     `${dirEmoji(sig.direction)} <b>${esc(sym)} — ${esc(sig.direction)}</b>`,
     PAPER_LINE,
     SEP,
@@ -93,6 +95,7 @@ function formatResolution(sig) {
   const milestones = [sig.tp1HitAt ? 'TP1 done ✅' : null, sig.tp2HitAt ? 'TP2 done ✅' : null]
     .filter(Boolean).join(' · ');
   const lines = [
+    BRAND_LINE,
     `${heading.split(' ')[0]} <b>${esc(sym)} ${esc(sig.direction)} — ${heading.slice(heading.indexOf(' ') + 1)}</b>`,
     PAPER_LINE,
     SEP,
@@ -118,6 +121,7 @@ function formatMilestone(sig, kind) {
   const level = kind === 'tp2' ? sig.takeProfit2 : sig.takeProfit1;
   const label = kind === 'tp2' ? 'TP2' : 'TP1';
   const lines = [
+    BRAND_LINE,
     `✅ <b>${esc(sym)} ${esc(sig.direction)} — ${label} DONE</b>`,
     PAPER_LINE,
     SEP,
@@ -158,6 +162,7 @@ function confLabel(r) {
 function formatMarketDigest(rows = [], { now = Date.now(), hours = 4 } = {}) {
   const crypto = (rows || []).filter(r => r && r.assetClass === 'crypto');
   const lines = [
+    BRAND_LINE,
     '📊 <b>Crypto Market Status</b>',
     `🕐 ${kigaliTime(now)} · BTC / ETH / SOL`,
     '🧪 <b>Paper / unvalidated</b> — market observation, not a signal. No profit guarantee.',

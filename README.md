@@ -1,4 +1,4 @@
-# Signals App 📈
+# ForexWise Signals 📈
 
 Algorithm trading signals with **real TP/SL, a public win/loss history, and
 Telegram delivery** — built to be honest with users, not to promise profit.

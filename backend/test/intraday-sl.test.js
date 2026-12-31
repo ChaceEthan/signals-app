@@ -22,7 +22,7 @@ test('monitor quotes active forex/gold only, 15m cache, SW v15, compact tiles',(
   assert.ok(app.includes('getIntradayPrice')); assert.ok(app.includes('checked_intraday_quote'));
   const md=fs.readFileSync(path.join(__dirname,'../src/marketdata.js'),'utf8');
   assert.ok(md.includes('96 credits/day')); assert.ok(md.includes('15 * 60000'));
-  assert.ok(fs.readFileSync(path.join(__dirname,'../../frontend/sw.js'),'utf8').includes('signals-app-v24'));
+  assert.ok(fs.readFileSync(path.join(__dirname,'../../frontend/sw.js'),'utf8').includes('signals-app-v25'));
   assert.ok(fs.readFileSync(path.join(__dirname,'../../frontend/styles.css'),'utf8').includes('gap:5px'));
   assert.ok(fs.readFileSync(path.join(__dirname,'../../frontend/app.js'),'utf8').includes('Latest scan: no NEW signal'));
 });

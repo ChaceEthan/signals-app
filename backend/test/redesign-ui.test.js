@@ -53,7 +53,7 @@ test('settings toggles, English only, loaded and cached by service worker v17', 
   assert.match(telegram, /No profit guarantee\. Paper only/);
   assert.match(html, /redesign\.css/);
   assert.match(html, /redesign\.js/);
-  assert.match(sw, /signals-app-v24/);
+  assert.match(sw, /signals-app-v25/);
   assert.match(sw, /redesign\.js/);
 });
 
@@ -181,7 +181,7 @@ test('header logo+name is a Home button closing overlays, logged-out no-op', () 
   const html = fs.readFileSync(path.join(__dirname, '../../frontend/index.html'), 'utf8');
   const js = fs.readFileSync(path.join(__dirname, '../../frontend/redesign.js'), 'utf8');
   const css = fs.readFileSync(path.join(__dirname, '../../frontend/redesign.css'), 'utf8');
-  assert.match(html, /<button type="button" class="brand brandHome" id="brandHome" aria-label="Signals App — go to Home"/);
+  assert.match(html, /<button type="button" class="brand brandHome" id="brandHome" aria-label="ForexWise Signals — go to Home"/);
   const handler = js.slice(js.indexOf("const brandHome"), js.indexOf("bell.onclick"));
   assert.ok(handler.includes("auth-locked"), 'logged out stays on landing');
   assert.ok(handler.includes('toggleDrawer(false)'));
@@ -192,4 +192,14 @@ test('header logo+name is a Home button closing overlays, logged-out no-op', () 
   assert.ok(js.includes('closeAll:'));
   assert.match(css, /\.top\{z-index:70\}/, 'header above drawer/screen overlays');
   assert.match(css, /\.brandHome\{[^}]*min-height:44px/);
+});
+
+test('rebrand: ForexWise Signals everywhere user-facing, no Signals App', () => {
+  const root = path.join(__dirname, '../..');
+  const read = p => fs.readFileSync(path.join(root, p), 'utf8');
+  for (const p of ['frontend/index.html','frontend/redesign.js','frontend/manifest.webmanifest','backend/src/app.js','backend/src/telegram.js','README.md'])
+    assert.doesNotMatch(read(p), /Signals App/, p);
+  assert.match(read('frontend/index.html'), /<title>ForexWise Signals/);
+  assert.match(read('frontend/manifest.webmanifest'), /"name":"ForexWise Signals","short_name":"ForexWise"/);
+  assert.match(read('backend/src/telegram.js'), /BRAND_LINE = '📈 <b>ForexWise Signals<\/b>'/);
 });
