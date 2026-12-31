@@ -149,6 +149,7 @@ function premiumComparison() {
       { feature: 'Advanced analysis deep-dives', free: 'Not included', premium: 'Planned' },
       { feature: 'Stock signals', free: 'Not available — data licence required', premium: 'Planned only if licensed' },
       { feature: 'Priority alerts / dashboard extras', free: 'Not included', premium: 'Planned' },
+      { feature: 'Remove ads', free: 'Ads may show (when enabled)', premium: 'Planned — ad-free' },
     ],
     stockSignals: {
       available: false,

@@ -35,3 +35,11 @@ services:
         value: "2026-12-28"
       - key: DATABASE_URL
         sync: false # Supabase Postgres connection string, set in Render dashboard only, never in GitHub/chat; without it storage is ephemeral JSON
+      - key: ADSENSE_PUBLISHER_ID
+        sync: false # ca-pub-... after AdSense approval on custom domain; unset = ads fully off
+      - key: ADSENSE_SLOT_HOME
+        sync: false
+      - key: ADSENSE_SLOT_NEWS
+        sync: false
+      - key: APP_BASE_URL
+        sync: false # e.g. https://your-custom-domain (sitemap/robots)

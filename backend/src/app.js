@@ -16,6 +16,8 @@ const { createBacktestJobRunner } = require('./backtest-job');
 const { telegramAllowed, telegramAllowlist, paperTradingStatus, statsSplit } = require('./paper-focus');
 const tools = require('./tools');
 const { buildInsights } = require('./insights');
+const { adsConfig, adsTxt, contentSecurityPolicy } = require('./adsense');
+const { publicPage, robotsTxt, sitemapXml } = require('./public-pages');
 const { lifecycleOf } = require('./lifecycle');
 const { buildDiagnostics, diagnosticsFunnel, telegramHealth, WINDOWS } = require('./diagnostics');
 const { presentSignal, winRatePresentation } = require('./presentation');
@@ -1093,6 +1095,8 @@ function createApp({
       const p = url.pathname;
       res.setHeader('x-content-type-options', 'nosniff');
       res.setHeader('referrer-policy', 'no-referrer');
+      // CSP always; Google ad domains only when AdSense is configured.
+      res.setHeader('content-security-policy', contentSecurityPolicy(env));
       // Auth wall: only health/minimal status, session check and the
       // auth endpoints are public. Every data API (signals, history,
       // insights, markets, calendar, journal, tools, stats, research)
@@ -1167,6 +1171,10 @@ function createApp({
             .map(e => ({ ...publicEvent(e, newsCfg, now), explanation: tools.explainEvent(e.name) })),
           note: 'Official release schedules only. forecast/actual are null at $0 (licensed data, never invented). WAIT_FOR_NEWS pauses new signals in the window; open signals are flagged, not auto-closed.',
         });
+      }
+      if (p === '/api/ads/config' && req.method === 'GET') {
+        // Logged-in only (auth wall above): ads never load logged-out.
+        return sendJson(res, 200, adsConfig(env, authedUser));
       }
       if (p === '/api/insights' && req.method === 'GET') {
         // Competitor-gap parity, honest: generated daily summary + weekly
@@ -1697,6 +1705,18 @@ function createApp({
         return sendJson(res, 200, { ok: true }, { 'set-cookie': `session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${env.NODE_ENV === 'production' ? '; Secure' : ''}` });
       }
       if (p.startsWith('/api/')) return sendJson(res, 404, { error: 'Not found' });
+
+      // Public SEO/education + AdSense files (no signals/account data).
+      const baseUrl = String(env.APP_BASE_URL || `https://${req.headers.host || 'localhost'}`).replace(/\/$/, '');
+      if (p === '/ads.txt') {
+        const txt = adsTxt(env);
+        if (!txt) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
+        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); return res.end(txt);
+      }
+      if (p === '/robots.txt') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); return res.end(robotsTxt(baseUrl)); }
+      if (p === '/sitemap.xml') { res.writeHead(200, { 'content-type': 'application/xml; charset=utf-8' }); return res.end(sitemapXml(baseUrl)); }
+      const pub = publicPage(p);
+      if (pub) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=3600' }); return res.end(pub); }
 
       // Static PWA
       const filePath = path.join(PUBLIC_DIR, p === '/' ? 'index.html' : p.replace(/^\//, ''));
