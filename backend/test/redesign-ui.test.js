@@ -53,7 +53,7 @@ test('settings toggles, English only, loaded and cached by service worker v17', 
   assert.match(telegram, /No profit guarantee\. Paper only/);
   assert.match(html, /redesign\.css/);
   assert.match(html, /redesign\.js/);
-  assert.match(sw, /signals-app-v22/);
+  assert.match(sw, /signals-app-v23/);
   assert.match(sw, /redesign\.js/);
 });
 

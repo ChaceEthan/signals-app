@@ -90,7 +90,7 @@ function createTwelveDataProvider({
 } = {}) {
   const configured = Boolean(apiKey && String(apiKey).trim());
 
-  async function fetchHourlyCandles(instrument, { limit = 300, now = nowFn() } = {}) {
+  async function fetchHourlyCandles(instrument, { limit = 300, now = nowFn(), reuseStaleCache = false } = {}) {
     const symbol = instrument.providers.twelvedata;
     if (!configured) {
       throw new MarketDataError(
@@ -101,6 +101,12 @@ function createTwelveDataProvider({
     if (cache) {
       const cached = cache.get(cacheKey, now);
       if (cached) return cached;
+      // Market closed (weekend): last completed candles cannot change,
+      // so reuse any cached copy instead of spending a credit per hour.
+      if (reuseStaleCache && cache.peek) {
+        const stale = cache.peek(cacheKey);
+        if (stale) return stale;
+      }
     }
     if (budget) await budget.acquire(); // daily cap + per-minute pacing + cooldown
     const params = new URLSearchParams({

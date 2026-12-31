@@ -20,7 +20,7 @@ const { lifecycleOf } = require('./lifecycle');
 const { buildDiagnostics, diagnosticsFunnel, telegramHealth, WINDOWS } = require('./diagnostics');
 const { presentSignal, winRatePresentation } = require('./presentation');
 const {
-  overlayLatestWithActiveSignal, sameInstrument, detailedActiveSignal,
+  overlayLatestWithActiveSignal, sameInstrument, findActiveSignal, detailedActiveSignal,
   publishingEligibility, lastMonitoredFromEvents,
 } = require('./active-signal-state');
 const {
@@ -1074,6 +1074,19 @@ function createApp({
   }
   function clearAuthFailures(req) { authAttempts.delete(authRateKey(req)); }
 
+  // Home chart rate limit: pair/timeframe tapping must not turn into
+  // provider-quota abuse. Candles themselves come from the scan's
+  // same-hour cache + shared Twelve Data budget (see marketdata).
+  const chartAttempts = new Map();
+  function chartRateLimited(userId, now = nowFn()) {
+    const max = Number(env.CHART_RATE_LIMIT_PER_MINUTE || 30);
+    const recent = (chartAttempts.get(userId) || []).filter(t => now - t < 60000);
+    if (recent.length >= max) { chartAttempts.set(userId, recent); return true; }
+    recent.push(now);
+    chartAttempts.set(userId, recent);
+    return false;
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
@@ -1226,6 +1239,51 @@ function createApp({
           sessions: sessionsAt(nowFn()),
           paperTrading: paperTradingStatus(db.data.signals, { now: nowFn(), env }),
         });
+      }
+
+      // Home candlestick chart. Auth wall above already requires a
+      // session (forex/gold candles stay app-only, logged-in). Real
+      // completed candles only via the existing provider/cache/quota;
+      // unavailable is reported honestly, never fabricated.
+      if (p === '/api/chart' && req.method === 'GET') {
+        const user = authedUser || await sessionUser(req);
+        if (!user) return sendJson(res, 401, { error: 'Login required to see the chart.' });
+        if (chartRateLimited(user.id)) {
+          return sendJson(res, 429, { available: false, error: 'Too many chart requests — wait a minute.' });
+        }
+        const instrument = findInstrument(registry, url.searchParams.get('symbol') || '');
+        if (!instrument || !instrument.enabled) {
+          return sendJson(res, 404, { available: false, error: 'Unknown or disabled pair.' });
+        }
+        const timeframe = String(url.searchParams.get('timeframe') || 'H1').toUpperCase();
+        if (!['H1', 'H4'].includes(timeframe)) {
+          return sendJson(res, 400, { available: false, error: 'Timeframe must be H1 or H4.' });
+        }
+        try {
+          const chart = await market.getChartCandles(instrument, { now: nowFn(), timeframe });
+          const active = findActiveSignal(instrument.symbol, db.data.signals);
+          return sendJson(res, 200, {
+            available: true,
+            ...chart,
+            precision: instrument.precision,
+            pairs: enabledInstruments().map(i => i.symbol),
+            activeSignal: active ? {
+              direction: active.direction, status: active.status,
+              entry: active.entry,
+              stopLoss: active.initialStopLoss ?? active.stopLoss,
+              trailingStop: active.trailingStop ?? active.stopLoss,
+              takeProfit1: active.takeProfit1, takeProfit2: active.takeProfit2,
+            } : null,
+            disclaimer: 'Paper/unvalidated. Completed candles only; not financial advice.',
+          });
+        } catch (e) {
+          return sendJson(res, 503, {
+            available: false, symbol: instrument.symbol, timeframe,
+            error: 'Chart data unavailable right now.',
+            code: e.code || 'provider_error',
+            pairs: enabledInstruments().map(i => i.symbol),
+          });
+        }
       }
 
       // ---- Phase 6 tools (journal/calculator/risk/scanner/research) ----
