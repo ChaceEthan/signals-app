@@ -25,6 +25,8 @@ services:
         sync: false # set in Render dashboard only, never in GitHub/chat; without it forex/metals stay disabled
       - key: ADMIN_EMAILS
         sync: false # owner email(s), comma-separated; unset = admin UI/API fail closed
+      - key: ANALYTICS_SALT
+        sync: false # optional pepper for daily analytics hashes; falls back to ADMIN_TOKEN
       - key: ADMIN_TOKEN
         sync: false # set in Render dashboard only, never in GitHub
       - key: TELEGRAM_BOT_TOKEN

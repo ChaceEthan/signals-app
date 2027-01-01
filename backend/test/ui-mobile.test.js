@@ -77,7 +77,7 @@ test('auth: unauthenticated taps go to login and return to the intent', () => {
 });
 
 test('service worker bumped for the new UI', () => {
-  assert.match(sw, /signals-app-v50/);
+  assert.match(sw, /signals-app-v51/);
 });
 
 test('detail is compact 2-column tiles, labels never vertical', () => {

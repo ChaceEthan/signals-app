@@ -21,6 +21,7 @@ const { adsConfig, adsTxt, contentSecurityPolicy } = require('./adsense');
 const { pushConfig, sendPush, validateSubscription, formatPushNotification, pushCategory } = require('./push');
 const { emailConfig, sendEmail, resetEmail } = require('./email');
 const { validateBroadcast, broadcastPayload, formatTelegramAnnouncement } = require('./broadcast');
+const { SCREENS, kigaliDay, dailyUserHash, validateFeedback, validateClientError, aggregateAnalytics } = require('./feedback-analytics');
 const { iconForRoute } = require('./png-icon');
 const { publicPage, robotsTxt, sitemapXml } = require('./public-pages');
 const { lifecycleOf } = require('./lifecycle');
@@ -1204,6 +1205,14 @@ function createApp({
     return false;
   }
 
+  // Feedback/analytics/error rate limits (in-memory, per user).
+  const actionAttempts = new Map();
+  function actionRateLimited(key, max, windowMs, now = nowFn()) {
+    const recent = (actionAttempts.get(key) || []).filter(t => now - t < windowMs);
+    if (recent.length >= max) { actionAttempts.set(key, recent); return true; }
+    recent.push(now); actionAttempts.set(key, recent); return false;
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
@@ -1919,6 +1928,7 @@ function createApp({
           }
           const user = await db.addUser({ id: crypto.randomUUID(), email: cleanEmail, passwordHash: hashPassword(String(password)), createdAt: new Date().toISOString() });
           clearAuthFailures(req);
+          await db.recordAnalyticsEvent({ day: kigaliDay(nowFn()), kind: 'signup', userHash: dailyUserHash(user.id, kigaliDay(nowFn()), env) }).catch(() => null);
           if (noSession) return sendJson(res, 201, { user: { id: user.id, email: user.email }, message: 'Account created. Now log in.' });
           return sendJson(res, 201, { user: { id: user.id, email: user.email }, message: 'Account created. You are logged in.' }, await startSession(user));
         }
@@ -1942,6 +1952,80 @@ function createApp({
         if (!verifyPassword(String(currentPassword || ''), user.passwordHash)) return sendJson(res, 401, { error: 'Current password is wrong.', code: 'wrong_password' });
         await db.updateUserPassword(user.id, hashPassword(String(newPassword)));
         return sendJson(res, 200, { ok: true, message: 'Password changed.' });
+      }
+
+      // ---- Feedback / analytics / client errors (self-hosted) ----
+      if (p === '/api/feedback' && req.method === 'POST') {
+        const user = authedUser || await sessionUser(req);
+        if (actionRateLimited(`feedback:${user.id}`, 5, 3600000)) {
+          return sendJson(res, 429, { error: 'Too many messages. Wait an hour and try again.', code: 'rate_limited' });
+        }
+        const body = await readBody(req).catch(() => null);
+        const v = validateFeedback(body || {});
+        if (v.error) return sendJson(res, 400, { error: v.error });
+        const record = await db.addFeedback({ userId: user.id, email: user.email, category: v.category, message: v.message });
+        return sendJson(res, 201, { ok: true, id: record.id, message: 'Thank you — your message was sent.' });
+      }
+      if (p === '/api/analytics/event' && req.method === 'POST') {
+        const user = authedUser || await sessionUser(req);
+        if (actionRateLimited(`analytics:${user.id}`, 240, 3600000)) return sendJson(res, 429, { error: 'Rate limited.' });
+        const body = await readBody(req).catch(() => null);
+        const screen = body && SCREENS.includes(body.screen) ? body.screen : 'other';
+        const day = kigaliDay(nowFn());
+        await db.recordAnalyticsEvent({ day, kind: 'screen_view', screen, userHash: dailyUserHash(user.id, day, env) });
+        return sendJson(res, 202, { ok: true });
+      }
+      if (p === '/api/client-errors' && req.method === 'POST') {
+        const user = authedUser || await sessionUser(req);
+        if (actionRateLimited(`errors:${user.id}`, 20, 3600000)) return sendJson(res, 429, { error: 'Rate limited.' });
+        const body = await readBody(req).catch(() => null);
+        const v = validateClientError(body || {});
+        if (v.error) return sendJson(res, 400, { error: v.error });
+        await db.addClientError(v);
+        return sendJson(res, 202, { ok: true });
+      }
+      if (p === '/api/admin/feedback' && req.method === 'GET') {
+        if (!await requireAdmin()) return;
+        const feedback = await db.listFeedback(100);
+        return sendJson(res, 200, { feedback, open: feedback.filter(f => !f.resolvedAt).length });
+      }
+      const feedbackResolve = p.match(/^\/api\/admin\/feedback\/([^/]+)\/resolve$/);
+      if (feedbackResolve && req.method === 'POST') {
+        if (!await requireAdmin()) return;
+        const body = await readBody(req).catch(() => ({}));
+        const record = await db.resolveFeedback(decodeURIComponent(feedbackResolve[1]), body.resolved !== false);
+        if (!record) return sendJson(res, 404, { error: 'Feedback not found.' });
+        return sendJson(res, 200, { ok: true, feedback: record });
+      }
+      const feedbackDelete = p.match(/^\/api\/admin\/feedback\/([^/]+)$/);
+      if (feedbackDelete && req.method === 'DELETE') {
+        if (!await requireAdmin()) return;
+        if (!await db.deleteFeedback(decodeURIComponent(feedbackDelete[1]))) return sendJson(res, 404, { error: 'Feedback not found.' });
+        return sendJson(res, 200, { ok: true });
+      }
+      if (p === '/api/admin/analytics' && req.method === 'GET') {
+        if (!await requireAdmin()) return;
+        const since = kigaliDay(nowFn() - 13 * 86400000);
+        const events = await db.listAnalyticsEvents(since);
+        const feedback = await db.listFeedback(200);
+        const errors = await db.listClientErrors(200);
+        return sendJson(res, 200, {
+          days: aggregateAnalytics(events, 14, nowFn()),
+          totalUsers: (db.data.users || []).length,
+          openFeedback: feedback.filter(f => !f.resolvedAt).length,
+          clientErrors: errors.length,
+          note: 'Aggregate counts only. No IP, email or device fingerprint is stored for analytics.',
+        });
+      }
+      if (p === '/api/admin/client-errors' && req.method === 'GET') {
+        if (!await requireAdmin()) return;
+        return sendJson(res, 200, { errors: await db.listClientErrors(100) });
+      }
+      const errorDelete = p.match(/^\/api\/admin\/client-errors\/([^/]+)$/);
+      if (errorDelete && req.method === 'DELETE') {
+        if (!await requireAdmin()) return;
+        if (!await db.deleteClientError(decodeURIComponent(errorDelete[1]))) return sendJson(res, 404, { error: 'Error report not found.' });
+        return sendJson(res, 200, { ok: true });
       }
 
       // ---- Notification inbox (auth-walled by the gate above) ----
