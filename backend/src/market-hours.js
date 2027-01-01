@@ -109,6 +109,7 @@ function marketState(instrument, now = Date.now()) {
       open: false, reason: 'holiday', holiday,
       label: `Market closed — ${holiday} holiday`,
       nextOpenAt: nextOpenAt(now),
+      closedSince: new Date(closedSinceAt(now)).toISOString(),
     };
   }
   if (weekendClosed(now)) {
@@ -116,6 +117,7 @@ function marketState(instrument, now = Date.now()) {
       open: false, reason: 'weekend', holiday: null,
       label: 'Market closed — weekend',
       nextOpenAt: nextOpenAt(now),
+      closedSince: new Date(closedSinceAt(now)).toISOString(),
     };
   }
   return { open: true, reason: 'open', holiday: null, label: 'Market open', nextOpenAt: null };
@@ -123,6 +125,24 @@ function marketState(instrument, now = Date.now()) {
 
 function isOpenAt(now) {
   return !holidayOn(now) && !weekendClosed(now);
+}
+
+/**
+ * Start of the current closure (ms), or null when open. Closure
+ * boundaries are hour-aligned (Fri 22:00 UTC weekend, 00:00 UTC
+ * holiday), so walk back hour by hour to the first closed instant.
+ * Chart candles at/after this instant are not real trading — a feed
+ * may keep printing indicative ticks on a holiday (Isaac's screenshot
+ * 2027-01-01 showed a USD/JPY M15 candle closing 08:29 CAT on New
+ * Year's Day) and those must be trimmed, never shown as live.
+ */
+function closedSinceAt(now) {
+  if (isOpenAt(now)) return null;
+  let t = Math.floor(now / HOUR_MS) * HOUR_MS;
+  for (let i = 0; i < 24 * 14; i++, t -= HOUR_MS) {
+    if (isOpenAt(t - 1)) return t;
+  }
+  return t;
 }
 
 /** Next forex/gold open after `now`, scanning hour boundaries up to 10 days. */
@@ -150,5 +170,5 @@ function marketHoursSummary(now = Date.now()) {
 }
 
 module.exports = {
-  marketState, marketHoursSummary, holidayOn, weekendClosed, easterSunday,
+  marketState, marketHoursSummary, holidayOn, weekendClosed, easterSunday, closedSinceAt, isOpenAt,
 };
