@@ -103,5 +103,5 @@ test('interactive chart UI: pinch, pan, crosshair, zoom buttons, fullscreen', ()
   assert.ok(!/body\{[^}]*touch-action:none/.test(css));
   assert.match(css, /\.chartCard\.chartFullscreen\{position:fixed;inset:0/);
   assert.match(css, /\.chartToolBtn\{width:44px;height:44px/);
-  assert.match(read('sw.js'), /signals-app-v38/);
+  assert.match(read('sw.js'), /signals-app-v39/);
 });

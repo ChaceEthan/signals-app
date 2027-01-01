@@ -23,7 +23,7 @@
 <section id="authWall" aria-label="Welcome">
   <div class="authWallCard">
     <div class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 14 21 5"/><polyline points="15 5 21 5 21 11"/></svg></span><div><strong>ForexWise Signals</strong><small>Honest algorithm signals</small></div></div>
-    <h1>Register or log in to continue</h1>
+    <h1>Welcome to ForexWise Signals</h1>
     <p class="warn"><strong>Risk disclosure:</strong> Market analysis for education. Trading involves risk; past performance does not guarantee future results. Always use risk management.</p>
     <div id="authWallForm"></div>
     <nav aria-label="Public pages"><a href="/about">About</a> · <a href="/learn">Learn trading free</a> · <a href="/contact">Contact</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></nav>
@@ -49,19 +49,27 @@
     <p class="muted">Premium is <strong>coming soon</strong> — advanced analysis, tools and alerts. Payments are off for now.</p>
   </section>
 <section id="loginSection" class="card">
-    <h2>Login / Create account</h2>
     <p class="muted">Signals, history, tools and news are for registered users only.</p>
-    <p class="muted"><strong>New here?</strong> Type your email + a password (8+ characters), then tap <strong>Create account</strong>. Already created one? Tap <strong>Login</strong> with the same password.</p>
-    <form id="authForm">
+    <form id="registerForm" class="authScreen" aria-label="Register">
+      <h2>Create account</h2>
+      <p class="muted">New here? Register first, then log in.</p>
+      <input id="regEmail" type="email" placeholder="Email" autocomplete="email" required aria-label="Email">
+      <input id="regPassword" type="password" placeholder="Create password (8+ characters)" autocomplete="new-password" required aria-label="Create password (8+ characters)">
+      <label class="muted"><input type="checkbox" id="showRegPassword" style="width:auto"> Show password</label>
+      <button type="submit" id="signupBtn">Create account</button>
+      <p id="regMsg" class="msg" role="status"></p>
+      <p class="muted">Already have an account? <button type="button" class="secondary" data-auth-switch="login">Login</button></p>
+    </form>
+    <form id="loginForm" class="authScreen hidden" aria-label="Login">
+      <h2>Login</h2>
+      <p class="muted">Welcome back. Log in with your email and password.</p>
       <input id="email" type="email" placeholder="Email" autocomplete="email" required aria-label="Email">
       <input id="password" type="password" placeholder="Password (8+ characters)" autocomplete="current-password" required aria-label="Password (8+ characters)">
       <label class="muted"><input type="checkbox" id="showPassword" style="width:auto"> Show password</label>
-      <div class="row">
-        <button type="submit" id="loginBtn">Login</button>
-        <button type="button" id="signupBtn" class="secondary">Create account</button>
-      </div>
+      <button type="submit" id="loginBtn">Login</button>
       <p><button type="button" id="forgotBtn" class="secondary">Forgot password?</button></p>
       <p id="authMsg" class="msg" role="status"></p>
+      <p class="muted">New here? <button type="button" class="secondary" data-auth-switch="register">Register</button></p>
     </form>
   </section>
 <section class="card" aria-label="Market overview">

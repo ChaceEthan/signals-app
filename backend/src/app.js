@@ -1839,23 +1839,24 @@ function createApp({
             { error: 'Too many failed login/signup attempts. Wait a few minutes and try again.', code: 'rate_limited' },
             { 'retry-after': String(limit.retryAfterSeconds) });
         }
-        const { email, password } = await readBody(req);
+        const { email, password, noSession } = await readBody(req);
         const cleanEmail = String(email || '').trim().toLowerCase();
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)) return sendJson(res, 400, { error: 'Enter a valid email address.', code: 'invalid_email' });
         if (!password || String(password).length < 8) return sendJson(res, 400, { error: 'Password must be at least 8 characters.', code: 'password_too_short' });
         if (p.endsWith('signup')) {
           if (await db.findUserByEmail(cleanEmail)) {
             recordAuthFailure(req);
-            return sendJson(res, 409, { error: 'This email already has an account. Tap Login and use your password.', code: 'account_exists' });
+            return sendJson(res, 409, { error: 'This email already has an account. Use the Login screen and your password.', code: 'account_exists' });
           }
           const user = await db.addUser({ id: crypto.randomUUID(), email: cleanEmail, passwordHash: hashPassword(String(password)), createdAt: new Date().toISOString() });
           clearAuthFailures(req);
+          if (noSession) return sendJson(res, 201, { user: { id: user.id, email: user.email }, message: 'Account created. Now log in.' });
           return sendJson(res, 201, { user: { id: user.id, email: user.email }, message: 'Account created. You are logged in.' }, await startSession(user));
         }
         const user = await db.findUserByEmail(cleanEmail);
         if (!user) {
           recordAuthFailure(req);
-          return sendJson(res, 401, { error: 'No account with this email yet. Tap Create account first.', code: 'no_account' });
+          return sendJson(res, 401, { error: 'No account with this email yet. Use the Register screen first.', code: 'no_account' });
         }
         if (!verifyPassword(String(password), user.passwordHash)) {
           recordAuthFailure(req);

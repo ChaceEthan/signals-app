@@ -52,10 +52,8 @@ function requireAuth(intent) {
   pendingIntent = intent || lastDestination || { tab: currentTab() };
   lastDestination = pendingIntent;
   showAuthWall();
-  const msg = $('authMsg');
-  if (msg) { msg.style.color = ''; msg.textContent = 'Login first — after login we take you straight back to what you tapped.'; }
-  const email = $('email');
-  if (email) setTimeout(() => email.focus({ preventScroll: true }), 350);
+  const msg = authScreen === 'login' ? $('authMsg') : $('regMsg');
+  if (msg) { msg.style.color = ''; msg.textContent = 'Register or log in first — after login we take you straight back to what you tapped.'; }
   return false;
 }
 function runPendingIntent() {
@@ -81,6 +79,29 @@ window.SignalsAuth = {
   currentTab,
   rememberDestination: intent => { lastDestination = intent; },
 };
+// ---- Separate Register / Login screens ---------------------------
+// New visitor (no saved flag) starts on Register; a returning user
+// (account created/logged in on this device before) starts on Login.
+let authScreen = 'register';
+try { if (localStorage.getItem('fw_has_account') === '1') authScreen = 'login'; } catch {}
+function markHasAccount() { try { localStorage.setItem('fw_has_account', '1'); } catch {} }
+function showAuthScreen(which) {
+  authScreen = which === 'login' ? 'login' : 'register';
+  const reg = $('registerForm'), log = $('loginForm');
+  if (reg) reg.classList.toggle('hidden', authScreen !== 'register');
+  if (log) log.classList.toggle('hidden', authScreen !== 'login');
+  return authScreen;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-auth-switch]');
+  if (!b) return;
+  // Carry the typed email across so switching never loses it.
+  const from = authScreen === 'login' ? $('email') : $('regEmail');
+  showAuthScreen(b.dataset.authSwitch);
+  const to = authScreen === 'login' ? $('email') : $('regEmail');
+  if (from && to && from.value && !to.value) to.value = from.value;
+  if (to) setTimeout(() => to.focus({ preventScroll: true }), 50);
+});
 // ---- Auth wall ----------------------------------------------------
 // Logged out: only the landing (Register/Login + paper warning). No
 // protected API is called and no signal/tool/news content is rendered
@@ -90,7 +111,8 @@ function showAuthWall() {
   document.body.classList.remove('authed');
   const login = $('loginSection');
   if (login) login.classList.remove('hidden');
-  const email = $('email');
+  showAuthScreen(authScreen);
+  const email = $(authScreen === 'login' ? 'email' : 'regEmail');
   if (email) setTimeout(() => email.focus({ preventScroll: true }), 100);
   window.scrollTo({ top: 0 });
 }
@@ -596,6 +618,7 @@ async function refreshAuth() {
   currentUser = user || null;
   document.body.classList.toggle('is-admin', Boolean(user && user.isAdmin));
   if (user) {
+    markHasAccount();
     document.body.classList.remove('auth-locked');
     document.body.classList.add('authed');
     $('authArea').innerHTML = `<div class="profileWrap"><button type="button" id="profileBtn" class="secondary roundIcon avatarBtn" aria-haspopup="true" aria-expanded="false" aria-label="Profile" title="Profile">${window.FWIcon('profile')}</button>
@@ -632,38 +655,61 @@ async function refreshAuth() {
 
 async function auth(path) {
   const isSignup = path.endsWith('signup');
-  const msg = $('authMsg');
-  const email = $('email').value.trim().toLowerCase();
-  const password = $('password').value;
+  const msg = $(isSignup ? 'regMsg' : 'authMsg');
+  const email = $(isSignup ? 'regEmail' : 'email').value.trim().toLowerCase();
+  const password = $(isSignup ? 'regPassword' : 'password').value;
   if (!email || !password) { msg.style.color = ''; msg.textContent = 'Type your email and password first.'; return; }
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { msg.style.color = ''; msg.textContent = 'Enter a valid email address.'; return; }
   if (password.length < 8) { msg.style.color = ''; msg.textContent = 'Password must be at least 8 characters.'; return; }
-  $('loginBtn').disabled = true;
-  $('signupBtn').disabled = true;
+  const btn = $(isSignup ? 'signupBtn' : 'loginBtn');
+  btn.disabled = true;
   msg.style.color = '';
   msg.textContent = isSignup ? 'Creating account…' : 'Logging in…';
   try {
-    const data = await api(path, { method: 'POST', body: JSON.stringify({ email, password }) });
+    // Register creates the account only (no session): Isaac's flow is
+    // register first, then the user taps Login on the Login screen.
+    const data = await api(path, { method: 'POST', body: JSON.stringify(isSignup ? { email, password, noSession: true } : { email, password }) });
+    if (isSignup) {
+      markHasAccount();
+      showAuthScreen('login');
+      $('email').value = email;
+      $('password').value = '';
+      const lmsg = $('authMsg');
+      lmsg.style.color = '#4ade80';
+      lmsg.textContent = 'Account created. Now log in with your password.';
+      setTimeout(() => $('password').focus({ preventScroll: true }), 50);
+      return;
+    }
+    markHasAccount();
     const user = await refreshAuth();
     if (user) {
       msg.style.color = '#4ade80';
       msg.textContent = (data.message || 'Logged in.') + ' Welcome.';
       runPendingIntent();
     } else {
-      // Server accepted, but the session cookie did not stick (in-app
-      // webview / blocked cookies). Say so instead of failing silently.
       msg.style.color = '';
-      msg.textContent = (isSignup ? 'Account created, but ' : 'Login accepted, but ')
-        + 'this browser did not keep the login cookie. Open signals-app-ww2o.onrender.com directly in Chrome (not inside another app), then tap Login.';
+      msg.textContent = 'Login accepted, but this browser did not keep the login cookie. Open signals-app-ww2o.onrender.com directly in Chrome (not inside another app), then tap Login.';
     }
   } catch (e) {
     msg.style.color = '';
     msg.textContent = e.message;
+    // Account already exists -> guide to Login screen, email carried.
+    if (isSignup && e.code === 'account_exists') {
+      showAuthScreen('login');
+      $('email').value = email;
+      $('authMsg').textContent = e.message;
+    }
+    if (!isSignup && e.code === 'no_account') {
+      showAuthScreen('register');
+      $('regEmail').value = email;
+      $('regMsg').textContent = e.message;
+    }
   } finally {
-    $('loginBtn').disabled = false;
-    $('signupBtn').disabled = false;
+    btn.disabled = false;
   }
 }
-$('authForm').addEventListener('submit', e => { e.preventDefault(); auth('/api/auth/login'); });
+$('loginForm').addEventListener('submit', e => { e.preventDefault(); auth('/api/auth/login'); });
+$('registerForm').addEventListener('submit', e => { e.preventDefault(); auth('/api/auth/signup'); });
 const forgotBtn = $('forgotBtn');
 if (forgotBtn) forgotBtn.addEventListener('click', async () => {
   const msg = $('authMsg');
@@ -681,9 +727,10 @@ if (forgotBtn) forgotBtn.addEventListener('click', async () => {
     forgotBtn.disabled = false;
   }
 });
-$('signupBtn').addEventListener('click', () => auth('/api/auth/signup'));
 const showPw = $('showPassword');
 if (showPw) showPw.addEventListener('change', () => { $('password').type = showPw.checked ? 'text' : 'password'; });
+const showRegPw = $('showRegPassword');
+if (showRegPw) showRegPw.addEventListener('change', () => { $('regPassword').type = showRegPw.checked ? 'text' : 'password'; });
 
 window.addEventListener('offline', () => { const d = $('dataStatus'); if (d) d.textContent = 'Offline — showing last loaded data, may be stale'; });
 window.addEventListener('online', () => { const d = $('dataStatus'); if (d) d.textContent = 'Back online — refresh for fresh scan'; });
@@ -712,10 +759,7 @@ async function loadCalendar() {
   const slot = $('authWallForm');
   const login = $('loginSection');
   if (slot && login) slot.appendChild(login);
-  const heading = login && login.querySelector('h2');
-  if (heading) heading.textContent = 'Register / Login';
-  const signup = $('signupBtn');
-  if (signup) signup.textContent = 'Register';
+  showAuthScreen(authScreen);
 })();
 refreshAuth().catch(() => showAuthWall());
 

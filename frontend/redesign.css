@@ -66,8 +66,10 @@ body.authed #authWall { display: none; }
 .authWallCard { width: 100%; max-width: 440px; background: var(--card, #111827); border: 1px solid var(--line, #1f2937); border-radius: 20px; padding: 24px 20px; display: grid; gap: 12px; }
 .authWallCard h1 { margin: 0; font-size: 1.5rem; }
 .authWallCard #loginSection { margin: 0; padding: 0; border: 0; background: transparent; }
-.authWallCard #authForm { display: grid; gap: 10px; }
-.authWallCard #authForm .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.authWallCard .authScreen { display: grid; gap: 10px; }
+.authWallCard .authScreen.hidden { display: none; }
+.authWallCard .authScreen h2 { margin: 0; }
+.authWallCard .authScreen > button[type=submit] { width: 100%; min-height: 48px; }
 
 /* Home candlestick chart: compact, phone-first, no sideways scroll */
 .chartCard{margin:14px 0;min-width:0}
