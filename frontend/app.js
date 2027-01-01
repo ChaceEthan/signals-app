@@ -415,7 +415,25 @@ if (broadcastSendBtn) broadcastSendBtn.onclick = async () => {
       ({ data } = await send(true));
     }
     if (!data.devices) broadcastShow('⚠️ Sent to 0 devices — nobody has turned Push ON yet. Settings → Push ON first.', 'error');
-    else broadcastShow(`✅ Broadcast sent: ${data.sent} delivered, ${data.failed} failed, ${data.pruned} dead device(s) removed (${data.devices} total).`, data.failed && !data.sent ? 'error' : 'ok');
+    else {
+      // Honest wording: 2xx from the push service means accepted for
+      // delivery, not proof the phone displayed it.
+      broadcastShow(`✅ Accepted by the push service for ${data.sent} of ${data.devices} device(s) (${data.failed} failed, ${data.pruned} dead removed). Check the notification shade — delivery can take a moment.`, data.failed && !data.sent ? 'error' : 'ok');
+      // Admin copy: show the announcement on THIS phone right away as
+      // feedback, with the broadcast's own tag so the real push (which
+      // also goes to the admin) dedupes in the service worker instead
+      // of alerting twice.
+      try {
+        if (data.tag && 'serviceWorker' in navigator && 'Notification' in window && Notification.permission === 'granted') {
+          const reg = await navigator.serviceWorker.ready;
+          await reg.showNotification(`📣 Your broadcast — ${title}`, {
+            body: message, icon: '/icon-192.png', badge: '/badge-96.png',
+            tag: data.tag, renotify: true, silent: false, vibrate: [200, 100, 200],
+            data: { url: link || '/', kind: 'broadcast-admin-copy', id: data.broadcastId || '' },
+          });
+        }
+      } catch { /* admin copy is feedback only; result box already shows */ }
+    }
   } catch (e) { broadcastShow(broadcastPlainError(e), 'error'); }
   finally { broadcastBusy(false); }
 };

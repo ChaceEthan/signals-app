@@ -102,14 +102,14 @@ test('broadcast: admin gate, confirm, counts, send+prune+audit, rate limit', asy
   });
 });
 
-test('frontend: broadcast form, preview, confirm, SW v40', () => {
+test('frontend: broadcast form, preview, confirm, SW v41', () => {
   const html = read('frontend/index.html');
   const js = read('frontend/app.js');
   assert.match(html, /Broadcast notification \(owner only\)/);
   assert.match(html, /id="broadcastTitle"/);
   assert.match(js, /broadcastPreviewUpdate/);
   assert.match(js, /confirm: true/);
-  assert.match(read('frontend/sw.js'), /signals-app-v40/);
+  assert.match(read('frontend/sw.js'), /signals-app-v41/);
 });
 
 test('frontend regression: broadcast wired at top level, result area, plain errors', () => {
@@ -129,6 +129,6 @@ test('frontend regression: broadcast wired at top level, result area, plain erro
   assert.match(js, /0 subscribers/);
   assert.match(js, /Broadcast limit reached \(3 per hour\)/);
   assert.match(js, /Sending broadcast…/);
-  assert.match(js, /Broadcast sent:/);
+  assert.match(js, /Accepted by the push service/);
   assert.match(read('frontend/styles.css'), /\.broadcastResult\.ok/);
 });

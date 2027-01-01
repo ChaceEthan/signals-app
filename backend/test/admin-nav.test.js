@@ -28,5 +28,5 @@ test('admin nav: no stale NAV string split; screen system reachable', () => {
   assert.match(red, /history: \{ title: 'History', tab: 'signals', nodes: \[signalsSections\[2\]\] \}/);
   assert.match(red, /data-open-screen="performance"/);
   assert.match(red, /data-open-screen="history"/);
-  assert.match(read('frontend/sw.js'), /signals-app-v40/);
+  assert.match(read('frontend/sw.js'), /signals-app-v41/);
 });

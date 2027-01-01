@@ -14,6 +14,6 @@ test('original SVG icon set replaces emoji UI icons',()=>{
   assert.match(icons,new RegExp(n+':'));
  assert.match(html,/\/icons\.js/);
  assert.doesNotMatch(js,/🏠|📰|🧰|☰|⛶|⟲/);
- assert.match(read('frontend/sw.js'),/signals-app-v40/);
+ assert.match(read('frontend/sw.js'),/signals-app-v41/);
  assert.match(read('frontend/sw.js'),/\/icons\.js/);
 });
