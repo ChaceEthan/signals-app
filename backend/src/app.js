@@ -317,7 +317,26 @@ function createApp({
    * failure must not break signal recording. Unconfigured VAPID = no-op,
    * reported honestly in Settings/status, never faked as sent.
    */
+  // In-app inbox: every registered user (per category prefs) gets an
+  // entry, even with push off/unconfigured — the bell is the feedback
+  // channel when a phone push is not displayed. Deduped per transition.
+  async function notifyInbox(kind, signal) {
+    try {
+      const note = formatPushNotification(kind, signal);
+      const category = pushCategory(kind);
+      for (const user of await db.listUsers()) {
+        const prefs = await db.getUserPreferences(user.id).catch(() => ({}));
+        if (prefs[category] === false) continue;
+        await db.addNotification({
+          userId: user.id, kind, title: note.title, body: note.body,
+          link: note.url || '/', dedupeKey: `signal:${signal.id}:${kind}`,
+        }).catch(() => null);
+      }
+    } catch (e) { console.error('notifyInbox failed:', e.message); }
+  }
+
   async function notifyPush(kind, signal) {
+    if (signal) await notifyInbox(kind, signal);
     const vapid = pushConfig(env);
     if (!vapid.configured || !signal) return { sent: 0, pruned: 0, configured: vapid.configured };
     let sent = 0; let pruned = 0;
@@ -1763,10 +1782,7 @@ function createApp({
             code: 'signal_like_warning', signalLike: true,
           });
         }
-        const cfg = pushConfig(env);
-        if (!cfg.configured) {
-          return sendJson(res, 503, { error: 'Push notifications are not configured on the server yet.', code: 'push_not_configured' });
-        }
+        const cfg = pushConfig(env); // inbox works even if push is unconfigured
         const now = nowFn();
         // Only broadcasts accepted by >=1 device count toward the
         // limit; 0-device and all-failed attempts are free to retry.
@@ -1785,7 +1801,7 @@ function createApp({
             code: 'rate_limited', retryAt: new Date(retryAtMs).toISOString(), retryAfterSeconds: retry,
           }, { 'retry-after': String(retry) });
         }
-        const subs = await db.listPushSubscriptions();
+        const subs = cfg.configured ? await db.listPushSubscriptions() : [];
         // Broadcast ignores per-category preferences by design and
         // includes the admin sender's own devices, so the owner gets
         // the same announcement as everyone else.
@@ -1806,12 +1822,24 @@ function createApp({
           title: v.title, message: v.message, link: v.link,
           signalLike: v.signalLike, devices: subs.length, sent, failed, pruned,
         });
+        // Inbox entry for EVERY registered user incl. the admin sender,
+        // even with push off — dedupe key matches the backfill below.
+        let inboxCreated = 0;
+        for (const user of await db.listUsers()) {
+          const created = await db.addNotification({
+            userId: user.id, kind: 'broadcast',
+            title: `ForexWise Signals — ${v.title}`, body: v.message,
+            link: v.link || '/', dedupeKey: `broadcast-log:${log.id}`,
+            createdAt: log.at,
+          }).catch(() => null);
+          if (created) inboxCreated++;
+        }
         // sent = accepted by the push service (HTTP 2xx), which is not
         // proof the phone displayed it; the UI says so honestly.
         return sendJson(res, 200, {
           ok: true, devices: subs.length, sent, failed, pruned, log,
           broadcastId: payloadObj.id, tag: payloadObj.tag,
-          senderDevices, senderIncluded: senderDevices > 0,
+          senderDevices, senderIncluded: senderDevices > 0, inboxCreated, pushConfigured: cfg.configured,
         });
       }
       // Phase 4 backtest on the server (key stays in host env).
@@ -1899,6 +1927,42 @@ function createApp({
         return sendJson(res, 200, { ok: true, message: 'Password changed.' });
       }
 
+      // ---- Notification inbox (auth-walled by the gate above) ----
+      if (p === '/api/notifications' && req.method === 'GET') {
+        const user = authedUser || await sessionUser(req);
+        // Idempotent backfill: last 10 broadcasts appear in every
+        // user's inbox (incl. ones sent before the inbox existed).
+        for (const entry of await db.listBroadcastLog(10)) {
+          await db.addNotification({
+            userId: user.id, kind: 'broadcast',
+            title: `ForexWise Signals — ${entry.title}`, body: entry.message,
+            link: entry.link || '/', dedupeKey: `broadcast-log:${entry.id}`,
+            createdAt: entry.at,
+          }).catch(() => null);
+        }
+        const notifications = await db.listNotifications(user.id, 50);
+        return sendJson(res, 200, {
+          notifications,
+          unread: notifications.filter(n => !n.readAt).length,
+        });
+      }
+      if (p === '/api/notifications/unread-count' && req.method === 'GET') {
+        const user = authedUser || await sessionUser(req);
+        return sendJson(res, 200, { unread: await db.unreadNotificationCount(user.id) });
+      }
+      if (p === '/api/notifications/read-all' && req.method === 'POST') {
+        const user = authedUser || await sessionUser(req);
+        const marked = await db.markAllNotificationsRead(user.id);
+        return sendJson(res, 200, { ok: true, marked, unread: 0 });
+      }
+      const notifReadMatch = p.match(/^\/api\/notifications\/([^/]+)\/read$/);
+      if (notifReadMatch && req.method === 'POST') {
+        const user = authedUser || await sessionUser(req);
+        const note = await db.markNotificationRead(user.id, decodeURIComponent(notifReadMatch[1]));
+        if (!note) return sendJson(res, 404, { error: 'Notification not found.' });
+        return sendJson(res, 200, { ok: true, notification: note, unread: await db.unreadNotificationCount(user.id) });
+      }
+
       // ---- Web Push (auth-walled by the gate above) ----
       if (p === '/api/push/config' && req.method === 'GET') {
         const user = authedUser || await sessionUser(req);
@@ -1951,6 +2015,11 @@ function createApp({
           url: '/', tag: 'forexwise-test-' + Date.now(), kind: 'test',
         };
         const payload = JSON.stringify(testPayload);
+        await db.addNotification({
+          userId: user.id, kind: 'test', title: testPayload.title,
+          body: testPayload.body, link: '/',
+          dedupeKey: `test:${testPayload.tag}`,
+        }).catch(() => null);
         for (const sub of mine) {
           try {
             const result = await sendPushImpl(sub, payload, cfg);

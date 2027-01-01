@@ -130,3 +130,12 @@ h2 .fwIcon{vertical-align:-3px;color:var(--green)}
 [data-admin-only]{display:none!important}
 body.is-admin [data-admin-only]{display:revert!important}
 body.is-admin button[data-admin-only]{display:flex!important}
+
+.bellBtn{position:relative}
+.bellBadge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:#e5484d;color:#fff;font-size:12px;font-weight:700;display:grid;place-items:center;line-height:1}
+.bellBadge.hidden{display:none}
+.notifHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.notifItem{display:block;width:100%;text-align:left;background:transparent;border:0;border-bottom:1px solid var(--border,#26324a);padding:14px 4px;color:inherit;cursor:pointer}
+.notifItem strong,.notifItem span,.notifItem small{display:block}
+.notifItem span{margin:4px 0;opacity:.92}
+.notifItem.unread{border-left:3px solid #e5484d;padding-left:10px}

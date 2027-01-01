@@ -54,7 +54,7 @@ function emptyData() {
     users: [], sessions: [], signals: [], signalEvents: [], scanRuns: [],
     telegramOutbox: [], instrumentOverrides: {}, latest: {}, backtestJobs: [],
     journalTrades: [], userPreferences: {},
-    pushSubscriptions: [], passwordResetTokens: [], broadcastLog: [],
+    pushSubscriptions: [], passwordResetTokens: [], broadcastLog: [], notifications: [],
     backtestCheckpoints: {}, schedulerHeartbeats: [],
   };
 }
@@ -607,6 +607,55 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
     async listBroadcastLog(limit = 20) {
       assertReady();
       return clone((data.broadcastLog || []).slice(-limit).reverse());
+    },
+    async listUsers() { assertReady(); return clone(data.users); },
+
+    // In-app notification inbox, per user. dedupeKey makes signal
+    // lifecycle + broadcast backfill idempotent (no double entries).
+    async addNotification(entry) {
+      assertReady();
+      if (entry.dedupeKey && (data.notifications || []).some(
+        n => n.userId === entry.userId && n.dedupeKey === entry.dedupeKey)) return null;
+      const record = {
+        id: crypto.randomUUID(), userId: entry.userId,
+        kind: entry.kind || 'announcement', title: entry.title,
+        body: entry.body || '', link: entry.link || '/',
+        dedupeKey: entry.dedupeKey || null, readAt: null,
+        createdAt: entry.createdAt || new Date().toISOString(),
+      };
+      const previous = data.notifications;
+      data.notifications = [...(data.notifications || []), record].slice(-5000);
+      await persist('onAddNotification', () => { data.notifications = previous; }, record);
+      return clone(record);
+    },
+    async listNotifications(userId, limit = 50) {
+      assertReady();
+      return clone((data.notifications || []).filter(n => n.userId === userId)
+        .slice().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+        .slice(0, limit));
+    },
+    async unreadNotificationCount(userId) {
+      assertReady();
+      return (data.notifications || []).filter(n => n.userId === userId && !n.readAt).length;
+    },
+    async markNotificationRead(userId, id) {
+      assertReady();
+      const n = (data.notifications || []).find(x => x.id === id && x.userId === userId);
+      if (!n) return null;
+      if (!n.readAt) {
+        n.readAt = new Date().toISOString();
+        await persist('onMarkNotificationRead', () => { n.readAt = null; }, userId, id, n.readAt);
+      }
+      return clone(n);
+    },
+    async markAllNotificationsRead(userId) {
+      assertReady();
+      const at = new Date().toISOString(); let count = 0;
+      for (const n of data.notifications || []) {
+        if (n.userId === userId && !n.readAt) { n.readAt = at; count++; }
+      }
+      if (count) await persist('onMarkAllNotificationsRead', () => {}, userId, at);
+      return count;
     },
 
     // Password-reset tokens: only the SHA-256 hash is stored, single-use,
