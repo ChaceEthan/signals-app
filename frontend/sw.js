@@ -1,6 +1,6 @@
 'use strict';
 // Basic offline shell. API responses are never cached (signals must be fresh).
-const CACHE = 'signals-app-v41';
+const CACHE = 'signals-app-v42';
 const SHELL = ['/', '/index.html', '/styles.css', '/icons.js', '/app.js', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/badge-96.png', '/redesign.css', '/redesign.js', '/ads.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });

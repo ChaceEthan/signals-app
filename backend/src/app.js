@@ -1732,8 +1732,9 @@ function createApp({
           retryAfterSeconds ? { 'retry-after': String(retryAfterSeconds) } : {});
       }
       // Admin broadcast: owner announcement push to every opted-in
-      // device. ADMIN_TOKEN gated, confirm required, rate-limited
-      // (max 3/hour from the audit log), every send audit-logged.
+      // device. ADMIN_TOKEN gated, rate-limited (max 10/hour counting
+      // only sends accepted by at least one device — 0-device/failed
+      // attempts never consume the limit), every send audit-logged.
       // Announcements are never signals: signal-like wording needs an
       // explicit acknowledgement and is recorded as such.
       if (p === '/api/admin/broadcast' && req.method === 'GET') {
@@ -1744,7 +1745,7 @@ function createApp({
           devices: subs.length,
           subscribers: new Set(subs.map(x => x.userId)).size,
           history: await db.listBroadcastLog(10),
-          limits: { titleMax: 80, messageMax: 240, perHour: 3 },
+          limits: { titleMax: 80, messageMax: 240, perHour: 10 },
         });
       }
       if (p === '/api/admin/broadcast' && req.method === 'POST') {
@@ -1767,12 +1768,22 @@ function createApp({
           return sendJson(res, 503, { error: 'Push notifications are not configured on the server yet.', code: 'push_not_configured' });
         }
         const now = nowFn();
-        const recent = (await db.listBroadcastLog(50))
-          .filter(x => now - Date.parse(x.at || '') < 3600 * 1000);
-        if (recent.length >= 3) {
-          const retry = Math.max(1, Math.ceil((3600 * 1000 - (now - Date.parse(recent[recent.length - 1].at))) / 1000));
-          return sendJson(res, 429, { error: 'Broadcast limit reached (3 per hour). Try again later.', code: 'rate_limited' },
-            { 'retry-after': String(retry) });
+        // Only broadcasts accepted by >=1 device count toward the
+        // limit; 0-device and all-failed attempts are free to retry.
+        const recent = (await db.listBroadcastLog(100))
+          .filter(x => Number(x.sent) > 0 && now - Date.parse(x.at || '') < 3600 * 1000);
+        if (recent.length >= 10) {
+          const oldest = Math.min(...recent.map(x => Date.parse(x.at)));
+          const retryAtMs = oldest + 3600 * 1000;
+          const retry = Math.max(1, Math.ceil((retryAtMs - now) / 1000));
+          const retryCat = new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Africa/Kigali', day: '2-digit', month: 'short',
+            hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+          }).format(new Date(retryAtMs));
+          return sendJson(res, 429, {
+            error: `Broadcast limit reached (10 per hour). Try again at ${retryCat} CAT.`,
+            code: 'rate_limited', retryAt: new Date(retryAtMs).toISOString(), retryAfterSeconds: retry,
+          }, { 'retry-after': String(retry) });
         }
         const subs = await db.listPushSubscriptions();
         // Broadcast ignores per-category preferences by design and
@@ -1934,11 +1945,12 @@ function createApp({
         const mine = await db.listUserPushSubscriptions(user.id);
         if (!mine.length) return sendJson(res, 400, { error: 'No push subscription on this account yet. Enable push in Settings first.', code: 'no_subscription' });
         let sent = 0; let pruned = 0;
-        const payload = JSON.stringify({
+        const testPayload = {
           title: 'ForexWise Signals — test',
           body: 'SYSTEM TEST — NOT A TRADING SIGNAL. Push notifications work on this device.',
           url: '/', tag: 'forexwise-test-' + Date.now(), kind: 'test',
-        });
+        };
+        const payload = JSON.stringify(testPayload);
         for (const sub of mine) {
           try {
             const result = await sendPushImpl(sub, payload, cfg);
@@ -1946,7 +1958,7 @@ function createApp({
             else if (result && result.status >= 200 && result.status < 300) sent++;
           } catch (e) { console.error('push test failed:', e.message); }
         }
-        return sendJson(res, 200, { ok: true, sent, pruned });
+        return sendJson(res, 200, { ok: true, sent, pruned, tag: testPayload.tag, title: testPayload.title, body: testPayload.body });
       }
 
       // ---- Email password reset (enumeration-safe) ----
