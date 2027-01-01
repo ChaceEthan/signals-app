@@ -20,6 +20,7 @@ const { buildInsights } = require('./insights');
 const { adsConfig, adsTxt, contentSecurityPolicy } = require('./adsense');
 const { pushConfig, sendPush, validateSubscription, formatPushNotification, pushCategory } = require('./push');
 const { emailConfig, sendEmail, resetEmail } = require('./email');
+const { validateBroadcast, broadcastPayload } = require('./broadcast');
 const { publicPage, robotsTxt, sitemapXml } = require('./public-pages');
 const { lifecycleOf } = require('./lifecycle');
 const { buildDiagnostics, diagnosticsFunnel, telegramHealth, WINDOWS } = require('./diagnostics');
@@ -1719,6 +1720,66 @@ function createApp({
         const { status, body, retryAfterSeconds } = await sendTelegramTest();
         return sendJson(res, status, body,
           retryAfterSeconds ? { 'retry-after': String(retryAfterSeconds) } : {});
+      }
+      // Admin broadcast: owner announcement push to every opted-in
+      // device. ADMIN_TOKEN gated, confirm required, rate-limited
+      // (max 3/hour from the audit log), every send audit-logged.
+      // Announcements are never signals: signal-like wording needs an
+      // explicit acknowledgement and is recorded as such.
+      if (p === '/api/admin/broadcast' && req.method === 'GET') {
+        if (!requireAdmin()) return;
+        const subs = await db.listPushSubscriptions();
+        return sendJson(res, 200, {
+          pushConfigured: pushConfig(env).configured,
+          devices: subs.length,
+          subscribers: new Set(subs.map(x => x.userId)).size,
+          history: await db.listBroadcastLog(10),
+          limits: { titleMax: 80, messageMax: 240, perHour: 3 },
+        });
+      }
+      if (p === '/api/admin/broadcast' && req.method === 'POST') {
+        if (!requireAdmin()) return;
+        const body = await readBody(req).catch(() => null);
+        if (body === null) return sendJson(res, 400, { error: 'Invalid JSON body.' });
+        const v = validateBroadcast(body);
+        if (!v.ok) return sendJson(res, 400, { error: v.errors.join(' '), code: 'invalid_broadcast' });
+        if (body.confirm !== true) {
+          return sendJson(res, 400, { error: 'Confirm the broadcast before sending.', code: 'confirm_required' });
+        }
+        if (v.signalLike && body.acknowledgeSignalLike !== true) {
+          return sendJson(res, 400, {
+            error: 'This looks like a trading signal. Broadcasts are announcements only — reword it, or acknowledge to send anyway.',
+            code: 'signal_like_warning', signalLike: true,
+          });
+        }
+        const cfg = pushConfig(env);
+        if (!cfg.configured) {
+          return sendJson(res, 503, { error: 'Push notifications are not configured on the server yet.', code: 'push_not_configured' });
+        }
+        const now = nowFn();
+        const recent = (await db.listBroadcastLog(50))
+          .filter(x => now - Date.parse(x.at || '') < 3600 * 1000);
+        if (recent.length >= 3) {
+          const retry = Math.max(1, Math.ceil((3600 * 1000 - (now - Date.parse(recent[recent.length - 1].at))) / 1000));
+          return sendJson(res, 429, { error: 'Broadcast limit reached (3 per hour). Try again later.', code: 'rate_limited' },
+            { 'retry-after': String(retry) });
+        }
+        const subs = await db.listPushSubscriptions();
+        const payload = JSON.stringify(broadcastPayload(v));
+        let sent = 0; let failed = 0; let pruned = 0;
+        for (const sub of subs) {
+          try {
+            const result = await sendPushImpl(sub, payload, cfg);
+            if (result && result.dead) { await db.removePushSubscription(null, sub.endpoint); pruned++; }
+            else if (result && result.status >= 200 && result.status < 300) sent++;
+            else failed++;
+          } catch (e) { failed++; console.error('broadcast push failed:', e.message); }
+        }
+        const log = await db.addBroadcastLog({
+          title: v.title, message: v.message, link: v.link,
+          signalLike: v.signalLike, devices: subs.length, sent, failed, pruned,
+        });
+        return sendJson(res, 200, { ok: true, devices: subs.length, sent, failed, pruned, log });
       }
       // Phase 4 backtest on the server (key stays in host env).
       if (p === '/api/admin/backtest-phase4' && req.method === 'POST') {

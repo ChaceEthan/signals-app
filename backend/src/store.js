@@ -54,7 +54,7 @@ function emptyData() {
     users: [], sessions: [], signals: [], signalEvents: [], scanRuns: [],
     telegramOutbox: [], instrumentOverrides: {}, latest: {}, backtestJobs: [],
     journalTrades: [], userPreferences: {},
-    pushSubscriptions: [], passwordResetTokens: [],
+    pushSubscriptions: [], passwordResetTokens: [], broadcastLog: [],
     backtestCheckpoints: {}, schedulerHeartbeats: [],
   };
 }
@@ -594,6 +594,21 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
       return clone(data.pushSubscriptions.filter(x => x.userId === userId));
     },
 
+    // Admin broadcast audit log (append-only in app code): every send
+    // attempt with counts, so announcements are accountable.
+    async addBroadcastLog(entry) {
+      assertReady();
+      const record = { id: crypto.randomUUID(), at: new Date().toISOString(), ...clone(entry) };
+      const previous = data.broadcastLog;
+      data.broadcastLog = [...(data.broadcastLog || []), record].slice(-200);
+      await persist('onAddBroadcastLog', () => { data.broadcastLog = previous; }, record);
+      return record;
+    },
+    async listBroadcastLog(limit = 20) {
+      assertReady();
+      return clone((data.broadcastLog || []).slice(-limit).reverse());
+    },
+
     // Password-reset tokens: only the SHA-256 hash is stored, single-use,
     // 1h expiry enforced by caller via expiresAt. A new request replaces
     // the user's older tokens.
@@ -695,6 +710,7 @@ function createStore(file = process.env.DATA_FILE || path.join(__dirname, '..', 
     onCreateBacktestJob: persistHook, onUpdateBacktestJob: persistHook,
     onCreateJournalTrade: persistHook, onUpdateJournalTrade: persistHook,
     onAddPushSubscription: persistHook, onRemovePushSubscription: persistHook,
+    onAddBroadcastLog: persistHook,
     onAddPasswordResetToken: persistHook, onConsumePasswordResetToken: persistHook,
     onDeleteJournalTrade: persistHook, onSetUserPreferences: persistHook,
     onPersistCheckpoint: persistHook,

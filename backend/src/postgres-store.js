@@ -209,7 +209,7 @@ function createPostgresStore({
         err.code = 'postgres_unavailable';
         throw err;
       }
-      const [users, sessions, signals, events, scanRuns, outbox, overrides, latest, backtestJobs, journal, prefs, pushSubs, resetTokens] = await Promise.all([
+      const [users, sessions, signals, events, scanRuns, outbox, overrides, latest, backtestJobs, journal, prefs, pushSubs, resetTokens, broadcastRows] = await Promise.all([
         p.query('SELECT id, email, password_hash, created_at FROM users ORDER BY created_at'),
         p.query('SELECT token_hash, user_id, expires_at, created_at FROM sessions WHERE expires_at > now()'),
         p.query('SELECT * FROM signals ORDER BY created_at'),
@@ -223,6 +223,7 @@ function createPostgresStore({
         p.query('SELECT user_id, prefs FROM user_preferences'),
         p.query('SELECT id, user_id, endpoint, keys, created_at FROM push_subscriptions ORDER BY created_at'),
         p.query('SELECT id, user_id, token_hash, expires_at, created_at FROM password_reset_tokens WHERE expires_at > now()'),
+        p.query('SELECT * FROM broadcast_log ORDER BY created_at DESC LIMIT 200'),
       ]);
       return {
         users: users.rows.map(r => ({
@@ -254,6 +255,11 @@ function createPostgresStore({
           keys: typeof r.keys === 'string' ? JSON.parse(r.keys) : r.keys,
           createdAt: iso(r.created_at),
         })),
+        broadcastLog: broadcastRows.rows.map(r => ({
+          id: r.id, at: iso(r.created_at), title: r.title, message: r.message,
+          link: r.link, signalLike: Boolean(r.signal_like), devices: r.devices,
+          sent: r.sent, failed: r.failed, pruned: r.pruned,
+        })).reverse(),
         passwordResetTokens: resetTokens.rows.map(r => ({
           id: r.id, userId: r.user_id, tokenHash: r.token_hash,
           expiresAt: ms(r.expires_at), createdAt: ms(r.created_at), usedAt: null,
@@ -541,6 +547,15 @@ function createPostgresStore({
       await p.query(
         'INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at) VALUES ($1,$2,$3,$4)',
         [record.id, record.userId, record.tokenHash, new Date(record.expiresAt).toISOString()]);
+    },
+    async onAddBroadcastLog(record) {
+      const p = await loadPool();
+      await p.query(
+        `INSERT INTO broadcast_log (id, title, message, link, signal_like, devices, sent, failed, pruned, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [record.id, record.title, record.message, record.link || '/',
+         Boolean(record.signalLike), record.devices || 0, record.sent || 0,
+         record.failed || 0, record.pruned || 0, record.at]);
     },
     async onConsumePasswordResetToken(id) {
       const p = await loadPool();

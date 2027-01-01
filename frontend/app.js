@@ -300,7 +300,64 @@ function renderMarkets() {
   }).join('') : '<div class="emptyState">No instruments match this filter. <button type="button" class="secondary" id="clearMarketFilter">Clear filter</button></div>';
   const clear = $('clearMarketFilter');
   if (clear) clear.onclick = () => { marketCategory = 'all'; marketQuery = ''; $('marketSearch').value = '';
-    document.querySelectorAll('[data-category]').forEach(b => b.classList.toggle('active', b.dataset.category === 'all')); renderMarkets(); };
+    
+// Admin broadcast: preview + subscriber count + confirm before send.
+function broadcastPreviewUpdate() {
+  const box = $('broadcastPreview'); if (!box) return;
+  const title = $('broadcastTitle').value.trim();
+  const message = $('broadcastMessage').value.trim();
+  box.textContent = (title || message)
+    ? `Preview — ForexWise Signals — ${title || '(title)'}: ${message || '(message)'}`
+    : '';
+}
+['broadcastTitle', 'broadcastMessage', 'broadcastLink'].forEach(id => {
+  const el = $(id); if (el) el.addEventListener('input', broadcastPreviewUpdate);
+});
+const broadcastCountBtn = $('broadcastCountBtn');
+if (broadcastCountBtn) broadcastCountBtn.onclick = async () => {
+  const msg = $('broadcastMsg');
+  if (!$('adminToken').value) { msg.textContent = 'Enter your ADMIN_TOKEN in the Admin card first.'; return; }
+  msg.textContent = 'Checking subscribers…';
+  try {
+    const { data } = await adminApi('/api/admin/broadcast');
+    msg.textContent = data.pushConfigured
+      ? `${data.subscribers} subscriber(s), ${data.devices} device(s) will receive it.`
+      : 'Push is not configured on the server yet.';
+    const hist = $('broadcastHistory');
+    if (hist) hist.textContent = (data.history || []).length
+      ? 'Recent: ' + data.history.map(h => `${String(h.at).slice(0, 16).replace('T', ' ')} “${h.title}” sent ${h.sent}/${h.devices}`).join(' · ')
+      : 'No broadcasts sent yet.';
+  } catch (e) { msg.textContent = e.message; }
+};
+const broadcastSendBtn = $('broadcastSendBtn');
+if (broadcastSendBtn) broadcastSendBtn.onclick = async () => {
+  const msg = $('broadcastMsg');
+  if (!$('adminToken').value) { msg.textContent = 'Enter your ADMIN_TOKEN in the Admin card first.'; return; }
+  const title = $('broadcastTitle').value.trim();
+  const message = $('broadcastMessage').value.trim();
+  const link = $('broadcastLink').value.trim();
+  if (!title || !message) { msg.textContent = 'Title and message are required.'; return; }
+  if (!window.confirm(`Send this announcement to all subscribers?\n\nForexWise Signals — ${title}\n${message}`)) return;
+  msg.textContent = 'Sending broadcast…';
+  const send = ack => adminApi('/api/admin/broadcast', {
+    method: 'POST',
+    body: JSON.stringify({ title, message, link, confirm: true, acknowledgeSignalLike: ack }),
+  });
+  try {
+    let data;
+    try { ({ data } = await send(false)); }
+    catch (e) {
+      if (!/looks like a trading signal/i.test(e.message)) throw e;
+      if (!window.confirm('⚠️ This looks like a trading signal. Broadcasts are announcements only. Send anyway?')) {
+        msg.textContent = 'Not sent. Reword it as an announcement.'; return;
+      }
+      ({ data } = await send(true));
+    }
+    msg.textContent = `Broadcast sent: ${data.sent} delivered, ${data.failed} failed, ${data.pruned} dead device(s) removed (${data.devices} total).`;
+  } catch (e) { msg.textContent = e.message; }
+};
+
+document.querySelectorAll('[data-category]').forEach(b => b.classList.toggle('active', b.dataset.category === 'all')); renderMarkets(); };
 }
 function filterChecks(s) {
   const codes = (s.scanDecision && s.scanDecision.rejectionCodes)
