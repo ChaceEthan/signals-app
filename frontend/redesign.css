@@ -139,3 +139,7 @@ body.is-admin button[data-admin-only]{display:flex!important}
 .notifItem strong,.notifItem span,.notifItem small{display:block}
 .notifItem span{margin:4px 0;opacity:.92}
 .notifItem.unread{border-left:3px solid #e5484d;padding-left:10px}
+.notifPreviewTitle,.notifPreviewBody{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
+.notifPreviewTitle{-webkit-line-clamp:2}
+.notifPreviewBody{-webkit-line-clamp:3}
+.notifDetailBody{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;font-size:16px;margin:12px 0 18px}

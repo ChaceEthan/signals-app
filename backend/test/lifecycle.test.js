@@ -34,5 +34,5 @@ test('frontend renders banner everywhere + SW bumped',()=>{
   assert.ok((app.match(/lifecycleBanner\(/g)||[]).length>=6); // detail main: one status badge; banner on cards/history
   for(const t of ['TP1 DONE ✅','TP2 DONE ✅','SL HIT ❌','EXPIRED ⏱']) assert.ok(app.includes(t),t);
   const sw=fs.readFileSync(path.join(__dirname,'../../frontend/sw.js'),'utf8');
-  assert.ok(sw.includes('signals-app-v43'));
+  assert.ok(sw.includes('signals-app-v44'));
 });
