@@ -88,5 +88,5 @@ test('chart quality UI: dashed grid, EMA toggle, live dot/countdown, de-overlapp
   assert.match(js, /data spike — wick clamped/);
   assert.match(js, /displayHigh/);
   assert.match(css, /livePulse/);
-  assert.match(read('sw.js'), /signals-app-v51/);
+  assert.match(read('sw.js'), /signals-app-v52/);
 });

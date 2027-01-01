@@ -128,8 +128,38 @@ test('frontend: feedback screen in drawer, admin dashboard, privacy copy, SW v51
   assert.match(app, /\/api\/feedback/);
   assert.match(app, /\/api\/client-errors/);
   assert.match(read('frontend/index.html'), /analyticsBtn/);
-  assert.match(read('frontend/sw.js'), /signals-app-v51/);
+  assert.match(read('frontend/sw.js'), /signals-app-v52/);
   assert.match(read('backend/src/public-pages.js'), /daily-rotating hash/);
   assert.match(read('backend/src/schema.js'), /CREATE TABLE IF NOT EXISTS feedback/);
   assert.match(read('backend/src/schema.js'), /analytics_events/);
+});
+
+test('feedback notifies admin only (inbox), sender gets none, admin own feedback notifies', async () => {
+  await withServer(async ({ base, store, signup }) => {
+    const admin = await signup('admin@example.com');
+    const user = await signup('user@example.com');
+    const long = 'Chart is broken on my phone ' + 'x'.repeat(200);
+    let res = await post(base, '/api/feedback', user, { category: 'bug', message: long });
+    assert.equal(res.status, 201);
+    const users = await store.listUsers();
+    const adminId = users.find(u => u.email === 'admin@example.com').id;
+    const userId = users.find(u => u.email === 'user@example.com').id;
+    const adminNotes = await store.listNotifications(adminId);
+    assert.equal(adminNotes.length, 1);
+    assert.equal(adminNotes[0].kind, 'feedback');
+    assert.match(adminNotes[0].title, /New feedback — bug/);
+    assert.ok(adminNotes[0].body.length < 200 && adminNotes[0].body.includes('...'));
+    assert.ok(adminNotes[0].body.includes('user@example.com'));
+    assert.equal(adminNotes[0].link, '/#admin');
+    assert.equal((await store.listNotifications(userId)).length, 0);
+    // Admin's own feedback still notifies the admin (test path).
+    res = await post(base, '/api/feedback', admin, { category: 'idea', message: 'testing my own feedback' });
+    assert.equal(res.status, 201);
+    assert.equal((await store.listNotifications(adminId)).length, 2);
+    // Unread badge count reflects it via API.
+    res = await fetch(base + '/api/notifications/unread-count', { headers: { cookie: admin } });
+    assert.equal((await res.json()).unread, 2);
+    assert.match(read('frontend/sw.js'), /signals-app-v52/);
+    assert.match(read('frontend/redesign.js'), /#admin/);
+  });
 });

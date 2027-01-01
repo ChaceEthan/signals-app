@@ -371,6 +371,50 @@ function createApp({
     return { sent, pruned, configured: true };
   }
 
+
+  // New feedback -> notify ADMIN-email users only (inbox + push), so the
+  // owner sees it on his phone instead of discovering it in Admin later.
+  // Normal users (including the sender) get nothing; if the admin sends
+  // his own feedback he still gets the notification (proves it works).
+  // Deduped per feedback id; push tag unique per feedback.
+  async function notifyAdminsFeedback(record) {
+    try {
+      const admins = (await db.listUsers()).filter(u => isAdminUser(u, env));
+      if (!admins.length) return { admins: 0, inbox: 0, sent: 0 };
+      const preview = String(record.message || '').replace(/\s+/g, ' ').trim();
+      const body = preview.length > 140 ? preview.slice(0, 137) + '...' : preview;
+      const title = `New feedback — ${record.category}`;
+      let inbox = 0;
+      for (const admin of admins) {
+        const created = await db.addNotification({
+          userId: admin.id, kind: 'feedback', title,
+          body: `${body} (from ${record.email})`,
+          link: '/#admin', dedupeKey: `feedback:${record.id}`,
+        }).catch(() => null);
+        if (created) inbox++;
+      }
+      let sent = 0;
+      const vapid = pushConfig(env);
+      if (vapid.configured) {
+        const adminIds = new Set(admins.map(a => a.id));
+        const payload = JSON.stringify({
+          kind: 'feedback', id: record.id, title,
+          body: `${body} (from ${record.email})`, url: '/#admin',
+          tag: `forexwise-feedback-${record.id}`,
+        });
+        for (const sub of await db.listPushSubscriptions()) {
+          if (!adminIds.has(sub.userId)) continue;
+          try {
+            const result = await sendPushImpl(sub, payload, vapid);
+            if (result && result.dead) await db.removePushSubscription(null, sub.endpoint);
+            else if (result && result.status >= 200 && result.status < 300) sent++;
+          } catch (e) { console.error('feedback push failed:', e.message); }
+        }
+      }
+      return { admins: admins.length, inbox, sent };
+    } catch (e) { console.error('notifyAdminsFeedback failed:', e.message); return { admins: 0, inbox: 0, sent: 0 }; }
+  }
+
   async function enqueueTelegram(kind, signal, text) {
     const dedupeKey = `${kind}:${signal.id}`;
     const { created, entry } = await db.enqueueTelegram({
@@ -1964,6 +2008,7 @@ function createApp({
         const v = validateFeedback(body || {});
         if (v.error) return sendJson(res, 400, { error: v.error });
         const record = await db.addFeedback({ userId: user.id, email: user.email, category: v.category, message: v.message });
+        await notifyAdminsFeedback(record);
         return sendJson(res, 201, { ok: true, id: record.id, message: 'Thank you — your message was sent.' });
       }
       if (p === '/api/analytics/event' && req.method === 'POST') {
