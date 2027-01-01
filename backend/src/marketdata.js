@@ -20,7 +20,7 @@
 const binance = require('./binance');
 const { createTwelveDataProvider } = require('./twelvedata');
 const { providerFor, isMarketOpen, hoursSinceWeeklyOpen } = require('./instruments');
-const { marketState } = require('./market-hours');
+const { marketState, closedSinceAt } = require('./market-hours');
 const { MarketDataError, fetchWithTimeout } = require('./fetchutil');
 
 const HOUR_MS = 3600000;
@@ -97,12 +97,12 @@ function deriveCandles(candles, bucketMs, baseMs, { now = Date.now() } = {}) {
   return out;
 }
 const CHART_TIMEFRAMES = {
-  M5:{ms:5*60000,binance:'5m',td:'5min',slice:72},
-  M15:{ms:15*60000,binance:'15m',td:'5min',slice:72},
-  M30:{ms:30*60000,binance:'30m',td:'5min',slice:72},
-  H1:{ms:HOUR_MS,binance:'1h',td:'1h',slice:72},
-  H4:{ms:4*HOUR_MS,binance:'4h',td:'1h',slice:60},
-  D1:{ms:24*HOUR_MS,binance:'1d',td:'1day',slice:60},
+  M5:{ms:5*60000,binance:'5m',td:'5min',slice:240},
+  M15:{ms:15*60000,binance:'15m',td:'5min',slice:240},
+  M30:{ms:30*60000,binance:'30m',td:'5min',slice:240},
+  H1:{ms:HOUR_MS,binance:'1h',td:'1h',slice:240},
+  H4:{ms:4*HOUR_MS,binance:'4h',td:'1h',slice:240},
+  D1:{ms:24*HOUR_MS,binance:'1d',td:'1day',slice:240},
 };
 /**
  * Freshness of the last completed candle. Stale = the newest completed 1h
@@ -361,8 +361,8 @@ function createMarketData({
       let raw = legacyFetchCandles ? null : cache.get(key, now, spec.ms);
       if (!raw) {
         raw = legacyFetchCandles
-          ? await legacyFetchCandles(symbol, spec.binance, 100)
-          : await binance.fetchCandles(symbol, spec.binance, 100, fetchImpl, timeoutMs);
+          ? await legacyFetchCandles(symbol, spec.binance, 300)
+          : await binance.fetchCandles(symbol, spec.binance, 300, fetchImpl, timeoutMs);
         if (!legacyFetchCandles) cache.set(key, raw, now);
       }
       all = normalizeCandles(raw, { now, intervalMs: spec.ms });
@@ -379,7 +379,7 @@ function createMarketData({
     } else if (tf === 'D1') {
       provider = 'twelvedata';
       const raw = await twelvedata.fetchCandles(instrument, {
-        interval: '1day', intervalMs: 24*HOUR_MS, limit: 90, now,
+        interval: '1day', intervalMs: 24*HOUR_MS, limit: 240, now,
         reuseStaleCache: closed, cacheBucketMs: 24*HOUR_MS,
       });
       all = normalizeCandles(raw, { now, intervalMs: 24*HOUR_MS });
@@ -387,6 +387,21 @@ function createMarketData({
       const data = await getCandles(instrument, { now, limit: 300, allowClosed: true });
       provider = data.provider;
       all = tf === 'H4' ? data.higherCandles : data.candles;
+    }
+    // Closed forex/gold: trim any candle that closed at/after the
+    // closure started. Feeds keep printing indicative holiday ticks;
+    // showing them beside a "Market closed" label reads as live data
+    // (2027-01-01 screenshot: M15 candle closing 08:29 CAT on New
+    // Year's Day). Last shown candle = last real completed candle
+    // before the close. Crypto (24/7) is never trimmed.
+    let trimmedClosedCandles = 0;
+    if (closed && instrument.tradingHours !== '24_7') {
+      const since = closedSinceAt(now);
+      if (since !== null) {
+        const before = all.length;
+        all = all.filter(c => c.closeTime < since);
+        trimmedClosedCandles = before - all.length;
+      }
     }
     const candles = all.slice(-spec.slice);
     if (!candles.length) throw new MarketDataError(`${instrument.symbol}: no completed ${tf} candles returned`, 'no_data');
@@ -399,7 +414,7 @@ function createMarketData({
       symbol: instrument.symbol, timeframe: tf, provider, candles,
       lastPrice: last.close, changePct: pct(last.close, prev && prev.close),
       windowChangePct: pct(last.close, candles[0].open),
-      marketOpen, marketState: state,
+      marketOpen, marketState: state, trimmedClosedCandles,
       freshness: { stale, lastCloseTime: last.closeTime, ageMs,
         ageMinutes: Math.round(ageMs/60000),
         reason: !marketOpen ? `${state.label.charAt(0).toLowerCase()}${state.label.slice(1)} — last completed candles`

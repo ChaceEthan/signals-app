@@ -134,7 +134,15 @@
       <div class="pairChips" id="pairChips" aria-label="Choose pair"></div>
       <div class="chartHead"><strong id="chartPair">—</strong>
         <span id="chartPrice"></span><span id="chartChange"></span></div>
-      <canvas id="chartCanvas" height="220" aria-label="Candlestick chart"></canvas>
+      <div class="chartTools" role="group" aria-label="Chart controls">
+        <button type="button" class="chartToolBtn" id="chartZoomOut" aria-label="Zoom out">−</button>
+        <button type="button" class="chartToolBtn" id="chartZoomIn" aria-label="Zoom in">+</button>
+        <button type="button" class="chartToolBtn" id="chartReset" aria-label="Reset chart view">⟲</button>
+        <button type="button" class="chartToolBtn" id="chartExpand" aria-label="Expand chart full screen">⛶</button>
+      </div>
+      <p class="chartReadout" id="chartReadout" aria-live="polite"></p>
+      <canvas id="chartCanvas" height="220" aria-label="Candlestick chart. Drag to pan, pinch or use plus and minus to zoom, long-press for crosshair, double-tap to reset."></canvas>
+      <p class="muted chartHint">Drag to pan · Pinch / + − to zoom · Long-press for crosshair · Double-tap resets</p>
       <p class="muted chartMeta" id="chartMeta">Loading chart…</p>
     </div>
     <div class="sectionHead"><h3>Latest Signals</h3><button type="button" class="secondary" id="homeAllSignals">All ›</button></div>
@@ -186,15 +194,58 @@
     } catch { const el = $('homeLatest'); if (el) el.textContent = 'Signals unavailable right now.'; }
   }
   // ---- Home candlestick chart: real completed candles only ----
+  // MT5-style interaction: drag pan, pinch / + − / wheel zoom,
+  // long-press (or mouse hover) crosshair with OHLC readout,
+  // double-tap reset, ⛶ fullscreen. touch-action:none is scoped to
+  // the canvas only, so the page still scrolls everywhere else.
   let chartPair = prefs.chartPair || 'GBP/USD';
   let chartTf = ['M5','M15','M30','H1','H4','D1'].includes(prefs.chartTf) ? prefs.chartTf : 'H1';
   let chartData = null;
+  const CHART_MIN_VISIBLE = 8, CHART_DEFAULT_VISIBLE = 56;
+  let chartView = { visible: CHART_DEFAULT_VISIBLE, offset: 0, cross: null };
+  let chartGeom = null; // last drawn geometry, for gesture math
+  let chartRaf = 0;
+  function chartResetView() {
+    chartView = { visible: CHART_DEFAULT_VISIBLE, offset: 0, cross: null };
+    const ro = $('chartReadout'); if (ro) ro.textContent = '';
+  }
+  function clampChartView() {
+    const n = chartData && chartData.candles ? chartData.candles.length : 0;
+    chartView.visible = Math.max(CHART_MIN_VISIBLE, Math.min(Math.max(CHART_MIN_VISIBLE, n), Math.round(chartView.visible)));
+    chartView.offset = Math.max(0, Math.min(Math.max(0, n - CHART_MIN_VISIBLE), Math.round(chartView.offset)));
+    if (chartView.cross !== null) chartView.cross = Math.max(0, Math.min(n - 1, chartView.cross));
+  }
+  function scheduleDrawChart() {
+    if (chartRaf) return;
+    chartRaf = requestAnimationFrame(() => { chartRaf = 0; drawChart(); });
+  }
+  function fmtChartTime(t, withDay) {
+    return new Date(t).toLocaleString('en-GB', { timeZone: 'Africa/Kigali',
+      ...(withDay ? { day: '2-digit', month: 'short' } : {}),
+      hour: '2-digit', minute: '2-digit' });
+  }
+  function updateChartReadout() {
+    const ro = $('chartReadout'); if (!ro) return;
+    if (!chartData || chartView.cross === null || !chartData.candles[chartView.cross]) { ro.textContent = ''; return; }
+    const c = chartData.candles[chartView.cross];
+    const chg = c.open ? ((c.close - c.open) / c.open * 100) : 0;
+    const f = v => price(chartData.symbol, v);
+    ro.textContent = `${fmtChartTime(c.openTime, true)} CAT · O ${f(c.open)} H ${f(c.high)} L ${f(c.low)} C ${f(c.close)} (${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%)`;
+    ro.style.color = c.close >= c.open ? 'var(--green)' : 'var(--red, #f87171)';
+  }
   function drawChart() {
     const canvas = $('chartCanvas');
     if (!canvas || !chartData || !chartData.candles || !chartData.candles.length) return;
-    const candles = chartData.candles;
+    clampChartView();
+    const all = chartData.candles;
+    const end = all.length - chartView.offset;
+    const start = Math.max(0, end - chartView.visible);
+    const candles = all.slice(start, end);
+    if (!candles.length) return;
     const dpr = window.devicePixelRatio || 1;
-    const w = canvas.clientWidth || 320, h = 220;
+    const full = document.getElementById('homeChart')?.classList.contains('chartFullscreen');
+    const w = canvas.clientWidth || 320;
+    const h = full ? Math.max(260, canvas.clientHeight || 420) : 220;
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     const ctx = canvas.getContext('2d');
     ctx.scale(dpr, dpr);
@@ -208,12 +259,18 @@
       if (Number.isFinite(a.takeProfit1)) levels.push(['TP1', a.takeProfit1, '#10c98d']);
       if (Number.isFinite(a.takeProfit2)) levels.push(['TP2', a.takeProfit2, '#10c98d']);
     }
-    let min = Math.min(...candles.map(c => c.low), ...levels.map(l => l[1]));
-    let max = Math.max(...candles.map(c => c.high), ...levels.map(l => l[1]));
-    const pad = (max - min) * 0.08 || max * 0.001 || 1;
+    // Price scale from the VISIBLE candles (MT5 behaviour) so zooming
+    // actually magnifies; signal levels outside the range get an edge
+    // tag with an arrow instead of crushing the candles.
+    let min = Math.min(...candles.map(c => c.low));
+    let max = Math.max(...candles.map(c => c.high));
+    const pad = (max - min) * 0.09 || max * 0.001 || 1;
     min -= pad; max += pad;
-    const axisW = 64, plotW = Math.max(40, w - axisW - 6), plotH = h - 24;
+    const axisW = 66, plotW = Math.max(40, w - axisW - 6), plotH = h - 26;
     const y = v => 6 + (max - v) / (max - min) * plotH;
+    const step = plotW / candles.length;
+    const xAt = i => i * step + step / 2; // i relative to visible slice
+    chartGeom = { start, end, step, plotW, plotH, min, max, w, h };
     ctx.font = '11px system-ui, sans-serif';
     ctx.strokeStyle = 'rgba(71,85,105,.35)'; ctx.fillStyle = '#94a3b8'; ctx.lineWidth = 1;
     for (let i = 0; i <= 4; i++) {
@@ -221,10 +278,9 @@
       ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(plotW, yy); ctx.stroke();
       ctx.fillText(price(chartData.symbol, v), plotW + 5, yy + 4);
     }
-    const step = plotW / candles.length;
-    const bodyW = Math.max(2, Math.min(10, step * 0.62));
+    const bodyW = Math.max(1, Math.min(16, step * 0.62));
     candles.forEach((c, i) => {
-      const x = i * step + step / 2;
+      const x = xAt(i);
       const up = c.close >= c.open;
       ctx.strokeStyle = up ? '#10c98d' : '#f87171';
       ctx.fillStyle = up ? '#10c98d' : '#f87171';
@@ -233,19 +289,198 @@
       const height = Math.max(1, Math.abs(y(c.open) - y(c.close)));
       ctx.fillRect(x - bodyW / 2, top, bodyW, height);
     });
+    // Last-price tag on the axis (visible window's last candle when
+    // panned back, real last price at the right edge).
+    const lastC = candles[candles.length - 1];
+    if (lastC) {
+      const yy = Math.max(10, Math.min(plotH + 2, y(lastC.close)));
+      ctx.fillStyle = lastC.close >= lastC.open ? '#10c98d' : '#f87171';
+      ctx.fillRect(plotW + 2, yy - 8, axisW - 2, 16);
+      ctx.fillStyle = '#04120a'; ctx.font = 'bold 11px system-ui, sans-serif';
+      ctx.fillText(price(chartData.symbol, lastC.close), plotW + 5, yy + 4);
+      ctx.font = '11px system-ui, sans-serif';
+    }
     ctx.setLineDash([5, 4]);
     for (const [label, v, color] of levels) {
       ctx.strokeStyle = color; ctx.fillStyle = color;
-      ctx.beginPath(); ctx.moveTo(0, y(v)); ctx.lineTo(plotW, y(v)); ctx.stroke();
-      ctx.fillText(label, 4, y(v) - 4);
+      if (v >= min && v <= max) {
+        ctx.beginPath(); ctx.moveTo(0, y(v)); ctx.lineTo(plotW, y(v)); ctx.stroke();
+        ctx.fillText(label, 4, y(v) - 4);
+      } else {
+        const yy = v > max ? 14 : plotH;
+        ctx.fillText(`${label} ${v > max ? '▲' : '▼'} ${price(chartData.symbol, v)}`, 4, yy);
+      }
     }
     ctx.setLineDash([]);
+    // Crosshair on the selected candle.
+    if (chartView.cross !== null && chartView.cross >= start && chartView.cross < end) {
+      const c = all[chartView.cross];
+      const x = xAt(chartView.cross - start);
+      ctx.strokeStyle = 'rgba(226,232,240,.65)'; ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, plotH + 6); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, y(c.close)); ctx.lineTo(plotW, y(c.close)); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath(); ctx.arc(x, y(c.close), 3, 0, Math.PI * 2); ctx.fill();
+    }
+    // Time axis: up to 4 ticks across the visible window.
     ctx.fillStyle = '#94a3b8';
-    const fmtT = t => new Date(t).toLocaleString('en-GB', { timeZone: 'Africa/Kigali', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
-    ctx.fillText(fmtT(candles[0].openTime), 0, h - 6);
-    const lastLabel = fmtT(candles[candles.length - 1].openTime) + ' CAT';
-    ctx.fillText(lastLabel, Math.max(0, plotW - ctx.measureText(lastLabel).width), h - 6);
+    const ticks = Math.min(4, candles.length);
+    for (let i = 0; i < ticks; i++) {
+      const idx = ticks === 1 ? 0 : Math.round(i * (candles.length - 1) / (ticks - 1));
+      const label = fmtChartTime(candles[idx].openTime, true) + (i === ticks - 1 ? ' CAT' : '');
+      const tw = ctx.measureText(label).width;
+      const tx = Math.max(0, Math.min(plotW - tw, xAt(idx) - tw / 2));
+      ctx.fillText(label, tx, h - 6);
+    }
+    updateChartReadout();
   }
+  function chartIndexAt(clientX) {
+    const canvas = $('chartCanvas'); if (!canvas || !chartGeom) return null;
+    const rect = canvas.getBoundingClientRect();
+    const rel = Math.floor((clientX - rect.left) / chartGeom.step);
+    return Math.max(chartGeom.start, Math.min(chartGeom.end - 1, chartGeom.start + rel));
+  }
+  function zoomChart(factor, anchorIndex) {
+    if (!chartData) return;
+    const n = chartData.candles.length;
+    const oldVisible = chartView.visible;
+    const end = n - chartView.offset;
+    const anchor = anchorIndex !== null && anchorIndex !== undefined
+      ? anchorIndex : end - Math.floor(oldVisible / 2);
+    const frac = oldVisible ? (anchor - (end - oldVisible)) / oldVisible : 0.5;
+    chartView.visible = oldVisible * factor;
+    clampChartView();
+    const newStart = Math.round(anchor - frac * chartView.visible);
+    chartView.offset = n - (newStart + chartView.visible);
+    clampChartView();
+    scheduleDrawChart();
+  }
+  function bindChartGestures() {
+    const canvas = $('chartCanvas');
+    if (!canvas || canvas.dataset.gesturesBound) return;
+    canvas.dataset.gesturesBound = '1';
+    const pointers = new Map();
+    let mode = null; // 'pan' | 'pinch' | 'cross'
+    let startX = 0, startY = 0, startOffset = 0, startVisible = 0, startDist = 0, pinchAnchor = null;
+    let longPressTimer = null, lastTapAt = 0, moved = false;
+    const clearLong = () => { if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; } };
+    canvas.addEventListener('pointerdown', e => {
+      if (!chartData) return;
+      canvas.setPointerCapture?.(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      moved = false;
+      if (pointers.size === 2) {
+        clearLong(); mode = 'pinch';
+        const [p1, p2] = [...pointers.values()];
+        startDist = Math.hypot(p1.x - p2.x, p1.y - p2.y) || 1;
+        startVisible = chartView.visible;
+        pinchAnchor = chartIndexAt((p1.x + p2.x) / 2);
+      } else if (pointers.size === 1) {
+        mode = 'pan'; startX = e.clientX; startY = e.clientY; startOffset = chartView.offset;
+        clearLong();
+        longPressTimer = setTimeout(() => {
+          if (mode === 'pan' && !moved) {
+            mode = 'cross';
+            chartView.cross = chartIndexAt(startX);
+            if (navigator.vibrate) navigator.vibrate(10);
+            scheduleDrawChart();
+          }
+        }, 350);
+      }
+      e.preventDefault();
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!chartData) return;
+      if (e.pointerType === 'mouse' && pointers.size === 0) {
+        // Desktop hover crosshair, MT5-style.
+        chartView.cross = chartIndexAt(e.clientX);
+        scheduleDrawChart();
+        return;
+      }
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (mode === 'pinch' && pointers.size === 2) {
+        const [p1, p2] = [...pointers.values()];
+        const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y) || 1;
+        chartView.visible = startVisible * (startDist / dist);
+        clampChartView();
+        if (pinchAnchor !== null) {
+          const n = chartData.candles.length;
+          const rect = canvas.getBoundingClientRect();
+          const frac = chartGeom && chartGeom.plotW
+            ? Math.max(0, Math.min(1, ((p1.x + p2.x) / 2 - rect.left) / chartGeom.plotW)) : 0.5;
+          const newStart = Math.round(pinchAnchor - frac * chartView.visible);
+          chartView.offset = n - (newStart + chartView.visible);
+          clampChartView();
+        }
+        moved = true; scheduleDrawChart();
+      } else if (mode === 'cross') {
+        chartView.cross = chartIndexAt(e.clientX);
+        moved = true; scheduleDrawChart();
+      } else if (mode === 'pan') {
+        const dx = e.clientX - startX;
+        if (Math.abs(dx) > 6 || Math.abs(e.clientY - startY) > 6) { moved = true; clearLong(); }
+        if (moved && chartGeom && chartGeom.step > 0) {
+          // Drag right = older history (offset grows), drag left = newer.
+          chartView.offset = startOffset + Math.round(dx / chartGeom.step);
+          clampChartView(); scheduleDrawChart();
+        }
+      }
+      e.preventDefault();
+    });
+    const endPointer = e => {
+      clearLong();
+      const wasMode = mode;
+      pointers.delete(e.pointerId);
+      if (pointers.size === 0) {
+        mode = null;
+        if (wasMode === 'pan' && !moved && e.pointerType !== 'mouse') {
+          const now = Date.now();
+          if (now - lastTapAt < 320) { chartResetView(); scheduleDrawChart(); lastTapAt = 0; }
+          else {
+            lastTapAt = now;
+            chartView.cross = chartIndexAt(e.clientX);
+            scheduleDrawChart();
+          }
+        }
+      } else if (pointers.size === 1) {
+        mode = 'pan';
+        const [p] = [...pointers.values()];
+        startX = p.x; startY = p.y; startOffset = chartView.offset;
+      }
+    };
+    canvas.addEventListener('pointerup', endPointer);
+    canvas.addEventListener('pointercancel', endPointer);
+    canvas.addEventListener('dblclick', e => { e.preventDefault(); chartResetView(); scheduleDrawChart(); });
+    canvas.addEventListener('wheel', e => {
+      if (!chartData) return;
+      e.preventDefault();
+      zoomChart(e.deltaY > 0 ? 1.18 : 1 / 1.18, chartIndexAt(e.clientX));
+    }, { passive: false });
+    canvas.addEventListener('mouseleave', () => {
+      if (pointers.size === 0 && chartView.cross !== null) { chartView.cross = null; scheduleDrawChart(); }
+    });
+  }
+  function setChartFullscreen(on) {
+    const card = $('homeChart'); if (!card) return;
+    card.classList.toggle('chartFullscreen', on);
+    document.body.classList.toggle('chart-fullscreen-open', on);
+    const btn = $('chartExpand');
+    if (btn) { btn.textContent = on ? '✕' : '⛶'; btn.setAttribute('aria-label', on ? 'Close full screen chart' : 'Expand chart full screen'); }
+    if (on && card.requestFullscreen) card.requestFullscreen().catch(() => {});
+    if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    requestAnimationFrame(() => drawChart());
+  }
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement) {
+      const card = $('homeChart');
+      if (card && card.classList.contains('chartFullscreen')) setChartFullscreen(false);
+    }
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') setChartFullscreen(false);
+  });
   async function loadChart() {
     const meta = $('chartMeta');
     document.querySelectorAll('.tfBtn').forEach(b => b.classList.toggle('active', b.dataset.tf === chartTf));
@@ -267,6 +502,7 @@
         return;
       }
       chartData = d;
+      chartResetView();
       $('chartPair').textContent = d.symbol + ' · ' + d.timeframe;
       $('chartPrice').textContent = price(d.symbol, d.lastPrice);
       const ch = d.changePct;
@@ -276,17 +512,26 @@
       const when = new Date(last.closeTime).toLocaleString('en-GB', { timeZone: 'Africa/Kigali', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' CAT';
       const stale = !d.marketOpen
         ? ((d.marketState && d.marketState.label) || 'Market closed')
-          + ' — last completed candle ' + when + '.'
+          + ' — last real candle ' + when + ' (before the close; holiday ticks are not shown).'
           + (d.marketState && d.marketState.nextOpenAt ? ' Next open ' + kigali(d.marketState.nextOpenAt) + '.' : '')
         : d.freshness && d.freshness.stale ? 'Stale — last completed candle ' + when + '.' : 'Last completed candle ' + when + '.';
       const sig = d.activeSignal ? ` Active ${d.activeSignal.direction} levels shown.` : '';
       if (meta) meta.textContent = stale + sig + ' Completed candles only. Signals use H1/H4 — chart timeframe does not change them.';
+      bindChartGestures();
       drawChart();
     } catch {
       if (meta) meta.textContent = 'Chart unavailable right now — no data is invented.';
     }
   }
   document.addEventListener('click', e => {
+    if (e.target.closest('#chartZoomIn')) { zoomChart(1 / 1.4); return; }
+    if (e.target.closest('#chartZoomOut')) { zoomChart(1.4); return; }
+    if (e.target.closest('#chartReset')) { chartResetView(); scheduleDrawChart(); return; }
+    if (e.target.closest('#chartExpand')) {
+      const card = $('homeChart');
+      setChartFullscreen(!(card && card.classList.contains('chartFullscreen')));
+      return;
+    }
     const chip = e.target.closest('[data-pair]');
     if (chip) {
       if (!gated({ tab: 'markets' })) return;
@@ -301,13 +546,15 @@
   let chartResizeTimer = null;
   window.addEventListener('resize', () => {
     clearTimeout(chartResizeTimer);
-    chartResizeTimer = setTimeout(drawChart, 150);
+    chartResizeTimer = setTimeout(drawChart, 120);
   });
   document.addEventListener('signals:login', loadChart);
   document.addEventListener('signals:logout', () => {
     chartData = null;
+    setChartFullscreen(false);
     const chips = $('pairChips'); if (chips) chips.innerHTML = '';
     const meta = $('chartMeta'); if (meta) meta.textContent = '';
+    const ro = $('chartReadout'); if (ro) ro.textContent = '';
     const canvas = $('chartCanvas');
     if (canvas) { const ctx = canvas.getContext('2d'); ctx && ctx.clearRect(0, 0, canvas.width, canvas.height); }
   });

@@ -96,12 +96,12 @@ test('chart data: completed only, H4 derived, same-hour cache, weekend reuse', a
     fetchImpl: async () => { tdCalls += 1; return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ values }) }; },
   });
   const h1 = await market.getChartCandles(gbp, { now: NOW, timeframe: 'H1' });
-  assert.equal(h1.candles.length, 72);
+  assert.ok(h1.candles.length > 72 && h1.candles.length <= 240, 'history kept for pan/zoom');
   assert.ok(h1.candles.every(c => c.closeTime <= NOW), 'forming candle excluded');
   assert.equal(h1.lastPrice, h1.candles[h1.candles.length - 1].close);
   assert.equal(tdCalls, 1);
   const h4 = await market.getChartCandles(gbp, { now: NOW, timeframe: 'H4' });
-  assert.ok(h4.candles.length > 10 && h4.candles.length <= 60);
+  assert.ok(h4.candles.length > 10 && h4.candles.length <= 240);
   assert.equal(tdCalls, 1, 'H4 derived from cached H1 — no extra credit');
   await market.getChartCandles(gbp, { now: NOW + 10 * 60000, timeframe: 'H1' });
   assert.equal(tdCalls, 1, 'same-hour cache reused');
