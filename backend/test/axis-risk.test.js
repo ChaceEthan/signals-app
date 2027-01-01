@@ -43,5 +43,5 @@ test('frontend: axis drag, detail sizer, SW v36', () => {
   assert.match(js, /Drag price scale/);
   assert.match(js, /Your account size \(risk 1%\)/);
   assert.match(js, /small-account-guard/);
-  assert.match(read('frontend/sw.js'), /signals-app-v48/);
+  assert.match(read('frontend/sw.js'), /signals-app-v49/);
 });
