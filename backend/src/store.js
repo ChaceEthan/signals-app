@@ -54,6 +54,7 @@ function emptyData() {
     users: [], sessions: [], signals: [], signalEvents: [], scanRuns: [],
     telegramOutbox: [], instrumentOverrides: {}, latest: {}, backtestJobs: [],
     journalTrades: [], userPreferences: {},
+    pushSubscriptions: [], passwordResetTokens: [],
     backtestCheckpoints: {}, schedulerHeartbeats: [],
   };
 }
@@ -555,6 +556,69 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
       return clone(prefs);
     },
 
+    // Web Push subscriptions, per user+device (endpoint is the identity).
+    // Stored only for users who opted in on that device; pruned on
+    // unsubscribe, logout-device opt-out, or push-service 404/410.
+    async addPushSubscription(userId, subscription) {
+      assertReady();
+      const record = {
+        id: crypto.randomUUID(), userId,
+        endpoint: subscription.endpoint, keys: clone(subscription.keys),
+        createdAt: new Date().toISOString(),
+      };
+      const previous = data.pushSubscriptions;
+      data.pushSubscriptions = [
+        ...data.pushSubscriptions.filter(x => x.endpoint !== record.endpoint), record,
+      ];
+      await persist('onAddPushSubscription', () => { data.pushSubscriptions = previous; }, record);
+      return record;
+    },
+    async removePushSubscription(userId, endpoint) {
+      assertReady();
+      const previous = data.pushSubscriptions;
+      data.pushSubscriptions = data.pushSubscriptions
+        .filter(x => !(x.endpoint === endpoint && (userId === null || x.userId === userId)));
+      const removed = previous.length - data.pushSubscriptions.length;
+      if (removed) {
+        await persist('onRemovePushSubscription',
+          () => { data.pushSubscriptions = previous; }, endpoint);
+      }
+      return removed;
+    },
+    async listPushSubscriptions() {
+      assertReady();
+      return clone(data.pushSubscriptions);
+    },
+    async listUserPushSubscriptions(userId) {
+      assertReady();
+      return clone(data.pushSubscriptions.filter(x => x.userId === userId));
+    },
+
+    // Password-reset tokens: only the SHA-256 hash is stored, single-use,
+    // 1h expiry enforced by caller via expiresAt. A new request replaces
+    // the user's older tokens.
+    async addPasswordResetToken({ userId, tokenHash, expiresAt }) {
+      assertReady();
+      const record = { id: crypto.randomUUID(), userId, tokenHash, expiresAt, createdAt: Date.now(), usedAt: null };
+      const previous = data.passwordResetTokens;
+      data.passwordResetTokens = [
+        ...data.passwordResetTokens.filter(x => x.userId !== userId), record,
+      ];
+      await persist('onAddPasswordResetToken',
+        () => { data.passwordResetTokens = previous; }, record);
+      return record;
+    },
+    async consumePasswordResetToken(tokenHash, now = Date.now()) {
+      assertReady();
+      const record = data.passwordResetTokens.find(x => x.tokenHash === tokenHash);
+      if (!record || record.usedAt || record.expiresAt <= now) return null;
+      const previous = data.passwordResetTokens;
+      data.passwordResetTokens = data.passwordResetTokens.filter(x => x !== record);
+      await persist('onConsumePasswordResetToken',
+        () => { data.passwordResetTokens = previous; }, record.id);
+      return record;
+    },
+
     async getInstrumentOverrides() {
       assertReady();
       return { ...data.instrumentOverrides };
@@ -630,6 +694,8 @@ function createStore(file = process.env.DATA_FILE || path.join(__dirname, '..', 
     onSetInstrumentOverride: persistHook,
     onCreateBacktestJob: persistHook, onUpdateBacktestJob: persistHook,
     onCreateJournalTrade: persistHook, onUpdateJournalTrade: persistHook,
+    onAddPushSubscription: persistHook, onRemovePushSubscription: persistHook,
+    onAddPasswordResetToken: persistHook, onConsumePasswordResetToken: persistHook,
     onDeleteJournalTrade: persistHook, onSetUserPreferences: persistHook,
     onPersistCheckpoint: persistHook,
   };

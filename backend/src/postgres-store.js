@@ -209,7 +209,7 @@ function createPostgresStore({
         err.code = 'postgres_unavailable';
         throw err;
       }
-      const [users, sessions, signals, events, scanRuns, outbox, overrides, latest, backtestJobs, journal, prefs] = await Promise.all([
+      const [users, sessions, signals, events, scanRuns, outbox, overrides, latest, backtestJobs, journal, prefs, pushSubs, resetTokens] = await Promise.all([
         p.query('SELECT id, email, password_hash, created_at FROM users ORDER BY created_at'),
         p.query('SELECT token_hash, user_id, expires_at, created_at FROM sessions WHERE expires_at > now()'),
         p.query('SELECT * FROM signals ORDER BY created_at'),
@@ -221,6 +221,8 @@ function createPostgresStore({
         p.query('SELECT * FROM backtest_jobs ORDER BY created_at DESC LIMIT 50'),
         p.query('SELECT id, user_id, trade, created_at, updated_at FROM journal_trades ORDER BY created_at'),
         p.query('SELECT user_id, prefs FROM user_preferences'),
+        p.query('SELECT id, user_id, endpoint, keys, created_at FROM push_subscriptions ORDER BY created_at'),
+        p.query('SELECT id, user_id, token_hash, expires_at, created_at FROM password_reset_tokens WHERE expires_at > now()'),
       ]);
       return {
         users: users.rows.map(r => ({
@@ -247,6 +249,15 @@ function createPostgresStore({
         userPreferences: Object.fromEntries(prefs.rows.map(r => [
           r.user_id, typeof r.prefs === 'string' ? JSON.parse(r.prefs) : r.prefs,
         ])),
+        pushSubscriptions: pushSubs.rows.map(r => ({
+          id: r.id, userId: r.user_id, endpoint: r.endpoint,
+          keys: typeof r.keys === 'string' ? JSON.parse(r.keys) : r.keys,
+          createdAt: iso(r.created_at),
+        })),
+        passwordResetTokens: resetTokens.rows.map(r => ({
+          id: r.id, userId: r.user_id, tokenHash: r.token_hash,
+          expiresAt: ms(r.expires_at), createdAt: ms(r.created_at), usedAt: null,
+        })),
       };
     },
     async close() { if (pool && pool.end) await pool.end(); pool = null; },
@@ -510,6 +521,30 @@ function createPostgresStore({
         `INSERT INTO user_preferences (user_id, prefs, updated_at) VALUES ($1,$2,now())
          ON CONFLICT (user_id) DO UPDATE SET prefs = EXCLUDED.prefs, updated_at = now()`,
         [userId, JSON.stringify(prefs || {})]);
+    },
+
+    async onAddPushSubscription(record) {
+      const p = await loadPool();
+      // A new request for the same endpoint replaces the old owner/keys.
+      await p.query('DELETE FROM push_subscriptions WHERE endpoint = $1', [record.endpoint]);
+      await p.query(
+        'INSERT INTO push_subscriptions (id, user_id, endpoint, keys, created_at) VALUES ($1,$2,$3,$4,$5)',
+        [record.id, record.userId, record.endpoint, JSON.stringify(record.keys), record.createdAt]);
+    },
+    async onRemovePushSubscription(endpoint) {
+      const p = await loadPool();
+      await p.query('DELETE FROM push_subscriptions WHERE endpoint = $1', [endpoint]);
+    },
+    async onAddPasswordResetToken(record) {
+      const p = await loadPool();
+      await p.query('DELETE FROM password_reset_tokens WHERE user_id = $1', [record.userId]);
+      await p.query(
+        'INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at) VALUES ($1,$2,$3,$4)',
+        [record.id, record.userId, record.tokenHash, new Date(record.expiresAt).toISOString()]);
+    },
+    async onConsumePasswordResetToken(id) {
+      const p = await loadPool();
+      await p.query('DELETE FROM password_reset_tokens WHERE id = $1', [id]);
     },
     async onSetInstrumentOverride(symbol, enabled) {
       const p = await loadPool();
