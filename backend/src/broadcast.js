@@ -64,4 +64,8 @@ function broadcastPayload({ title, message, link }, id) {
   };
 }
 
-module.exports = { validateBroadcast, looksLikeSignal, broadcastPayload, TITLE_MAX, MESSAGE_MAX, LINK_MAX };
+function escapeHtml(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function formatTelegramAnnouncement({title,message}){
+  return ['📈 <b>ForexWise Signals</b>','━━━━━━━━━━━━━━',`📣 <b>${escapeHtml(title)}</b>`,'',escapeHtml(message),'','📊 Market analysis · educational','⚠️ Risk disclosure: Trading involves risk. Past performance does not guarantee future results. Always manage your risk.'].join('\n');
+}
+module.exports = { validateBroadcast, looksLikeSignal, broadcastPayload, formatTelegramAnnouncement, escapeHtml, TITLE_MAX, MESSAGE_MAX, LINK_MAX };

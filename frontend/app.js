@@ -417,7 +417,7 @@ if (broadcastCountBtn) broadcastCountBtn.onclick = async () => {
       }).format(d) + ' CAT';
     };
     if (hist) hist.textContent = (data.history || []).length
-      ? 'Recent: ' + data.history.map(h => `${catTime(h.at)} “${h.title}” sent ${h.sent}/${h.devices}`).join(' · ')
+      ? 'Recent: ' + data.history.map(h => `${catTime(h.at)} “${h.title}” sent ${h.sent}/${h.devices}${h.telegramRequested ? ' · Telegram ' + (h.telegramStatus || '?') : ''}`).join(' · ')
       : 'No broadcasts sent yet.';
   } catch (e) { broadcastShow(broadcastPlainError(e), 'error'); }
   finally { broadcastBusy(false); }
@@ -434,7 +434,7 @@ if (broadcastSendBtn) broadcastSendBtn.onclick = async () => {
   broadcastShow('Sending broadcast…');
   const send = ack => adminApi('/api/admin/broadcast', {
     method: 'POST',
-    body: JSON.stringify({ title, message, link, confirm: true, acknowledgeSignalLike: ack }),
+    body: JSON.stringify({ title, message, link, confirm: true, acknowledgeSignalLike: ack, telegram: !$('broadcastTelegram') || $('broadcastTelegram').checked }),
   });
   try {
     let data;
@@ -446,11 +446,13 @@ if (broadcastSendBtn) broadcastSendBtn.onclick = async () => {
       broadcastShow('❌ Not sent — this looks like a trading signal. Broadcasts are announcements only; reword it and tap Send again.', 'error');
       return;
     }
-    if (!data.devices) broadcastShow('⚠️ Sent to 0 devices — nobody has turned Push ON yet. Settings → Push ON first.', 'error');
+    const tg = data.telegram && data.telegram.requested
+      ? (data.telegram.status === 'sent' ? ' Telegram: sent ✅.' : ` Telegram: ${data.telegram.status} ⚠️.`) : ' Telegram: not requested.';
+    if (!data.devices) broadcastShow(`⚠️ In-app inbox: ${data.inboxCreated || 0} user(s). Push: 0 devices (nobody has Push ON).${tg}`, 'ok');
     else {
       // Honest wording: 2xx from the push service means accepted for
       // delivery, not proof the phone displayed it.
-      broadcastShow(`✅ Accepted by the push service for ${data.sent} of ${data.devices} device(s) (${data.failed} failed, ${data.pruned} dead removed). Check the notification shade — delivery can take a moment.`, data.failed && !data.sent ? 'error' : 'ok');
+      broadcastShow(`✅ Accepted by the push service for ${data.sent} of ${data.devices} device(s) (${data.failed} failed, ${data.pruned} dead removed). In-app inbox: ${data.inboxCreated || 0}.${tg}`, data.failed && !data.sent ? 'error' : 'ok');
       // Admin copy: show the announcement on THIS phone right away as
       // feedback, with the broadcast's own tag so the real push (which
       // also goes to the admin) dedupes in the service worker instead

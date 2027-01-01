@@ -20,7 +20,7 @@ const { buildInsights } = require('./insights');
 const { adsConfig, adsTxt, contentSecurityPolicy } = require('./adsense');
 const { pushConfig, sendPush, validateSubscription, formatPushNotification, pushCategory } = require('./push');
 const { emailConfig, sendEmail, resetEmail } = require('./email');
-const { validateBroadcast, broadcastPayload } = require('./broadcast');
+const { validateBroadcast, broadcastPayload, formatTelegramAnnouncement } = require('./broadcast');
 const { iconForRoute } = require('./png-icon');
 const { publicPage, robotsTxt, sitemapXml } = require('./public-pages');
 const { lifecycleOf } = require('./lifecycle');
@@ -1809,6 +1809,22 @@ function createApp({
         const senderDevices = sender ? subs.filter(x => x.userId === sender.id).length : 0;
         const payloadObj = broadcastPayload(v);
         const payload = JSON.stringify(payloadObj);
+        // Also to Telegram channel by default (checkbox; uncheck =
+        // app-only). Same announcement guard above applies. Through
+        // the deduped outbox so delivery is auditable/retryable.
+        const telegramRequested = body.telegram !== false;
+        let telegram = { requested: telegramRequested, status: telegramRequested ? 'pending' : 'not_requested' };
+        if (telegramRequested) {
+          try {
+            const { entry } = await db.enqueueTelegram({
+              dedupeKey: `broadcast:${payloadObj.id}`, kind: 'announcement', signalId: null,
+              text: formatTelegramAnnouncement(v), now,
+            });
+            await flushTelegramOutbox(now);
+            const rec = (db.data.telegramOutbox || []).find(o => o.id === entry.id) || entry;
+            telegram = { requested: true, status: rec.status, outboxId: rec.id, error: rec.status === 'sent' ? null : (rec.lastError || null) };
+          } catch (e) { telegram = { requested: true, status: 'failed', error: e.message }; }
+        }
         let sent = 0; let failed = 0; let pruned = 0;
         for (const sub of subs) {
           try {
@@ -1821,6 +1837,7 @@ function createApp({
         const log = await db.addBroadcastLog({
           title: v.title, message: v.message, link: v.link,
           signalLike: v.signalLike, devices: subs.length, sent, failed, pruned,
+          telegramRequested, telegramStatus: telegram.status,
         });
         // Inbox entry for EVERY registered user incl. the admin sender,
         // even with push off — dedupe key matches the backfill below.
@@ -1839,7 +1856,7 @@ function createApp({
         return sendJson(res, 200, {
           ok: true, devices: subs.length, sent, failed, pruned, log,
           broadcastId: payloadObj.id, tag: payloadObj.tag,
-          senderDevices, senderIncluded: senderDevices > 0, inboxCreated, pushConfigured: cfg.configured,
+          senderDevices, senderIncluded: senderDevices > 0, inboxCreated, pushConfigured: cfg.configured, telegram,
         });
       }
       // Phase 4 backtest on the server (key stays in host env).

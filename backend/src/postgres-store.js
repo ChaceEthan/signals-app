@@ -260,6 +260,7 @@ function createPostgresStore({
           id: r.id, at: iso(r.created_at), title: r.title, message: r.message,
           link: r.link, signalLike: Boolean(r.signal_like), devices: r.devices,
           sent: r.sent, failed: r.failed, pruned: r.pruned,
+          telegramRequested: Boolean(r.telegram_requested), telegramStatus: r.telegram_status || null,
         })).reverse(),
         notifications: notifRows.rows.map(r => ({
           id: r.id, userId: r.user_id, kind: r.kind, title: r.title,
@@ -557,11 +558,12 @@ function createPostgresStore({
     async onAddBroadcastLog(record) {
       const p = await loadPool();
       await p.query(
-        `INSERT INTO broadcast_log (id, title, message, link, signal_like, devices, sent, failed, pruned, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        `INSERT INTO broadcast_log (id, title, message, link, signal_like, devices, sent, failed, pruned, telegram_requested, telegram_status, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
         [record.id, record.title, record.message, record.link || '/',
          Boolean(record.signalLike), record.devices || 0, record.sent || 0,
-         record.failed || 0, record.pruned || 0, record.at]);
+         record.failed || 0, record.pruned || 0, Boolean(record.telegramRequested),
+         record.telegramStatus || null, record.at]);
     },
     async onAddNotification(record) {
       const p = await loadPool();
