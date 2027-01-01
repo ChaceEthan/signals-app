@@ -1150,6 +1150,15 @@
     <button type="button" class="secondary" id="notifMarkAll">Mark all read</button></div>
     <div id="notifList"><p class="muted">Loading…</p></div>`;
   document.body.appendChild(notifSection);
+  // Detail: one message on its own full screen, scrollable if long.
+  const notifDetail = document.createElement('section');
+  notifDetail.className = 'card notifDetail'; notifDetail.id = 'notificationDetailSection';
+  notifDetail.innerHTML = `<h2 id="notifDetailTitle"></h2>
+    <p class="muted" id="notifDetailTime"></p>
+    <div class="notifDetailBody" id="notifDetailBody"></div>
+    <button type="button" id="notifDetailOpen" class="hidden">Open</button>`;
+  document.body.appendChild(notifDetail);
+  let notifCache = [];
   const setBellBadge = n => {
     const badge = $('bellBadge'); if (!badge) return;
     badge.textContent = n > 99 ? '99+' : String(n);
@@ -1162,11 +1171,12 @@
       const res = await fetch('/api/notifications');
       if (!res.ok) { setBellBadge(0); if (list) list.innerHTML = '<p class="muted">Log in to see notifications.</p>'; return; }
       const data = await res.json();
+      notifCache = data.notifications || [];
       setBellBadge(data.unread || 0);
       if (!list) return;
       list.innerHTML = data.notifications.length ? data.notifications.map(n =>
         `<button type="button" class="notifItem${n.readAt ? '' : ' unread'}" data-notif-id="${esc(n.id)}" data-notif-link="${esc(n.link || '/')}">
-          <strong>${esc(n.title)}</strong><span>${esc(n.body)}</span>
+          <strong class="notifPreviewTitle">${esc(n.title)}</strong><span class="notifPreviewBody">${esc(n.body)}</span>
           <small class="muted">${kigali(n.createdAt)}${n.readAt ? '' : ' · New'}</small></button>`).join('')
         : '<p class="muted">No notifications yet. Announcements and signal updates will appear here.</p>';
     } catch { if (list) list.innerHTML = '<p class="muted">Could not load notifications. Check connection and reopen.</p>'; }
@@ -1183,11 +1193,22 @@
       loadNotifications(); return;
     }
     const item = e.target.closest('[data-notif-id]'); if (!item) return;
+    const n = notifCache.find(x => String(x.id) === item.dataset.notifId);
+    if (n) {
+      $('notifDetailTitle').textContent = n.title || 'Notification';
+      $('notifDetailTime').textContent = kigali(n.createdAt);
+      $('notifDetailBody').textContent = n.body || '';
+      const openBtn = $('notifDetailOpen');
+      const link = n.link || '/';
+      openBtn.classList.toggle('hidden', !link || link === '/');
+      openBtn.onclick = () => { location.href = link; };
+      if (window.SignalsScreens) window.SignalsScreens.open('notificationDetail');
+    }
     await fetch(`/api/notifications/${encodeURIComponent(item.dataset.notifId)}/read`, { method: 'POST' }).catch(() => null);
-    const link = item.dataset.notifLink || '/';
-    if (link && link !== '/') { location.href = link; return; }
-    if (window.SignalsScreens) window.SignalsScreens.closeAll();
-    const btn = document.querySelector('.tabBtn[data-tab="markets"]'); if (btn) btn.click();
+    if (n) n.readAt = n.readAt || new Date().toISOString();
+    item.classList.remove('unread');
+    const meta = item.querySelector('small');
+    if (meta) meta.textContent = meta.textContent.replace(/ · New$/, '');
     refreshBellBadge();
   });
   window.FWNotifications = { load: loadNotifications, refreshBadge: refreshBellBadge };
@@ -1246,6 +1267,7 @@
     admin: { title: 'Admin (owner only)', tab: 'more', nodes: [$('adminSection')] },
     settings: { title: 'Settings', tab: 'more', nodes: [$('settingsSection')] },
     notifications: { title: 'Notifications', tab: 'markets', nodes: [$('notificationsSection')] },
+    notificationDetail: { title: 'Notification', tab: 'markets', nodes: [$('notificationDetailSection')] },
     about: { title: 'About / Manual / Support', tab: 'more', nodes: [$('aboutSection')] },
     privacy: { title: 'Privacy & Policies', tab: 'more', nodes: [$('privacySection')] },
     // Home extras
