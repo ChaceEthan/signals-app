@@ -106,7 +106,29 @@ document.addEventListener('click', e => {
 // Logged out: only the landing (Register/Login + paper warning). No
 // protected API is called and no signal/tool/news content is rendered
 // until a session exists. Logout clears rendered data and caches.
+// ---- Boot splash --------------------------------------------------
+// Until the first /api/me answer, body.boot-checking shows only the
+// splash: no Login/Register flash for a logged-in user refreshing, and
+// no protected data before the session is confirmed. A network failure
+// during boot shows a retry splash instead of the Login wall.
+let bootResolved = false;
+function endBoot() {
+  bootResolved = true;
+  document.body.classList.remove('boot-checking');
+}
+function showBootRetry() {
+  const msg = $('bootMsg'), btn = $('bootRetry');
+  if (msg) msg.textContent = 'Connection problem — the server may be waking up. Your login is not lost.';
+  if (btn) btn.classList.remove('hidden');
+}
+const bootRetryBtn = $('bootRetry');
+if (bootRetryBtn) bootRetryBtn.addEventListener('click', () => {
+  bootRetryBtn.classList.add('hidden');
+  const msg = $('bootMsg'); if (msg) msg.textContent = 'Loading…';
+  refreshAuth().catch(() => showBootRetry());
+});
 function showAuthWall() {
+  endBoot();
   document.body.classList.add('auth-locked');
   document.body.classList.remove('authed');
   const login = $('loginSection');
@@ -674,13 +696,22 @@ async function loadSignals() {
 }
 
 async function refreshAuth() {
-  const { user } = await api('/api/me');
+  let user;
+  try {
+    ({ user } = await api('/api/me'));
+  } catch (e) {
+    // Boot network failure is not a logout: keep the splash + retry,
+    // never flash Login at a user whose session may still be valid.
+    if (!bootResolved) { showBootRetry(); return null; }
+    throw e;
+  }
   currentUser = user || null;
   document.body.classList.toggle('is-admin', Boolean(user && user.isAdmin));
   if (user) {
     markHasAccount();
     document.body.classList.remove('auth-locked');
     document.body.classList.add('authed');
+    endBoot();
     $('authArea').innerHTML = `<div class="profileWrap"><button type="button" id="profileBtn" class="secondary roundIcon avatarBtn" aria-haspopup="true" aria-expanded="false" aria-label="Profile" title="Profile">${window.FWIcon('profile')}</button>
       <div id="profileMenu" class="profileMenu hidden" role="menu"><div class="muted">${esc(user.email)}</div>
       <button type="button" id="profileSettingsBtn" class="secondary">Settings</button>
@@ -821,7 +852,7 @@ async function loadCalendar() {
   if (slot && login) slot.appendChild(login);
   showAuthScreen(authScreen);
 })();
-refreshAuth().catch(() => showAuthWall());
+refreshAuth().catch(() => { if (!bootResolved) showBootRetry(); else showAuthWall(); });
 
 // Admin Phase 4 backtest: token lives only in this input + request header.
 // Never localStorage, never logged. Polling keeps Render free awake.
