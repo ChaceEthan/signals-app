@@ -89,7 +89,7 @@ test('portfolio risk: USD concentration + crypto grouping warnings', () => {
 async function withServer(fn) {
   const app = createApp({
     store: createStore(':memory:'),
-    env: { ...process.env, ADMIN_TOKEN: 'test-admin-token' },
+    env: { ...process.env, ADMIN_TOKEN: 'test-admin-token', ADMIN_EMAILS: 'a@b.rw' },
     sendTelegramImpl: async () => ({ sent: false }),
   });
   await new Promise(r => app.server.listen(0, r));
@@ -157,9 +157,9 @@ test('journal API: auth required, user scoping (no cross-user leak), CRUD, CSV',
     const prefs = await (await fetch(base + '/api/tools/preferences', { headers: { cookie: cookieA } })).json();
     assert.deepEqual(prefs.preferences.calendarCurrencies, ['USD']);
     const pub = await fetch(base + '/api/admin/publishing');
-    assert.equal(pub.status, 401);
+    assert.equal(pub.status, 403);
     const pubOk = await (await fetch(base + '/api/admin/publishing',
-      { headers: { 'x-admin-token': 'test-admin-token' } })).json();
+      { headers: { 'x-admin-token': 'test-admin-token', cookie: cookieA } })).json();
     assert.ok(pubOk.telegramInstruments.every(s => /BTC|ETH|SOL/.test(s)));
   });
 });

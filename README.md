@@ -640,3 +640,8 @@ correlations, money-weighted exposure, broker CSV formats (MT4/MT5
 auto-import), multi-currency P&L conversion in journal totals, admin UI
 toggles for publishing/research-only (display only), payments/subscription
 (Phase 7 validation first: 20 user interviews before charging anything).
+
+
+## Admin privacy
+
+Set `ADMIN_EMAILS` in Render to the owner account email (comma-separated for more than one). Normal users never see Admin/Research UI. Admin APIs require both an admin-email session and the admin token. If `ADMIN_EMAILS` is unset, admin access fails closed for everyone. Secret values stay in Render only.

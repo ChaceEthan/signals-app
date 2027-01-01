@@ -364,7 +364,7 @@ test('weekend scan: forex fetches skipped when market closed, crypto still scans
 
 test('status + instruments endpoints: providers reported, secret never shown', async () => {
   const { fetchImpl } = fakeFetch();
-  const app = scanApp({ env: { TWELVEDATA_API_KEY: 'super-secret-test-value' }, fetchImpl });
+  const app = scanApp({ env: { TWELVEDATA_API_KEY: 'super-secret-test-value', ADMIN_EMAILS: 'a@b.rw' }, fetchImpl });
   await new Promise(r => app.server.listen(0, r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   try {

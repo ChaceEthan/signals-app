@@ -79,7 +79,7 @@ test('stats split crypto-telegram/gold-app/majors-research + paper clock', () =>
   assert.equal(split.majorsResearch.resolved, 2); assert.equal(split.majorsResearch.totalR, -0.5);
   assert.equal(split.goldCrypto.resolved, 2);
 
-  const pt = paperTradingStatus(signals, { now: Date.parse('2027-01-27T12:00:00Z'), env: {} });
+  const pt = paperTradingStatus(signals, { now: Date.parse('2027-01-27T12:00:00Z'), env: { ADMIN_EMAILS: 'a@b.rw' } });
   assert.equal(pt.startDate, '2026-12-28');
   assert.equal(pt.daysElapsed, 30);
   assert.deepEqual(pt.reviewWindow, { from: '2027-02-26', to: '2027-03-28' });
@@ -108,7 +108,7 @@ test('status/stats expose paper focus honestly', async () => {
     { id: 'x1', symbol: 'XAU/USD', assetClass: 'metals', status: 'closed', resultR: 2 },
     { id: 'e1', symbol: 'EUR/USD', assetClass: 'forex', status: 'closed', resultR: -1 },
   );
-  const app = createApp({ store, env: {}, nowFn: () => T0 });
+  const app = createApp({ store, env: { ADMIN_EMAILS: 'a@b.rw' }, nowFn: () => T0 });
   await new Promise(r => app.server.listen(0, r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   try {

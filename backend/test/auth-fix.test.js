@@ -6,6 +6,7 @@ const { createStore } = require('../src/store');
 
 async function withServer(fn) {
   process.env.ADMIN_TOKEN = 'test-admin-token';
+  process.env.ADMIN_EMAILS='owner@b.rw';
   const app = createApp({
     store: createStore(':memory:'),
     fetchCandlesImpl: async () => [],
@@ -62,15 +63,15 @@ test('admin reset-password recovers a forgotten password and kills old sessions'
     const oldCookie = signup.cookie.split(';')[0];
 
     const noToken = await post(base, '/api/admin/reset-password', { email: 'owner@b.rw', newPassword: 'new-password-2' });
-    assert.equal(noToken.status, 401);
+    assert.equal(noToken.status, 403);
 
     const missing = await post(base, '/api/admin/reset-password',
-      { email: 'ghost@b.rw', newPassword: 'new-password-2' }, { 'x-admin-token': 'test-admin-token' });
+      { email: 'ghost@b.rw', newPassword: 'new-password-2' }, { 'x-admin-token': 'test-admin-token', cookie: oldCookie });
     assert.equal(missing.status, 404);
     assert.equal(missing.body.code, 'no_account');
 
     const reset = await post(base, '/api/admin/reset-password',
-      { email: 'owner@b.rw', newPassword: 'new-password-2' }, { 'x-admin-token': 'test-admin-token' });
+      { email: 'owner@b.rw', newPassword: 'new-password-2' }, { 'x-admin-token': 'test-admin-token', cookie: oldCookie });
     assert.equal(reset.status, 200);
 
     const meOld = await (await fetch(base + '/api/me', { headers: { cookie: oldCookie } })).json();

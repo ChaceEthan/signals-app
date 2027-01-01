@@ -23,6 +23,8 @@ services:
         value: "4"
       - key: TWELVEDATA_API_KEY
         sync: false # set in Render dashboard only, never in GitHub/chat; without it forex/metals stay disabled
+      - key: ADMIN_EMAILS
+        sync: false # owner email(s), comma-separated; unset = admin UI/API fail closed
       - key: ADMIN_TOKEN
         sync: false # set in Render dashboard only, never in GitHub
       - key: TELEGRAM_BOT_TOKEN

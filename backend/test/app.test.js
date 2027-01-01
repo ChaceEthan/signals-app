@@ -19,7 +19,9 @@ function candles(drift, start = 100) {
 
 async function withServer(fn, priceImpl = async () => 100) {
   process.env.ADMIN_TOKEN = 'test-admin-token';
+  process.env.ADMIN_EMAILS='a@b.rw';
   const telegramSent = [];
+  process.env.ADMIN_EMAILS='a@b.rw';
   const app = createApp({
     store: createStore(':memory:'),
     fetchCandlesImpl: async (symbol, interval) => candles(interval === '4h' ? 1.2 : 0.35),
@@ -50,14 +52,14 @@ test('auth wall: every data API requires login; scan needs admin token', async (
     assert.equal(status.symbols, undefined);
     assert.equal(status.paperTrading, undefined);
     assert.equal((await fetch(base + '/api/signals')).status, 401);
-    assert.equal((await fetch(base + '/api/scan', { method: 'POST' })).status, 401);
+    assert.equal((await fetch(base + '/api/scan', { method: 'POST' })).status, 403);
 
     const signup = await fetch(base + '/api/auth/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'a@b.rw', password: 'password123' }) });
     assert.equal(signup.status, 201);
     const cookie = signup.headers.get('set-cookie');
     assert.match(cookie, /HttpOnly/);
 
-    const scan = await fetch(base + '/api/scan', { method: 'POST', headers: { 'x-admin-token': 'test-admin-token' } });
+    const scan = await fetch(base + '/api/scan', { method: 'POST', headers: { 'x-admin-token': 'test-admin-token', cookie } });
     assert.equal(scan.status, 200);
     const scanBody = await scan.json();
     assert.equal(scanBody.results.length, 3);
@@ -76,7 +78,7 @@ test('auth wall: every data API requires login; scan needs admin token', async (
     assert.equal(body.active.length, 3);
 
     // Second scan must dedupe (active signal per symbol+direction), not spam.
-    const scan2 = await (await fetch(base + '/api/scan', { method: 'POST', headers: { 'x-admin-token': 'test-admin-token' } })).json();
+    const scan2 = await (await fetch(base + '/api/scan', { method: 'POST', headers: { 'x-admin-token': 'test-admin-token', cookie } })).json();
     assert.ok(scan2.results.every(r => r.signalCreated === false));
 
     const badLogin = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'a@b.rw', password: 'wrong-password' }) });
@@ -87,7 +89,8 @@ test('auth wall: every data API requires login; scan needs admin token', async (
 test('trailing stop closes a trade and records resultR (win or loss)', async () => {
   let price = 100;
   await withServer(async (base, app) => {
-    await fetch(base + '/api/scan', { method: 'POST', headers: { 'x-admin-token': 'test-admin-token' } });
+    const _su=await fetch(base+'/api/auth/signup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'a@b.rw',password:'password123'})}); const cookie=_su.headers.get('set-cookie');
+    await fetch(base + '/api/scan', { method: 'POST', headers: { 'x-admin-token': 'test-admin-token', cookie } });
     assert.equal(app.store.data.signals.filter(s => s.status === 'active').length, 3);
     price = 1; // crash through every trailing stop
     const resolved = await app.resolveActive();

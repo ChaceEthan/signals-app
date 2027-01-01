@@ -29,14 +29,14 @@ async function withApp(fn, { env = {}, fetchImpl = null } = {}) {
   const store = createStore(':memory:');
   const app = createApp({
     store,
-    env: { ADMIN_TOKEN: 'test-admin-token', BACKTEST_PACE_MS: '0', ...env },
+    env: { ADMIN_TOKEN: 'test-admin-token', ADMIN_EMAILS: 'admin@example.com', BACKTEST_PACE_MS: '0', ...env },
     backtestFetchImpl: fetchImpl || (async () => ({ candles: trendCandles(), creditsUsed: 4 })),
     sendTelegramImpl: async () => ({ sent: false }),
   });
   await app.init();
   await new Promise(r => app.server.listen(0, r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  try { await fn(base, app, store); } finally { app.server.close(); }
+  try { const _su=await fetch(base+'/api/auth/signup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'admin@example.com',password:'password123'})}); admin.cookie=_su.headers.get('set-cookie'); await fn(base, app, store); } finally { app.server.close(); }
 }
 const admin = { 'content-type': 'application/json', 'x-admin-token': 'test-admin-token' };
 
@@ -73,15 +73,15 @@ test('params bounded: years 1-5, wave-1 instruments only', () => {
 test('auth required: no token / wrong token = 401, token never echoed', async () => {
   await withApp(async (base) => {
     const noToken = await fetch(`${base}/api/admin/backtest-phase4`, { method: 'POST', body: '{}' });
-    assert.equal(noToken.status, 401);
+    assert.equal(noToken.status, 403);
     const wrong = await fetch(`${base}/api/admin/backtest-phase4`, {
       method: 'POST', headers: { 'x-admin-token': 'wrong' }, body: '{}',
     });
-    assert.equal(wrong.status, 401);
+    assert.equal(wrong.status, 403);
     const wrongGet = await fetch(`${base}/api/admin/backtest-phase4/some-id`, {
       headers: { 'x-admin-token': 'wrong' },
     });
-    assert.equal(wrongGet.status, 401);
+    assert.equal(wrongGet.status, 403);
     assert.ok(!(await wrong.text()).includes('test-admin-token'));
   });
 });
@@ -184,7 +184,7 @@ test('startup marks a still-running job interrupted, partials intact', async () 
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), finishedAt: null,
   });
   const app = createApp({
-    store, env: { ADMIN_TOKEN: 'test-admin-token' },
+    store, env: { ADMIN_TOKEN: 'test-admin-token', ADMIN_EMAILS: 'admin@example.com' },
     backtestFetchImpl: async () => ({ candles: trendCandles(), creditsUsed: 4 }),
     sendTelegramImpl: async () => ({ sent: false }),
   });

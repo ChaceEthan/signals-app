@@ -104,6 +104,8 @@ function publicSignal(signal) {
   return { ...presentSignal(signal), lifecycle: lifecycleOf(signal) };
 }
 
+function adminEmails(env={}){return String(env.ADMIN_EMAILS||process.env.ADMIN_EMAILS||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);}
+function isAdminUser(user,env={}){return Boolean(user&&user.email&&adminEmails(env).includes(String(user.email).toLowerCase()));}
 function createApp({
   store = null,
   fetchCandlesImpl = null, fetchPriceImpl = null, // legacy test injection
@@ -1226,7 +1228,7 @@ function createApp({
         const providers = market.providerStatus();
         const enabled = enabledInstruments();
         const storage = db.status();
-        return sendJson(res, 200, {
+        const statusPayload = {
           ok: true,
           symbols: enabled.map(displaySymbol),
           instruments: enabled.map(i => i.symbol),
@@ -1237,7 +1239,7 @@ function createApp({
           twelvedataConfigured: providers.twelvedata.configured,
           forexMetals: providers.twelvedata.configured
             ? 'enabled via Twelve Data (gold+majors app-only research/paper; not sent to Telegram — licensing + no proven edge)'
-            : 'disabled: TWELVEDATA_API_KEY not set in host env — crypto still works',
+            : 'disabled: market data not configured — crypto still works',
           telegramConfigured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
           pushConfigured: pushConfig(env).configured,
           emailResetConfigured: emailConfig(env).configured,
@@ -1253,11 +1255,15 @@ function createApp({
           monitoring: '5-minute server monitor (freshness/active/news/Telegram outbox) runs independently of the PWA while the process is awake; Render free sleep pauses it — see GET /api/admin/monitoring. Entry generation only on a new completed H1 candle.',
           storage,
           storageNote: storage.mode === 'postgres'
-            ? 'Postgres persistence via DATABASE_URL (value never shown); immutable signal ledger + append-only events.'
-            : 'JSON file (ephemeral on Render free — set DATABASE_URL in host env for Postgres before charging users)',
+            ? 'Persistent storage; immutable signal ledger + append-only events.'
+            : 'Temporary storage',
           licensing: 'Twelve Data free tier is for own paper trading only — no redistribution/selling of signals until a paid display licence (Venture $149/mo) is in place.',
           disclaimer: 'Confluence is an indicator count (x/7), not a probability. The algorithm cannot know the future. No guaranteed profit.',
-        });
+        };
+        if (!isAdminUser(statusUser, env)) {
+          for (const k of ['providers','twelvedataConfigured','telegramConfigured','pushConfigured','emailResetConfigured','telegramInstruments','telegramDigestHours','telegramOutbox','schedulerMinutes','monitorIntervalMinutes','monitoring','storage','storageNote','licensing','engine','forexMetals']) delete statusPayload[k];
+        }
+        return sendJson(res, 200, statusPayload);
       }
       if (p === '/api/calendar' && req.method === 'GET') {
         const now = nowFn();
@@ -1330,7 +1336,7 @@ function createApp({
       });
       if (p === '/api/me' && req.method === 'GET') {
         const user = await sessionUser(req);
-        return sendJson(res, 200, { user: user ? { id: user.id, email: user.email } : null });
+        return sendJson(res, 200, { user: user ? { id: user.id, email: user.email, isAdmin: isAdminUser(user, env) } : null });
       }
       if (p === '/api/signals' && req.method === 'GET') {
         const user = await sessionUser(req);
@@ -1419,6 +1425,7 @@ function createApp({
         return sendJson(res, result.ok ? 200 : 400, result);
       }
       if (p === '/api/tools/research' && req.method === 'GET') {
+        if (!isAdminUser(authedUser, env)) return sendJson(res, 403, { error: 'Not available.' });
         let hypotheses = [];
         try {
           const raw = fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'HYPOTHESIS_REGISTRY.json'), 'utf8');
@@ -1536,10 +1543,12 @@ function createApp({
       }
 
       // Admin gate (constant-time compare; token never logged/echoed).
-      const requireAdmin = () => {
+      const requireAdmin = async () => {
+        const adminUser = authedUser || await sessionUser(req);
+        if (!isAdminUser(adminUser, env)) { sendJson(res, 403, { error: 'Not available.' }); return false; }
         const adminToken = env.ADMIN_TOKEN || process.env.ADMIN_TOKEN;
         if (!adminToken) {
-          sendJson(res, 503, { error: 'ADMIN_TOKEN is not set on the server. Set it in host env (never in chat/GitHub).' });
+          sendJson(res, 503, { error: 'Admin is not configured.' });
           return false;
         }
         const provided = req.headers['x-admin-token'] || '';
@@ -1553,7 +1562,7 @@ function createApp({
       // PR-A diagnostics: rejection funnel per instrument (24h/7d/30d)
       // + Telegram health + scheduler heartbeat. Admin-only; no secrets.
       if (p === '/api/admin/diagnostics' && req.method === 'GET') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         const windowParam = url.searchParams.get('window') || '24h';
         if (!WINDOWS[windowParam]) {
           return sendJson(res, 400, { error: 'window must be one of 24h, 7d, 30d.' });
@@ -1583,7 +1592,7 @@ function createApp({
       // Phase 5 PR B: monitoring status + frequency diagnostics.
       // Admin-only; no secrets (provider quota/cache stats only).
       if (p === '/api/admin/monitoring' && req.method === 'GET') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         const windowParam = url.searchParams.get('window') || '24h';
         if (!WINDOWS[windowParam]) {
           return sendJson(res, 400, { error: 'window must be one of 24h, 7d, 30d.' });
@@ -1673,14 +1682,14 @@ function createApp({
         });
       }
       if (p === '/api/admin/monitor' && req.method === 'POST') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         const body = await readBody(req).catch(() => ({}));
         return sendJson(res, 200, await monitorOnce({
           source: 'monitor', force: Boolean(body && body.force),
         }));
       }
       if (p === '/api/admin/telegram-health' && req.method === 'GET') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         return sendJson(res, 200, telegramHealth({
           outbox: db.data.telegramOutbox || [],
           signals: db.data.signals || [],
@@ -1694,7 +1703,7 @@ function createApp({
       // itself stays env-controlled (TELEGRAM_INSTRUMENTS) so a UI bug can
       // never start redistributing licensed data.
       if (p === '/api/admin/publishing' && req.method === 'GET') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         return sendJson(res, 200, {
           telegramInstruments: telegramAllowlist(env),
           telegramConfigured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
@@ -1711,12 +1720,12 @@ function createApp({
         });
       }
       if (p === '/api/scan' && req.method === 'POST') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         return sendJson(res, 200, await scan({ source: 'admin_manual' }));
       }
       // Admin Telegram test (one labelled message, rate-limited).
       if (p === '/api/admin/telegram-test' && req.method === 'POST') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         const { status, body, retryAfterSeconds } = await sendTelegramTest();
         return sendJson(res, status, body,
           retryAfterSeconds ? { 'retry-after': String(retryAfterSeconds) } : {});
@@ -1727,7 +1736,7 @@ function createApp({
       // Announcements are never signals: signal-like wording needs an
       // explicit acknowledgement and is recorded as such.
       if (p === '/api/admin/broadcast' && req.method === 'GET') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         const subs = await db.listPushSubscriptions();
         return sendJson(res, 200, {
           pushConfigured: pushConfig(env).configured,
@@ -1738,7 +1747,7 @@ function createApp({
         });
       }
       if (p === '/api/admin/broadcast' && req.method === 'POST') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         const body = await readBody(req).catch(() => null);
         if (body === null) return sendJson(res, 400, { error: 'Invalid JSON body.' });
         const v = validateBroadcast(body);
@@ -1783,7 +1792,7 @@ function createApp({
       }
       // Phase 4 backtest on the server (key stays in host env).
       if (p === '/api/admin/backtest-phase4' && req.method === 'POST') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         const body = await readBody(req).catch(() => null);
         if (body === null) return sendJson(res, 400, { error: 'Invalid JSON body.' });
         const { status, body: out } = await backtestJobs.start(body);
@@ -1791,20 +1800,20 @@ function createApp({
       }
       const backtestMatch = p.match(/^\/api\/admin\/backtest-phase4\/([^/]+)$/);
       if (backtestMatch && req.method === 'GET') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         const job = await db.getBacktestJob(decodeURIComponent(backtestMatch[1]));
         if (!job) return sendJson(res, 404, { error: 'Backtest job not found.' });
         return sendJson(res, 200, { job: backtestJobs.publicJob(job) });
       }
       if (p === '/api/admin/backtest-phase4' && req.method === 'GET') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         const jobs = await db.listBacktestJobs(10);
         return sendJson(res, 200, { jobs: jobs.map(j => backtestJobs.publicJob(j)) });
       }
       // Phase 4b variant research (pre-registered hypotheses, candle cache,
       // promotion gate). Same admin gate; live config is never changed here.
       if (p === '/api/admin/backtest-phase4b' && req.method === 'POST') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         const body = await readBody(req).catch(() => null);
         if (body === null) return sendJson(res, 400, { error: 'Invalid JSON body.' });
         const { status, body: out } = await backtestJobs.start(body, 'phase4b');
@@ -1812,13 +1821,13 @@ function createApp({
       }
       const backtest4bMatch = p.match(/^\/api\/admin\/backtest-phase4b\/([^/]+)$/);
       if (backtest4bMatch && req.method === 'GET') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         const job = await db.getBacktestJob(decodeURIComponent(backtest4bMatch[1]));
         if (!job) return sendJson(res, 404, { error: 'Backtest job not found.' });
         return sendJson(res, 200, { job: backtestJobs.publicJob(job) });
       }
       if (p === '/api/admin/backtest-phase4b' && req.method === 'GET') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         const jobs = (await db.listBacktestJobs(20))
           .filter(j => j.params && j.params.kind === 'phase4b');
         return sendJson(res, 200, { jobs: jobs.map(j => backtestJobs.publicJob(j)) });
@@ -1987,7 +1996,7 @@ function createApp({
       // holds ADMIN_TOKEN in host env, so a forgotten password is not a
       // dead end. Resets the hash and invalidates all existing sessions.
       if (p === '/api/admin/reset-password' && req.method === 'POST') {
-        if (!requireAdmin()) return;
+        if (!await requireAdmin()) return;
         const { email, newPassword } = await readBody(req);
         const cleanEmail = String(email || '').trim().toLowerCase();
         if (!newPassword || String(newPassword).length < 8) return sendJson(res, 400, { error: 'New password must be at least 8 characters.', code: 'password_too_short' });
@@ -2040,4 +2049,4 @@ function createApp({
   };
 }
 
-module.exports = { createApp, statsFrom, symbolsFromEnv, displaySymbol, publicSignal, signalChangeHash };
+module.exports = { createApp, adminEmails, isAdminUser, statsFrom, symbolsFromEnv, displaySymbol, publicSignal, signalChangeHash };

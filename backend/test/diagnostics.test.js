@@ -1,3 +1,4 @@
+let adminCookie='';
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -170,7 +171,7 @@ test('diagnostics: scan stores codes + heartbeat; admin endpoint auth + funnel +
   const registry = loadInstruments({ INSTRUMENTS_ENABLED: 'BTC/USD' });
   const app = createApp({
     store, instruments: registry,
-    env: { ADMIN_TOKEN: 'test-admin-token', TELEGRAM_BOT_TOKEN: 'fake-token', TELEGRAM_CHAT_ID: '@TEST' },
+    env: { ADMIN_TOKEN: 'test-admin-token', ADMIN_EMAILS: 'admin@example.com', TELEGRAM_BOT_TOKEN: 'fake-token', TELEGRAM_CHAT_ID: '@TEST' },
     nowFn: () => T0,
     fetchCandlesImpl: async (symbol, interval) => trendingCandles(T0, interval === '4h' ? 1.2 : 0.35),
     fetchPriceImpl: async () => 100000,
@@ -191,9 +192,10 @@ test('diagnostics: scan stores codes + heartbeat; admin endpoint auth + funnel +
   await new Promise(r => app.server.listen(0, r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   try {
-    assert.equal((await fetch(base + '/api/admin/diagnostics')).status, 401);
+    const _su=await fetch(base+'/api/auth/signup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'admin@example.com',password:'password123'})}); adminCookie=_su.headers.get('set-cookie');
+    assert.equal((await fetch(base + '/api/admin/diagnostics')).status, 403);
     const res = await fetch(base + '/api/admin/diagnostics?window=7d', {
-      headers: { 'x-admin-token': 'test-admin-token' },
+      headers: { 'x-admin-token': 'test-admin-token', cookie: adminCookie },
     });
     assert.equal(res.status, 200);
     const body = await res.json();
@@ -203,11 +205,11 @@ test('diagnostics: scan stores codes + heartbeat; admin endpoint auth + funnel +
     assert.equal(body.telegramHealth.configured, true);
     assert.ok(!JSON.stringify(body).includes('fake-token'));
     const bad = await fetch(base + '/api/admin/diagnostics?window=1y', {
-      headers: { 'x-admin-token': 'test-admin-token' },
+      headers: { 'x-admin-token': 'test-admin-token', cookie: adminCookie },
     });
     assert.equal(bad.status, 400);
     const healthRes = await fetch(base + '/api/admin/telegram-health', {
-      headers: { 'x-admin-token': 'test-admin-token' },
+      headers: { 'x-admin-token': 'test-admin-token', cookie: adminCookie },
     });
     assert.equal(healthRes.status, 200);
   } finally {
