@@ -17,6 +17,8 @@ const { telegramAllowed, telegramAllowlist, paperTradingStatus, statsSplit } = r
 const tools = require('./tools');
 const { buildInsights } = require('./insights');
 const { adsConfig, adsTxt, contentSecurityPolicy } = require('./adsense');
+const { pushConfig, sendPush, validateSubscription, formatPushNotification, pushCategory } = require('./push');
+const { emailConfig, sendEmail, resetEmail } = require('./email');
 const { publicPage, robotsTxt, sitemapXml } = require('./public-pages');
 const { lifecycleOf } = require('./lifecycle');
 const { buildDiagnostics, diagnosticsFunnel, telegramHealth, WINDOWS } = require('./diagnostics');
@@ -103,7 +105,7 @@ function publicSignal(signal) {
 function createApp({
   store = null,
   fetchCandlesImpl = null, fetchPriceImpl = null, // legacy test injection
-  sendTelegramImpl = sendTelegram,
+  sendTelegramImpl = sendTelegram, sendPushImpl = sendPush, sendEmailImpl = sendEmail,
   instruments = null, marketData = null, env = process.env, nowFn = Date.now,
   calendar = null, backtestFetchImpl = null, // test injection for Phase 4 job
 } = {}) {
@@ -270,6 +272,49 @@ function createApp({
     return results;
   }
 
+
+  /**
+   * Web Push to opted-in logged-in users (their own devices only).
+   * Respects per-user category preferences (default on once subscribed;
+   * Settings toggles turn categories off). Dead subscriptions (push
+   * service 404/410) are pruned. Never throws into scan/monitor: a push
+   * failure must not break signal recording. Unconfigured VAPID = no-op,
+   * reported honestly in Settings/status, never faked as sent.
+   */
+  async function notifyPush(kind, signal) {
+    const vapid = pushConfig(env);
+    if (!vapid.configured || !signal) return { sent: 0, pruned: 0, configured: vapid.configured };
+    let sent = 0; let pruned = 0;
+    try {
+      const subs = await db.listPushSubscriptions();
+      const category = pushCategory(kind);
+      const prefsCache = new Map();
+      const payload = JSON.stringify(formatPushNotification(kind, signal));
+      for (const sub of subs) {
+        if (!prefsCache.has(sub.userId)) {
+          prefsCache.set(sub.userId, await db.getUserPreferences(sub.userId).catch(() => ({})));
+        }
+        if (prefsCache.get(sub.userId)[category] === false) continue;
+        try {
+          const result = await sendPushImpl(sub, payload, vapid);
+          if (result && result.dead) {
+            await db.removePushSubscription(null, sub.endpoint);
+            pruned++;
+          } else if (result && result.status >= 200 && result.status < 300) {
+            sent++;
+          } else {
+            console.error('push send non-ok status', result && result.status);
+          }
+        } catch (e) {
+          console.error('push send failed:', e.message);
+        }
+      }
+    } catch (e) {
+      console.error('notifyPush failed:', e.message);
+    }
+    return { sent, pruned, configured: true };
+  }
+
   async function enqueueTelegram(kind, signal, text) {
     const dedupeKey = `${kind}:${signal.id}`;
     const { created, entry } = await db.enqueueTelegram({
@@ -385,10 +430,12 @@ function createApp({
       if (step.event.type === 'tp1_hit' || step.event.type === 'tp2_hit') {
         const kind = step.event.type === 'tp1_hit' ? 'tp1' : 'tp2';
         await enqueueTelegram(kind, updated, formatMilestone(updated, kind));
+        await notifyPush(kind, updated);
       }
     }
     if (evaluation.closed) {
       await enqueueTelegram('resolution', updated, formatResolution(updated));
+      await notifyPush(updated.outcome === 'timeout' ? 'expired' : 'sl', updated);
     }
     return updated;
   }
@@ -676,6 +723,7 @@ function createApp({
           decision = 'signal_created';
           const telegramEntry = await enqueueTelegram('signal', created, formatSignal(created));
           telegramStatus = telegramEntry ? telegramEntry.status : null;
+          await notifyPush('signal', created);
         }
       }
       const diagnostics = await recordScanRun({
@@ -1103,7 +1151,8 @@ function createApp({
       // requires a logged-in session; admin routes keep their own
       // ADMIN_TOKEN gate. No signal details leak to logged-out callers.
       const PUBLIC_API = ['/api/health', '/api/status', '/api/me',
-        '/api/auth/signup', '/api/auth/login', '/api/auth/logout'];
+        '/api/auth/signup', '/api/auth/login', '/api/auth/logout',
+        '/api/auth/forgot-password', '/api/auth/reset-password'];
       let authedUser = null;
       if (p.startsWith('/api/') && !PUBLIC_API.includes(p)
         && !p.startsWith('/api/admin/') && p !== '/api/scan') {
@@ -1145,6 +1194,8 @@ function createApp({
             ? 'enabled via Twelve Data (gold+majors app-only research/paper; not sent to Telegram — licensing + no proven edge)'
             : 'disabled: TWELVEDATA_API_KEY not set in host env — crypto still works',
           telegramConfigured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
+          pushConfigured: pushConfig(env).configured,
+          emailResetConfigured: emailConfig(env).configured,
           telegramInstruments: telegramAllowlist(env),
           telegramDigestHours: telegramDigestHours(env),
           paperTrading: paperTradingStatus(db.data.signals, { now: nowFn(), env }),
@@ -1407,11 +1458,23 @@ function createApp({
         if (p === '/api/tools/preferences' && req.method === 'PUT') {
           const body = await readBody(req).catch(() => null);
           if (!body) return sendJson(res, 400, { error: 'Invalid JSON body.' });
+          const existing = await db.getUserPreferences(user.id);
           const prefs = {
+            ...existing,
             calendarCurrencies: Array.isArray(body.calendarCurrencies)
-              ? body.calendarCurrencies.map(c => String(c).toUpperCase()).slice(0, 12) : [],
-            notifyInApp: Boolean(body.notifyInApp),
-            note: 'In-app only. No Telegram/email/push notifications are sent (not built; no spam).',
+              ? body.calendarCurrencies.map(c => String(c).toUpperCase()).slice(0, 12)
+              : (existing.calendarCurrencies || []),
+            notifyInApp: body.notifyInApp === undefined
+              ? Boolean(existing.notifyInApp) : Boolean(body.notifyInApp),
+            // Push categories default ON for subscribed devices; explicit
+            // false in Settings turns a category off (respected by notifyPush).
+            pushNewSignals: body.pushNewSignals === undefined
+              ? existing.pushNewSignals !== false : Boolean(body.pushNewSignals),
+            pushTpUpdates: body.pushTpUpdates === undefined
+              ? existing.pushTpUpdates !== false : Boolean(body.pushTpUpdates),
+            pushSlExpired: body.pushSlExpired === undefined
+              ? existing.pushSlExpired !== false : Boolean(body.pushSlExpired),
+            note: 'Push goes only to devices you enabled in Settings. Telegram stays crypto-only.',
           };
           return sendJson(res, 200, { preferences: await db.setUserPreferences(user.id, prefs) });
         }
@@ -1581,6 +1644,8 @@ function createApp({
         return sendJson(res, 200, {
           telegramInstruments: telegramAllowlist(env),
           telegramConfigured: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID),
+          pushConfigured: pushConfig(env).configured,
+          emailResetConfigured: emailConfig(env).configured,
           modes: {
             crypto: 'paper signals to Telegram + app',
             gold: 'app-only research/paper (Twelve Data licensing)',
@@ -1685,6 +1750,125 @@ function createApp({
         await db.updateUserPassword(user.id, hashPassword(String(newPassword)));
         return sendJson(res, 200, { ok: true, message: 'Password changed.' });
       }
+
+      // ---- Web Push (auth-walled by the gate above) ----
+      if (p === '/api/push/config' && req.method === 'GET') {
+        const user = authedUser || await sessionUser(req);
+        const cfg = pushConfig(env);
+        const mine = user ? await db.listUserPushSubscriptions(user.id) : [];
+        return sendJson(res, 200, {
+          configured: cfg.configured,
+          publicKey: cfg.publicKey,
+          subscriptionCount: mine.length,
+          note: cfg.configured
+            ? 'Push is configured. Enable it per device in Settings.'
+            : 'Push is not configured on the server yet (VAPID keys not set in host env). Telegram alerts still work.',
+        });
+      }
+      if (p === '/api/push/subscribe' && req.method === 'POST') {
+        const user = authedUser || await sessionUser(req);
+        if (!pushConfig(env).configured) {
+          return sendJson(res, 503, { error: 'Push notifications are not configured on the server yet.', code: 'push_not_configured' });
+        }
+        const body = await readBody(req).catch(() => null);
+        const subscription = validateSubscription(body && body.subscription);
+        if (!subscription) return sendJson(res, 400, { error: 'Invalid push subscription.', code: 'invalid_subscription' });
+        await db.addPushSubscription(user.id, subscription);
+        const mine = await db.listUserPushSubscriptions(user.id);
+        return sendJson(res, 201, { ok: true, subscriptionCount: mine.length });
+      }
+      if (p === '/api/push/unsubscribe' && req.method === 'POST') {
+        const user = authedUser || await sessionUser(req);
+        const body = await readBody(req).catch(() => null);
+        const endpoint = String((body && body.endpoint) || '');
+        if (!endpoint) return sendJson(res, 400, { error: 'Endpoint required.', code: 'endpoint_required' });
+        const removed = await db.removePushSubscription(user.id, endpoint);
+        const mine = await db.listUserPushSubscriptions(user.id);
+        return sendJson(res, 200, { ok: true, removed, subscriptionCount: mine.length });
+      }
+      if (p === '/api/push/test' && req.method === 'POST') {
+        // Clearly-labelled test to the caller's OWN devices only — never
+        // a fake signal, never to other users.
+        const user = authedUser || await sessionUser(req);
+        const cfg = pushConfig(env);
+        if (!cfg.configured) {
+          return sendJson(res, 503, { error: 'Push notifications are not configured on the server yet.', code: 'push_not_configured' });
+        }
+        const mine = await db.listUserPushSubscriptions(user.id);
+        if (!mine.length) return sendJson(res, 400, { error: 'No push subscription on this account yet. Enable push in Settings first.', code: 'no_subscription' });
+        let sent = 0; let pruned = 0;
+        const payload = JSON.stringify({
+          title: 'ForexWise Signals — test',
+          body: 'SYSTEM TEST — NOT A TRADING SIGNAL. Push notifications work on this device.',
+          url: '/', tag: 'forexwise-test',
+        });
+        for (const sub of mine) {
+          try {
+            const result = await sendPushImpl(sub, payload, cfg);
+            if (result && result.dead) { await db.removePushSubscription(null, sub.endpoint); pruned++; }
+            else if (result && result.status >= 200 && result.status < 300) sent++;
+          } catch (e) { console.error('push test failed:', e.message); }
+        }
+        return sendJson(res, 200, { ok: true, sent, pruned });
+      }
+
+      // ---- Email password reset (enumeration-safe) ----
+      if (p === '/api/auth/forgot-password' && req.method === 'POST') {
+        const limit = authRateLimited(req);
+        if (limit.limited) {
+          return sendJson(res, 429,
+            { error: 'Too many attempts. Wait a few minutes and try again.', code: 'rate_limited' },
+            { 'retry-after': String(limit.retryAfterSeconds) });
+        }
+        recordAuthFailure(req); // every request counts: no account probing
+        const body = await readBody(req).catch(() => ({}));
+        const cleanEmail = String((body && body.email) || '').trim().toLowerCase();
+        const cfg = emailConfig(env);
+        if (!cfg.configured) {
+          // Honest, and identical whether or not the account exists.
+          return sendJson(res, 200, {
+            ok: true, emailConfigured: false,
+            message: 'Email password reset is not configured yet. Contact the owner (Telegram @KIGALIFOREXSIGNALS) to reset your password.',
+          });
+        }
+        try {
+          const user = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)
+            ? await db.findUserByEmail(cleanEmail) : null;
+          if (user) {
+            const token = crypto.randomBytes(32).toString('base64url');
+            await db.addPasswordResetToken({
+              userId: user.id,
+              tokenHash: crypto.createHash('sha256').update(token).digest('hex'),
+              expiresAt: nowFn() + 3600 * 1000,
+            });
+            await sendEmailImpl({ to: user.email, ...resetEmail(cfg.baseUrl, token) }, env);
+          }
+        } catch (e) {
+          console.error('forgot-password failed:', e.message);
+        }
+        // Same answer for existing, non-existing and invalid emails.
+        return sendJson(res, 200, {
+          ok: true, emailConfigured: true,
+          message: 'If an account exists for that email, a reset link is on its way (valid 1 hour). Check your inbox and spam folder.',
+        });
+      }
+      if (p === '/api/auth/reset-password' && req.method === 'POST') {
+        const body = await readBody(req).catch(() => null);
+        const token = String((body && body.token) || '');
+        const newPassword = String((body && body.newPassword) || '');
+        if (newPassword.length < 8) {
+          return sendJson(res, 400, { error: 'New password must be at least 8 characters.', code: 'password_too_short' });
+        }
+        const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+        const record = token ? await db.consumePasswordResetToken(tokenHash, nowFn()) : null;
+        if (!record) {
+          return sendJson(res, 400, { error: 'This reset link is invalid, expired, or already used. Request a new one.', code: 'invalid_token' });
+        }
+        await db.updateUserPassword(record.userId, hashPassword(newPassword));
+        await db.removeUserSessions(record.userId); // log out everywhere
+        return sendJson(res, 200, { ok: true, message: 'Password reset. Log in with your new password.' });
+      }
+
       // Owner-only password reset (no email service at $0): the founder
       // holds ADMIN_TOKEN in host env, so a forgotten password is not a
       // dead end. Resets the hash and invalidates all existing sessions.
@@ -1715,6 +1899,11 @@ function createApp({
       }
       if (p === '/robots.txt') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); return res.end(robotsTxt(baseUrl)); }
       if (p === '/sitemap.xml') { res.writeHead(200, { 'content-type': 'application/xml; charset=utf-8' }); return res.end(sitemapXml(baseUrl)); }
+      if (p === '/reset-password') {
+        const page = path.join(PUBLIC_DIR, 'reset.html');
+        res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-cache' });
+        return res.end(fs.readFileSync(page));
+      }
       const pub = publicPage(p);
       if (pub) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=3600' }); return res.end(pub); }
 
@@ -1732,7 +1921,7 @@ function createApp({
   });
 
   return {
-    server, scan, monitorOnce, resolveActive, init, flushTelegramOutbox, maybeEnqueueTelegramDigest,
+    server, scan, monitorOnce, resolveActive, init, flushTelegramOutbox, maybeEnqueueTelegramDigest, notifyPush,
     store: db, instruments: registry, marketData: market, calendar: calendarProvider, backtestJobs,
   };
 }

@@ -43,3 +43,13 @@ services:
         sync: false
       - key: APP_BASE_URL
         sync: false # e.g. https://your-custom-domain (sitemap/robots)
+      - key: VAPID_PUBLIC_KEY
+        sync: false # Web Push public key (generate-vapid script); unset = push off, honestly reported
+      - key: VAPID_PRIVATE_KEY
+        sync: false # SECRET: Render only, never GitHub/chat
+      - key: VAPID_SUBJECT
+        sync: false # mailto:you@example.com
+      - key: RESEND_API_KEY
+        sync: false # SECRET: Render only; unset = email reset off, admin reset remains
+      - key: EMAIL_FROM
+        sync: false # e.g. ForexWise Signals <no-reply@your-domain>

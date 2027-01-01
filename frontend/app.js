@@ -604,6 +604,23 @@ async function auth(path) {
   }
 }
 $('authForm').addEventListener('submit', e => { e.preventDefault(); auth('/api/auth/login'); });
+const forgotBtn = $('forgotBtn');
+if (forgotBtn) forgotBtn.addEventListener('click', async () => {
+  const msg = $('authMsg');
+  const email = $('email').value.trim().toLowerCase();
+  if (!email) { msg.style.color = ''; msg.textContent = 'Type your email above first, then tap Forgot password.'; return; }
+  forgotBtn.disabled = true;
+  msg.style.color = '';
+  msg.textContent = 'Sending reset link…';
+  try {
+    const data = await api('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) });
+    msg.textContent = data.message || 'If an account exists for that email, a reset link is on its way.';
+  } catch (e) {
+    msg.textContent = e.message;
+  } finally {
+    forgotBtn.disabled = false;
+  }
+});
 $('signupBtn').addEventListener('click', () => auth('/api/auth/signup'));
 const showPw = $('showPassword');
 if (showPw) showPw.addEventListener('change', () => { $('password').type = showPw.checked ? 'text' : 'password'; });

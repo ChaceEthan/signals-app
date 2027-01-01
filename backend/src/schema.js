@@ -229,6 +229,31 @@ CREATE TABLE IF NOT EXISTS user_preferences (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+
+-- Web Push subscriptions (additive): one row per user device that opted
+-- in. Endpoint is the identity; rows are pruned on unsubscribe or when
+-- the push service answers 404/410. Keys are the browser's public
+-- subscription keys (p256dh/auth), not server secrets.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint TEXT NOT NULL UNIQUE,
+  keys JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS push_subscriptions_user_idx ON push_subscriptions(user_id);
+
+-- Password-reset tokens (additive): SHA-256 hash only, single-use
+-- (deleted on consume), 1h expiry. Raw token exists only in the email.
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS password_reset_tokens_user_idx ON password_reset_tokens(user_id);
+
 CREATE OR REPLACE FUNCTION signals_reject_creation_update() RETURNS trigger AS $$
 BEGIN
   IF NEW.creation IS DISTINCT FROM OLD.creation
@@ -278,7 +303,7 @@ const TABLES = [
   'users', 'sessions', 'signals', 'signal_events', 'scan_runs',
   'telegram_outbox', 'instrument_overrides', 'latest_results', 'backtest_jobs',
   'candle_cache', 'backtest_checkpoints', 'journal_trades', 'user_preferences',
-  'scheduler_heartbeats',
+  'scheduler_heartbeats', 'push_subscriptions', 'password_reset_tokens',
 ];
 
 module.exports = { MIGRATION_SQL, TABLES };

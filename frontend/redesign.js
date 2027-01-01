@@ -516,12 +516,19 @@
     settings.className = 'card'; settings.id = 'settingsSection';
     settings.innerHTML = `<h2>⚙️ Settings</h2>
       <p class="muted">NOTIFICATIONS</p>
-      ${[['push', 'Push Notifications', 'Browser permission for signal alerts (PWA)'],
-         ['sound', 'Notification Sound', 'Play sound for new signals'],
+      <label class="settingRow"><span><strong>Push Notifications</strong><br><small class="muted">Signal alerts on this device, even when the app is closed</small></span>
+        <input type="checkbox" id="pushToggle"></label>
+      <p class="muted" id="pushState">Checking push status…</p>
+      ${[['pushNewSignals', 'New signals', 'When a new BUY/SELL signal opens'],
+         ['pushTpUpdates', 'TP1 / TP2 updates', 'When a target is reached'],
+         ['pushSlExpired', 'SL / expired updates', 'When a signal closes by stop or time']]
+        .map(([k, t, d]) => `<label class="settingRow"><span><strong>${t}</strong><br><small class="muted">${d}</small></span>
+          <input type="checkbox" data-push-cat="${k}" checked></label>`).join('')}
+      <button type="button" class="secondary" id="pushTestBtn">Send test notification</button>
+      ${[['sound', 'Notification Sound', 'Play sound for new signals'],
          ['vibration', 'Vibration', 'Vibrate on new alerts']]
         .map(([k, t, d]) => `<label class="settingRow"><span><strong>${t}</strong><br><small class="muted">${d}</small></span>
           <input type="checkbox" data-pref="${k}" ${prefs[k] ? 'checked' : ''}></label>`).join('')}
-      <p class="muted" id="pushState"></p>
       <p class="muted">PREFERENCES</p>
       <label class="settingRow"><span><strong>Language</strong><br><small class="muted">English only</small></span>
         <select id="langSel" aria-label="Language"><option value="en" selected>English</option></select></label>
@@ -537,17 +544,110 @@
       if (NAV[b.dataset.tab]) b.innerHTML = '<span aria-hidden="true">' + NAV[b.dataset.tab].split(' ')[0] + '</span>' + NAV[b.dataset.tab].split(' ')[1];
     });
     langSel.onchange = () => { langSel.value = 'en'; prefs.lang = 'en'; savePrefs(); };
+    // Real Web Push: server VAPID config + this device's subscription are
+    // the truth (not a local checkbox). Unconfigured server = honest note.
+    const pushToggle = settings.querySelector('#pushToggle');
+    const pushState = settings.querySelector('#pushState');
+    const urlB64ToUint8 = b64 => {
+      const pad = '='.repeat((4 - b64.length % 4) % 4);
+      const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+      return Uint8Array.from(raw, c => c.charCodeAt(0));
+    };
+    const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    async function refreshPushState() {
+      if (!pushSupported) {
+        pushToggle.checked = false; pushToggle.disabled = true;
+        pushState.textContent = 'Push not supported in this browser — Telegram alerts still work.';
+        return null;
+      }
+      try {
+        const cfg = await (await fetch('/api/push/config')).json();
+        if (!cfg.configured) {
+          pushToggle.checked = false; pushToggle.disabled = true;
+          pushState.textContent = cfg.note || 'Push is not configured on the server yet.';
+          return cfg;
+        }
+        pushToggle.disabled = false;
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        pushToggle.checked = Boolean(sub) && Notification.permission === 'granted';
+        pushState.textContent = pushToggle.checked
+          ? 'Push is ON for this device (' + cfg.subscriptionCount + ' device(s) on your account).'
+          : 'Push is OFF for this device. Turn it on to get signal alerts here.';
+        return cfg;
+      } catch {
+        pushState.textContent = 'Could not check push status (offline or logged out).';
+        return null;
+      }
+    }
+    refreshPushState();
+    // Category preferences live on the server (respected when sending).
+    fetch('/api/tools/preferences').then(r => r.ok ? r.json() : null).then(data => {
+      if (!data || !data.preferences) return;
+      settings.querySelectorAll('[data-push-cat]').forEach(box => {
+        box.checked = data.preferences[box.dataset.pushCat] !== false;
+      });
+    }).catch(() => {});
+    pushToggle.addEventListener('change', async () => {
+      pushToggle.disabled = true;
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        if (pushToggle.checked) {
+          const cfg = await (await fetch('/api/push/config')).json();
+          if (!cfg.configured) { pushState.textContent = cfg.note; pushToggle.checked = false; return; }
+          const perm = await Notification.requestPermission().catch(() => 'denied');
+          if (perm !== 'granted') {
+            pushState.textContent = 'Push permission: ' + perm + ' — enable notifications for this site in browser settings.';
+            pushToggle.checked = false; return;
+          }
+          const sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlB64ToUint8(cfg.publicKey),
+          });
+          const res = await fetch('/api/push/subscribe', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ subscription: sub.toJSON() }),
+          });
+          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Subscribe failed.');
+          pushState.textContent = 'Push is ON for this device. Tap “Send test notification” to verify.';
+        } else {
+          const sub = await reg.pushManager.getSubscription();
+          if (sub) {
+            await fetch('/api/push/unsubscribe', {
+              method: 'POST', headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ endpoint: sub.endpoint }),
+            }).catch(() => {});
+            await sub.unsubscribe().catch(() => {});
+          }
+          pushState.textContent = 'Push is OFF for this device.';
+        }
+      } catch (err) {
+        pushState.textContent = 'Push change failed: ' + err.message;
+      } finally {
+        pushToggle.disabled = false;
+        refreshPushState();
+      }
+    });
+    settings.querySelector('#pushTestBtn').onclick = async () => {
+      try {
+        const res = await fetch('/api/push/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+        const data = await res.json().catch(() => ({}));
+        pushState.textContent = res.ok
+          ? 'Test sent to ' + data.sent + ' device(s) — check your notifications.'
+          : (data.error || 'Test failed.');
+      } catch { pushState.textContent = 'Test failed (offline?).'; }
+    };
     settings.addEventListener('change', async e => {
+      const cat = e.target.closest('[data-push-cat]');
+      if (cat) {
+        await fetch('/api/tools/preferences', {
+          method: 'PUT', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ [cat.dataset.pushCat]: cat.checked }),
+        }).catch(() => {});
+        return;
+      }
       const box = e.target.closest('[data-pref]'); if (!box) return;
       prefs[box.dataset.pref] = box.checked; savePrefs();
-      if (box.dataset.pref === 'push' && box.checked) {
-        if (!('Notification' in window)) { $('pushState').textContent = 'Push not supported in this browser — Telegram alerts still work.'; box.checked = false; prefs.push = false; savePrefs(); return; }
-        const perm = await Notification.requestPermission().catch(() => 'denied');
-        $('pushState').textContent = perm === 'granted'
-          ? 'Push allowed. Alerts show while the app/PWA is open; background push needs a push server (not built yet).'
-          : 'Push permission: ' + perm + ' — enable it in browser settings to use this.';
-        if (perm !== 'granted') { box.checked = false; prefs.push = false; savePrefs(); }
-      }
       if (box.dataset.pref === 'vibration' && box.checked && navigator.vibrate) navigator.vibrate(80);
     });
     settings.querySelector('[data-drawer-link]').onclick = () => gotoSection('more', 'privacySection');

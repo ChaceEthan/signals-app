@@ -82,7 +82,7 @@ test('frontend: placements below chart + News, no interstitial/fake ads', () => 
   assert.match(ads, /auth-locked/);
   assert.doesNotMatch(ads, /window\.open|data-ad-format', 'interstitial/);
   assert.match(read('frontend/index.html'), /\/ads\.js/);
-  assert.match(read('frontend/sw.js'), /signals-app-v27/);
+  assert.match(read('frontend/sw.js'), /signals-app-v28/);
   const { premiumComparison } = require('../src/insights');
   assert.match(JSON.stringify(premiumComparison()), /Remove ads/);
   assert.match(read('docs/MONETIZATION.md'), /Custom domain/);
