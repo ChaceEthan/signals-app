@@ -11,6 +11,7 @@ function lifecycleOf(s,opts={}){
   if(s.tp2HitAt) milestones.push({code:'TP2_DONE',label:'TP2 DONE ✅',at:iso(s.tp2HitAt)});
   const finalR=(s.resultR===null||s.resultR===undefined)?null:Number(s.resultR);
   if(s.status==='active'){
+    if(opts.marketPaused) return {code:'PAUSED',label:'⏸️ PAUSED — market closed',detail:`Active ${s.direction||''} paused — resumes when the market reopens`.trim(),at:iso(s.createdAt),active:true,paused:true,milestones,finalR:null};
     const ref=Number(opts.referencePrice ?? s.lastQuotePrice);
     const stop=Number(s.trailingStop ?? s.stopLoss);
     const buy=s.direction==='BUY';
@@ -33,15 +34,17 @@ function lifecycleOf(s,opts={}){
   const at=iso(s.resolvedAt||s.closedAt);
   const outcome=String(s.outcome||s.status||'').toLowerCase();
   if(outcome.includes('timeout')||outcome.includes('expir'))
-    return {code:'EXPIRED',label:'EXPIRED ⏱',detail:'Time stop — closed at market',at,active:false,milestones,finalR};
+    return {code:'EXPIRED',label:'EXPIRED ⏱',detail:'Time stop reached',at,active:false,milestones,finalR};
   if(outcome.includes('sl')||outcome.includes('stop')){
     // Trailing stop can close in profit after TP milestones: that is
     // not an SL loss. Initial-stop / negative close = SL HIT.
     const profit=finalR!==null&&finalR>0;
-    return profit
-      ? {code:'CLOSED',label:'CLOSED ✅',detail:'Trailing stop closed in profit',at,active:false,milestones,finalR}
-      : {code:'SL_HIT',label:'SL HIT ❌',detail:'Stop loss hit — signal closed',at,active:false,milestones,finalR};
+    if(!profit) return {code:'SL_HIT',label:'SL HIT ❌',detail:'Stop loss hit',at,active:false,milestones,finalR};
+    return s.tp2HitAt
+      ? {code:'TP2_DONE',label:'TP2 DONE ✅',detail:'TP2 reached — trailing stop closed in profit',at,active:false,milestones,finalR}
+      : {code:'CLOSED_PROFIT',label:'CLOSED IN PROFIT ✅',detail:'Trailing stop closed in profit',at,active:false,milestones,finalR};
   }
-  return {code:'CLOSED',label:'CLOSED',detail:'Signal closed',at,active:false,milestones,finalR};
+  if(s.tp2HitAt&&(finalR===null||finalR>0)) return {code:'TP2_DONE',label:'TP2 DONE ✅',detail:'TP2 reached',at,active:false,milestones,finalR};
+  return {code:'RESOLVED',label:finalR!==null&&finalR>0?'CLOSED IN PROFIT ✅':finalR!==null&&finalR<0?'CLOSED IN LOSS ❌':'RESOLVED',detail:'Signal finished',at,active:false,milestones,finalR};
 }
 module.exports={lifecycleOf};

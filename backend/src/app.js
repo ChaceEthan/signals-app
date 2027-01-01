@@ -144,6 +144,7 @@ function createApp({
       newsRisk: protection.blocked,
       newsRiskReason: protection.blocked ? protection.reason : null,
       marketPaused: paused,
+      lifecycle: lifecycleOf(signal, { marketPaused: paused }),
       marketState: state,
       marketPausedLabel: paused
         ? `${state.label} — signal paused, resumes at next open${state.nextOpenAt ? ` (${state.nextOpenAt})` : ''}.`
@@ -191,6 +192,7 @@ function createApp({
       newsRisk: base.newsRisk,
       newsRiskReason: base.newsRiskReason,
       marketPaused: base.marketPaused,
+      lifecycle: base.lifecycle,
       marketState: base.marketState,
       marketPausedLabel: base.marketPausedLabel,
       ...(base.marketPaused ? {

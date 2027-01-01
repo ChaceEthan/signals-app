@@ -177,7 +177,8 @@ function badge(dir) {
 // source of truth; fallback derives from stored fields only.
 function lifecycleOf(s){
   if(!s) return null;
-  if(s.lifecycle) return s.lifecycle;
+  if(s.status==='active'&&s.marketPaused) return {code:'PAUSED',label:'⏸️ PAUSED — market closed',detail:'Active '+(s.direction||'')+' paused — resumes when the market reopens',at:s.createdAt,active:true,milestones:(s.lifecycle&&s.lifecycle.milestones)||[]};
+  if(s.lifecycle&&s.lifecycle.label!=='CLOSED'&&s.lifecycle.label!=='CLOSED ✅') return s.lifecycle;
   if(s.status==='active'){
     const ref=Number(s.referencePrice ?? s.lastQuotePrice), stop=Number(s.trailingStop ?? s.stopLoss);
     if(Number.isFinite(ref)&&Number.isFinite(stop)&&(s.direction==='BUY'?ref<=stop:ref>=stop)) return {code:'SL_BREACHED',label:'SL BREACHED ❌',detail:'Latest known price crossed the stop — closing, do not enter',at:s.lastQuoteAt||s.createdAt,active:false};
@@ -188,14 +189,17 @@ function lifecycleOf(s){
   const o=String(s.outcome||s.status||'').toLowerCase();
   const at=s.resolvedAt||s.closedAt||null;
   if(o.includes('timeout')||o.includes('expir')) return {code:'EXPIRED',label:'EXPIRED ⏱',detail:'Time stop — closed at market',at,active:false,finalR:s.resultR};
-  if(o.includes('stop')||o.includes('sl')) return (s.resultR>0)
-    ? {code:'CLOSED',label:'CLOSED ✅',detail:'Trailing stop closed in profit',at,active:false,finalR:s.resultR}
-    : {code:'SL_HIT',label:'SL HIT ❌',detail:'Stop loss hit — signal closed',at,active:false,finalR:s.resultR};
-  return {code:'CLOSED',label:'CLOSED',detail:'Signal closed',at,active:false,finalR:s.resultR};
+  if(o.includes('stop')||o.includes('sl')){
+    if(!(s.resultR>0)) return {code:'SL_HIT',label:'SL HIT ❌',detail:'Stop loss hit',at,active:false,finalR:s.resultR};
+    return s.tp2HitAt ? {code:'TP2_DONE',label:'TP2 DONE ✅',detail:'TP2 reached — trailing stop closed in profit',at,active:false,finalR:s.resultR}
+      : {code:'CLOSED_PROFIT',label:'CLOSED IN PROFIT ✅',detail:'Trailing stop closed in profit',at,active:false,finalR:s.resultR};
+  }
+  if(s.tp2HitAt&&!(s.resultR<0)) return {code:'TP2_DONE',label:'TP2 DONE ✅',detail:'TP2 reached',at,active:false,finalR:s.resultR};
+  return {code:'RESOLVED',label:s.resultR>0?'CLOSED IN PROFIT ✅':s.resultR<0?'CLOSED IN LOSS ❌':'RESOLVED',detail:'Signal finished',at,active:false,finalR:s.resultR};
 }
 function lifecycleBanner(s){
   const lc=lifecycleOf(s); if(!lc) return '';
-  const cls=lc.code==='SL_HIT'||lc.code==='SL_BREACHED'?'lcSl':lc.code==='EXPIRED'?'lcExpired':lc.code.startsWith('TP')||lc.code==='CLOSED'?'lcTp':'lcActive';
+  const cls=lc.code==='SL_HIT'||lc.code==='SL_BREACHED'?'lcSl':lc.code==='EXPIRED'?'lcExpired':lc.code.startsWith('TP')||lc.code==='CLOSED_PROFIT'?'lcTp':'lcActive';
   const when=lc.at?` · ${fmtWhen(lc.at)}`:'';
   const fin=!lc.active&&lc.finalR!==null&&lc.finalR!==undefined?` · Final ${fmtR(lc.finalR)}`:'';
   const miles=(lc.milestones||[]).map(m=>`${esc(m.label)} ${fmtWhen(m.at)}`).join(' · ');
@@ -255,8 +259,7 @@ function publishingLabel(s) {
     || (activeOf(s) && activeOf(s).publishingEligibility);
   if (!pub) return '';
   return pub.publishingRestricted
-    ? 'Publishing restricted — app-only paper, not sent to Telegram (separate from signal status)'
-    : pub.telegramAllowed ? 'Telegram eligible (crypto paper)' : '';
+    ? '' : pub.telegramAllowed ? 'Telegram eligible' : '';
 }
 function renderOverview() {
   const bias = { bullish: 0, bearish: 0, neutral: 0 };
@@ -281,7 +284,7 @@ function renderMarkets() {
   $('signals').innerHTML = rows.length ? rows.map(s => {
     const approved = s.approvedSignal === true;
     const active = activeOf(s);
-    const headline = active ? `ACTIVE ${active.direction}`
+    const headline = active ? (active.marketPaused ? '⏸️ PAUSED — market closed' : `ACTIVE ${active.direction}`)
       : approved ? s.direction : decisionLabel(s);
     const price = approved ? s.entry : s.referencePrice;
     const pub = publishingLabel(s);
@@ -385,7 +388,7 @@ function openMarketDetail(symbol) {
     <div id="detailAnalysis" class="hidden">
     <button type="button" class="secondary backBtn" data-detail-back>← Back</button>
     <h2>${esc(symbol)} Analysis</h2>
-    ${active ? `<p class="warn">✅ Active ${esc(active.direction)} stays open — this signal is still running.</p>
+    ${active ? `<p class="warn">${active.marketPaused ? '⏸️ PAUSED — market closed. Active '+esc(active.direction)+' resumes when the market reopens.' : '✅ Active '+esc(active.direction)+' stays open — this signal is still running.'}</p>
     <h3>Latest scan: no NEW signal</h3>
     <p class="muted">The latest scan only decides whether to open another signal. It does not close or cancel the active ${esc(active.direction)} above.</p>`
     : `<h3>Latest scan</h3>
@@ -398,9 +401,7 @@ function openMarketDetail(symbol) {
       ...(active ? [['Signal ID', idValue(active.id)], ['Last monitored', fmtWhen(active.lastMonitoredAt)],
         ['Strategy', esc(active.strategyLabel || 'Strategy v2 (frozen)')]] : []),
       ['Research', cat === 'crypto' ? 'Crypto paper; Telegram if approved' : cat === 'gold' ? 'Gold app-only; never Telegram' : 'Forex research only; never Telegram', true],
-      ['Publishing', pub ? esc(pub.label) : 'unknown', true],
     ])}
-    ${pub && pub.publishingRestricted ? `<p class="warn">${esc(pub.reason)}</p>` : ''}
     <h3>Requirements</h3><ul class="checks">${filterChecks(s)}</ul>
     <h3>Why</h3><ul class="reasons">${(s.reasons || ['No explanation recorded for this scan.']).map(r => `<li>${esc(r)}</li>`).join('')}</ul>
     <h3>News</h3>${news.length ? news.map(e => `<p class="muted">${esc(e.currency)} ${esc(e.name)} — ${esc(new Date(e.at).toLocaleString())} (${esc(e.impact)}). Schedule only.</p>`).join('') : '<p class="muted">No upcoming events in the loaded calendar.</p>'}
@@ -498,7 +499,7 @@ function renderApprovedSignals() {
     else if (st.includes('invalid')) groups.Invalidated.push(s);
     else groups.Completed.push(s);
   });
-  const card = s => `<article class="signal signalCard" role="button" tabindex="0" data-open-symbol="${esc(s.symbol)}" aria-label="Open ${esc(s.symbol)} detail">${lifecycleBanner(s)}<h3>${esc(s.symbol)} ${badge(s.status === 'active' ? `ACTIVE ${s.direction}` : s.direction)} </h3>
+  const card = s => `<article class="signal signalCard" role="button" tabindex="0" data-open-symbol="${esc(s.symbol)}" aria-label="Open ${esc(s.symbol)} detail">${lifecycleBanner(s)}<h3>${esc(s.symbol)} ${badge(s.status === 'active' ? (s.marketPaused ? '⏸️ PAUSED — market closed' : `ACTIVE ${s.direction}`) : s.direction)} </h3>
     ${kvTiles([
       ['Signal ID', idValue(s.id)], ['Entry', fmtPrice(s.symbol,s.entry)],
       ['Initial SL', fmtPrice(s.symbol,s.initialStopLoss ?? s.stopLoss)],
@@ -513,7 +514,7 @@ function renderApprovedSignals() {
       ['Result', s.resultR===null||s.resultR===undefined ? esc((s.outcome||s.status).replace(/_/g,' ')) : fmtR(s.resultR)],
       ['Created', fmtWhen(s.createdAt)],
     ])}
-    ${s.publishingRestricted ? '<p class="muted">Publishing restricted — app-only paper, not sent to Telegram. That does not hide this active signal.</p>' : ''}</article>`;
+    </article>`;
   const any = Object.values(groups).some(g => g.length);
   box.innerHTML = (any ? '' : '<div class="emptyState"><strong>No qualifying trading setups at the moment. Market monitoring continues.</strong><br><button type="button" class="secondary" data-goto="markets">Open Market Scanner</button></div>')
     + Object.entries(groups).map(([label, rows]) => `<h3>${esc(label)} (${rows.length})</h3>`
@@ -940,8 +941,8 @@ $('scannerBtn').onclick = async () => {
     const r = await api('/api/tools/scanner');
     $('scannerBox').innerHTML = `<div class="tableWrap"><table><thead><tr><th>Instrument</th><th>Observation</th><th>Trend</th><th>Volatility</th><th>Data age</th></tr></thead><tbody>${
       r.rows.map(x => x.available
-        ? `<tr><td>${esc(x.symbol)}<br><small>${esc(x.watchlistLabel || x.presentationLabel || x.label)}</small>${x.publishingRestricted ? '<br><small>Publishing restricted — app-only, not Telegram</small>' : ''}</td><td><strong>${esc(x.displayLabel || (x.status || '').replace(/_/g, ' '))}</strong><br><small>Latest scan: ${esc((x.scanStatus || x.status || '').replace(/_/g, ' '))} · ${esc(x.condition)} · bias ${esc(x.marketBias || 'neutral')} · ${esc(x.confluence ? x.confluence.label : '')}</small><br><small>Passed: ${esc((x.passedChecks || []).join(', ') || 'none')} · Failed: ${esc((x.failedChecks || []).join(', ') || 'none')}</small>${x.activeSignal ? `<br><small>Active entry ${fmtPrice(x.symbol, x.activeSignal.entry)} · Initial SL ${fmtPrice(x.symbol, x.activeSignal.initialStopLoss)} · Trailing ${fmtPrice(x.symbol, x.activeSignal.trailingStop)} · TP1/TP2 ${fmtPrice(x.symbol, x.activeSignal.takeProfit1)}/${fmtPrice(x.symbol, x.activeSignal.takeProfit2)}${x.activeSignal.unrealizedR === null || x.activeSignal.unrealizedR === undefined ? '' : ' · Unrealized ' + fmtR(x.activeSignal.unrealizedR)}</small>` : ''}</td><td>${esc(x.trend)} · 4h ${esc(x.higherTrend)}</td><td>${esc(x.volatility)} · RSI ${fmt1(x.rsi)}</td><td>${esc(x.dataAgeMinutes ?? '—')} min${x.stale ? ' ⚠️ stale' : ''}</td></tr>`
-        : `<tr><td>${esc(x.symbol)}</td><td colspan="4">${x.activeSignal ? `<strong>ACTIVE ${esc(x.activeSignal.direction)}</strong> · ` : ''}${esc(x.condition)}${x.publishingRestricted ? ' · Publishing restricted — app-only, not Telegram' : ''}</td></tr>`).join('')
+        ? `<tr><td>${esc(x.symbol)}<br><small>${esc(x.watchlistLabel || x.presentationLabel || x.label)}</small></td><td><strong>${esc(x.displayLabel || (x.status || '').replace(/_/g, ' '))}</strong><br><small>Latest scan: ${esc((x.scanStatus || x.status || '').replace(/_/g, ' '))} · ${esc(x.condition)} · bias ${esc(x.marketBias || 'neutral')} · ${esc(x.confluence ? x.confluence.label : '')}</small><br><small>Passed: ${esc((x.passedChecks || []).join(', ') || 'none')} · Failed: ${esc((x.failedChecks || []).join(', ') || 'none')}</small>${x.activeSignal ? `<br><small>Active entry ${fmtPrice(x.symbol, x.activeSignal.entry)} · Initial SL ${fmtPrice(x.symbol, x.activeSignal.initialStopLoss)} · Trailing ${fmtPrice(x.symbol, x.activeSignal.trailingStop)} · TP1/TP2 ${fmtPrice(x.symbol, x.activeSignal.takeProfit1)}/${fmtPrice(x.symbol, x.activeSignal.takeProfit2)}${x.activeSignal.unrealizedR === null || x.activeSignal.unrealizedR === undefined ? '' : ' · Unrealized ' + fmtR(x.activeSignal.unrealizedR)}</small>` : ''}</td><td>${esc(x.trend)} · 4h ${esc(x.higherTrend)}</td><td>${esc(x.volatility)} · RSI ${fmt1(x.rsi)}</td><td>${esc(x.dataAgeMinutes ?? '—')} min${x.stale ? ' ⚠️ stale' : ''}</td></tr>`
+        : `<tr><td>${esc(x.symbol)}</td><td colspan="4">${x.activeSignal ? `<strong>ACTIVE ${esc(x.activeSignal.direction)}</strong> · ` : ''}${esc(x.condition)}</td></tr>`).join('')
     }</tbody></table></div><p class="muted">${esc(r.note)}</p>`;
   } catch (err) { $('scannerBox').textContent = err.message; }
 };
