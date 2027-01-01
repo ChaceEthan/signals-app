@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const read = f => fs.readFileSync(path.join(__dirname, '../../frontend', f), 'utf8');
 
-test('boot splash: splash first, Login only after /api/me says unauthenticated, SW v45', () => {
+test('boot splash: splash first, Login only after /api/me says unauthenticated, SW v46', () => {
   const html = read('index.html'), app = read('app.js'), css = read('redesign.css');
   assert.match(html, /<body class="auth-locked boot-checking">/);
   assert.match(html, /id="bootSplash"/);
@@ -20,7 +20,7 @@ test('boot splash: splash first, Login only after /api/me says unauthenticated, 
   assert.match(app, /document\.body\.classList\.add\('authed'\);\s*\n\s*endBoot\(\);/);
   assert.match(app, /function showAuthWall\(\) \{\s*\n\s*endBoot\(\);/);
   assert.doesNotMatch(app, /refreshAuth\(\)\.catch\(\(\) => showAuthWall\(\)\)/);
-  assert.match(read('sw.js'), /signals-app-v45/);
+  assert.match(read('sw.js'), /signals-app-v46/);
 });
 
 test('boot states DOM simulation: checking -> retry -> resolved hides splash', () => {

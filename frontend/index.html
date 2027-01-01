@@ -257,9 +257,11 @@
   </section>
 <section class="card" id="adminSection" data-admin-only hidden>
     <h2>Admin — Phase 4 backtest</h2>
-    <p class="muted">Owner only. Runs the 3-year forex/gold backtest <strong>on the server</strong>, where the market-data key stays on the server. Enter the <strong>admin token you invented</strong> (it is sent only to this app, never stored in the browser). Uses ~40 Twelve Data credits for all 8 instruments (~5 for one instrument, e.g. XAU/USD only). Keep this page open while it runs (Render free sleeps when idle; partial results are saved per instrument and reload with <strong>Load latest job</strong> after a refresh).</p>
+    <p class="muted">Owner only. Runs the 3-year forex/gold backtest <strong>on the server</strong>, where the market-data key stays on the server. Enter the <strong>admin token you invented</strong> once — with <strong>Remember on this device</strong> on, it is saved only on this device, never sent anywhere except to this app. Only use this on your own phone. Uses ~40 Twelve Data credits for all 8 instruments (~5 for one instrument, e.g. XAU/USD only). Keep this page open while it runs (Render free sleeps when idle; partial results are saved per instrument and reload with <strong>Load latest job</strong> after a refresh).</p>
     <div class="row">
       <input id="adminToken" type="password" placeholder="admin token (yours, from server settings)" autocomplete="off" aria-label="admin token (yours, from server settings)">
+      <label class="checkRow"><input id="rememberAdminToken" type="checkbox" checked> Remember on this device</label>
+      <button type="button" id="clearAdminTokenBtn" class="secondary">Clear saved token</button>
       <select id="backtestYears" aria-label="Select option">
         <option value="1">1 year</option>
         <option value="3" selected>3 years</option>

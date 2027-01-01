@@ -151,6 +151,8 @@ function clearRenderedData() {
   try {
     localStorage.removeItem('signalsFavs');
     localStorage.removeItem('signalsPrefs');
+    localStorage.removeItem('fw_admin_token');
+    const at=$('adminToken'); if(at) at.value='';
   } catch {}
   document.dispatchEvent(new CustomEvent('signals:logout'));
 }
@@ -380,7 +382,7 @@ function broadcastPlainError(e) {
 }
 function broadcastNeedToken() {
   if ($('adminToken').value.trim()) return false;
-  broadcastShow('❌ Enter your admin token first — it is at the very top of this Admin screen (scroll up). It is never stored.', 'error');
+  broadcastShow('❌ Enter your admin token first — it is at the very top of this Admin screen (scroll up).', 'error');
   const t = $('adminToken');
   t.scrollIntoView({ block: 'center', behavior: 'smooth' });
   setTimeout(() => t.focus(), 400);
@@ -707,6 +709,7 @@ async function refreshAuth() {
   }
   currentUser = user || null;
   document.body.classList.toggle('is-admin', Boolean(user && user.isAdmin));
+  if (user && user.isAdmin) restoreAdminToken();
   if (user) {
     markHasAccount();
     document.body.classList.remove('auth-locked');
@@ -854,8 +857,31 @@ async function loadCalendar() {
 })();
 refreshAuth().catch(() => { if (!bootResolved) showBootRetry(); else showAuthWall(); });
 
-// Admin Phase 4 backtest: token lives only in this input + request header.
-// Never localStorage, never logged. Polling keeps Render free awake.
+// Admin token remember: saved only in this device's localStorage when the
+// owner leaves the toggle on; sent only to this app as x-admin-token.
+function restoreAdminToken() {
+  try {
+    const saved = localStorage.getItem('fw_admin_token');
+    if (saved && !$('adminToken').value) $('adminToken').value = saved;
+  } catch {}
+}
+function persistAdminToken() {
+  try {
+    if ($('rememberAdminToken') && $('rememberAdminToken').checked && $('adminToken').value) {
+      localStorage.setItem('fw_admin_token', $('adminToken').value);
+    } else if ($('rememberAdminToken') && !$('rememberAdminToken').checked) {
+      localStorage.removeItem('fw_admin_token');
+    }
+  } catch {}
+}
+$('adminToken').addEventListener('input', persistAdminToken);
+$('rememberAdminToken').addEventListener('change', persistAdminToken);
+$('clearAdminTokenBtn').addEventListener('click', () => {
+  try { localStorage.removeItem('fw_admin_token'); } catch {}
+  $('adminToken').value = '';
+  $('backtestMsg').textContent = 'Saved admin token cleared from this device.';
+});
+// Admin Phase 4 backtest. Polling keeps Render free awake.
 let backtestPoll = null;
 async function adminApi(path, opts = {}) {
   // Client timeout: a waking/busy Render free instance must never leave
@@ -879,6 +905,7 @@ async function adminApi(path, opts = {}) {
     err.status = res.status; err.code = data.code || '';
     throw err;
   }
+  persistAdminToken();
   return { status: res.status, data };
 }
 function showBacktestJob(job) {
