@@ -47,7 +47,7 @@ test('every signal/market card is fully tappable into detail with Back', () => {
   assert.match(app, /historyRow" data-open-symbol=/);
   assert.match(app, /linkBtn" data-open-symbol=/); // insights rows
   assert.match(app, /closest\('\[data-open-symbol\]'\)/);
-  assert.match(app, /← Back/);
+  assert.match(app, /FWIcon\('back'\)/);
   assert.match(css, /#panel-markets\.detail-open>\*:not\(#marketDetail\)\{display:none\}/);
   assert.match(app, /function closeMarketDetail\(\)/);
   assert.match(app, /detailReturnTab/);
@@ -77,7 +77,7 @@ test('auth: unauthenticated taps go to login and return to the intent', () => {
 });
 
 test('service worker bumped for the new UI', () => {
-  assert.match(sw, /signals-app-v33/);
+  assert.match(sw, /signals-app-v34/);
 });
 
 test('detail is compact 2-column tiles, labels never vertical', () => {

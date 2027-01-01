@@ -41,10 +41,10 @@
   const openScreenLater = name => { if (window.SignalsScreens) window.SignalsScreens.open(name); };
 
   // ---- Bottom nav: Home / Signals / News / Tools (Journal via drawer) ----
-  const NAV = { markets: '🏠 Home', signals: '📈 Signals', calendar: '📰 News', more: '🧰 Tools' };
+  const NAV = { markets: ['home', 'Home'], signals: ['signals', 'Signals'], calendar: ['news', 'News'], more: ['tools', 'Tools'] };
   document.querySelectorAll('.tabBtn').forEach(b => {
     if (b.dataset.tab === 'journal') { b.style.display = 'none'; return; }
-    if (NAV[b.dataset.tab]) b.innerHTML = '<span aria-hidden="true">' + NAV[b.dataset.tab].split(' ')[0] + '</span>' + NAV[b.dataset.tab].split(' ')[1];
+    if (NAV[b.dataset.tab]) b.innerHTML = window.FWIcon(NAV[b.dataset.tab][0]) + '<span>' + NAV[b.dataset.tab][1] + '</span>';
   });
   const nav = document.querySelector('.tabNav'); if (nav) nav.classList.add('nav4');
 
@@ -54,16 +54,16 @@
   drawer.innerHTML = `<div id="drawerOverlay" class="drawerOverlay hidden"></div>
   <aside id="drawer" class="drawer hidden" aria-label="Menu">
     <div class="drawerHead"><strong>ForexWise Signals</strong><small>Live Buy/Sell</small></div>
-    <button type="button" class="drawerVip" data-drawer="premium">⭐ Premium — coming soon (payments off)</button>
-    ${[['markets', '🏠 Home'], ['signals', '📈 Signals'], ['journal', '📓 Journal'], ['calendar', '📰 News & Calendar'], ['more', '🧰 Tools'], ['insights', '💡 Insights & Education'], ['research', '🔬 Research'], ['settings', '⚙️ Settings'], ['manual', '📖 User Manual'], ['support', '❓ Help & Support'], ['about', 'ℹ️ About'], ['privacy', '🔒 Privacy & Policies'], ['admin', '🔐 Admin (owner only)'], ['share', '↗️ Share App']]
-      .map(([k, label]) => `<button type="button" class="drawerItem" data-drawer="${k}">${label}</button>`).join('')}
+    <button type="button" class="drawerVip" data-drawer="premium">${window.FWIcon('crown')} Premium — coming soon (payments off)</button>
+    ${[['markets', 'home', 'Home'], ['signals', 'signals', 'Signals'], ['journal', 'journal', 'Journal'], ['calendar', 'news', 'News & Calendar'], ['more', 'tools', 'Tools'], ['insights', 'bulb', 'Insights & Education'], ['research', 'flask', 'Research'], ['settings', 'gear', 'Settings'], ['manual', 'book', 'User Manual'], ['support', 'help', 'Help & Support'], ['about', 'info', 'About'], ['privacy', 'lock', 'Privacy & Policies'], ['admin', 'shield', 'Admin (owner only)'], ['share', 'share', 'Share App']]
+      .map(([k, icon, label]) => `<button type="button" class="drawerItem" data-drawer="${k}">${window.FWIcon(icon)}<span>${label}</span></button>`).join('')}
     <small class="muted">Market analysis for education. Trading involves risk; past performance does not guarantee future results.</small>
   </aside>`;
   document.body.appendChild(drawer);
   const burger = document.createElement('button');
-  burger.type = 'button'; burger.className = 'secondary iconBtn'; burger.textContent = '☰'; burger.setAttribute('aria-label', 'Open menu');
+  burger.type = 'button'; burger.className = 'secondary iconBtn'; burger.innerHTML = window.FWIcon('menu'); burger.setAttribute('aria-label', 'Open menu');
   const bell = document.createElement('button');
-  bell.type = 'button'; bell.className = 'secondary iconBtn'; bell.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>'; bell.classList.add('roundIcon'); bell.setAttribute('aria-label', 'Notifications'); bell.title = 'Notifications';
+  bell.type = 'button'; bell.className = 'secondary iconBtn'; bell.innerHTML = window.FWIcon('bell'); bell.classList.add('roundIcon'); bell.setAttribute('aria-label', 'Notifications'); bell.title = 'Notifications';
   if (top) { top.prepend(burger); top.appendChild(bell); }
   const toggleDrawer = open => { $('drawer').classList.toggle('hidden', !open); $('drawerOverlay').classList.toggle('hidden', !open); };
   burger.onclick = () => toggleDrawer(true);
@@ -134,13 +134,13 @@
       <div class="pairChips" id="pairChips" aria-label="Choose pair"></div>
       <div class="chartHead"><strong id="chartPair">—</strong>
         <span id="chartPrice"></span><span id="chartChange"></span>
-        <span id="chartLive" class="chartLive" hidden><span class="liveDot"></span>LIVE <span id="chartCountdown"></span></span></div>
+        <span id="chartLive" class="chartLive marketPill" hidden></span></div>
       <div class="chartTools" role="group" aria-label="Chart controls">
-        <button type="button" class="chartToolBtn" id="chartZoomOut" aria-label="Zoom out">−</button>
-        <button type="button" class="chartToolBtn" id="chartZoomIn" aria-label="Zoom in">+</button>
-        <button type="button" class="chartToolBtn" id="chartReset" aria-label="Reset chart view">⟲</button>
-        <button type="button" class="chartToolBtn chartEmaBtn" id="chartEma" aria-label="Toggle EMA 20 line" aria-pressed="true">EMA</button>
-        <button type="button" class="chartToolBtn" id="chartExpand" aria-label="Expand chart full screen">⛶</button>
+        <button type="button" class="chartToolBtn" id="chartZoomOut" aria-label="Zoom out">${window.FWIcon('minus')}</button>
+        <button type="button" class="chartToolBtn" id="chartZoomIn" aria-label="Zoom in">${window.FWIcon('plus')}</button>
+        <button type="button" class="chartToolBtn" id="chartReset" aria-label="Reset chart view">${window.FWIcon('reset')}</button>
+        <button type="button" class="chartToolBtn chartEmaBtn" id="chartEma" aria-label="Toggle EMA 20 line" aria-pressed="true">${window.FWIcon('trend')}<span>EMA</span></button>
+        <button type="button" class="chartToolBtn" id="chartExpand" aria-label="Expand chart full screen">${window.FWIcon('expand')}</button>
       </div>
       <p class="chartReadout" id="chartReadout" aria-live="polite"></p>
       <canvas id="chartCanvas" height="220" aria-label="Candlestick chart. Drag to pan, pinch or use plus and minus to zoom, long-press for crosshair, double-tap to reset."></canvas>
@@ -161,7 +161,7 @@
       fetch('/api/status').then(r => r.json()).then(st => {
         const b = $('marketHoursBanner'); if (!b || !st.marketHours) return;
         b.hidden = false;
-        b.textContent = (st.marketHours.forexGoldOpen ? '🟢 ' : '⏸️ ') + st.marketHours.label
+        b.textContent = st.marketHours.label
           + (!st.marketHours.forexGoldOpen && st.marketHours.nextOpenAt
             ? ' Next forex open: ' + kigali(st.marketHours.nextOpenAt) + '.' : '');
       }).catch(() => {});
@@ -181,8 +181,8 @@
       $('homeLatest').innerHTML = historyCache.slice(0, 5).map(s => `
         <article class="signal signalCard latestCard" data-open-symbol="${esc(s.symbol)}" role="button" tabindex="0">
           <h3>${flagsOf(s.symbol)} ${esc(s.symbol)} <span class="badge ${s.direction === 'BUY' ? 'buy' : 'sell'}">${esc(s.direction)}</span>
-          <span class="badge notrade">${esc(s.status === 'active' ? (s.marketPaused ? '⏸️ PAUSED — market closed' : 'ACTIVE') : ((s.lifecycle && s.lifecycle.label && s.lifecycle.label !== 'CLOSED') ? s.lifecycle.label : (String(s.outcome||'').includes('timeout')||String(s.outcome||'').includes('expir') ? 'EXPIRED ⏱' : s.tp2HitAt && !(s.resultR<0) ? 'TP2 DONE ✅' : s.resultR>0 ? 'CLOSED IN PROFIT ✅' : 'SL HIT ❌')))}</span>
-          <button type="button" class="favBtn" data-fav="${esc(s.id || s.symbol)}" aria-label="Favorite">${favs.has(s.id || s.symbol) ? '★' : '☆'}</button></h3>
+          <span class="badge notrade">${esc(s.status === 'active' ? (s.marketPaused ? 'PAUSED — market closed' : 'ACTIVE') : ((s.lifecycle && s.lifecycle.label && s.lifecycle.label !== 'CLOSED') ? s.lifecycle.label : (String(s.outcome||'').includes('timeout')||String(s.outcome||'').includes('expir') ? 'EXPIRED ⏱' : s.tp2HitAt && !(s.resultR<0) ? 'TP2 DONE ✅' : s.resultR>0 ? 'CLOSED IN PROFIT ✅' : 'SL HIT ❌')))}</span>
+          <button type="button" class="favBtn" data-fav="${esc(s.id || s.symbol)}" aria-label="Favorite">${window.FWIcon('star', { filled: favs.has(s.id || s.symbol) })}</button></h3>
           <small class="muted">${kigali(s.createdAt)} · H1</small>
           <div class="kvTiles">
             <div class="tile"><span class="tileLabel">Entry</span><b class="tileValue">${price(s.symbol, s.entry)}</b></div>
@@ -191,14 +191,14 @@
             ${s.status === 'active' && (s.unrealizedR === null || s.unrealizedR === undefined) ? '' :
               `<div class="tile"><span class="tileLabel">${s.status === 'active' ? 'Live R' : 'Result'}</span><b class="tileValue">${s.status === 'active' ? Number(s.unrealizedR).toFixed(2) + 'R' : (s.resultR !== null && s.resultR !== undefined ? Number(s.resultR).toFixed(2) + 'R' : '—')}</b></div>`}
           </div>
-          <button type="button" class="secondary shareBtn iconShare" data-share="${esc(s.id || s.symbol)}" aria-label="Share" title="Share">↗</button>
+          <button type="button" class="secondary shareBtn iconShare" data-share="${esc(s.id || s.symbol)}" aria-label="Share" title="Share">${window.FWIcon('share')}</button>
         </article>`).join('') || '<p class="muted">No signals yet — NO TRADE is honest.</p>';
     } catch { const el = $('homeLatest'); if (el) el.textContent = 'Signals unavailable right now.'; }
   }
   // ---- Home candlestick chart: real completed candles only ----
   // MT5-style interaction: drag pan, pinch / + − / wheel zoom,
   // long-press (or mouse hover) crosshair with OHLC readout,
-  // double-tap reset, ⛶ fullscreen. touch-action:none is scoped to
+  // double-tap reset, fullscreen. touch-action:none is scoped to
   // the canvas only, so the page still scrolls everywhere else.
   let chartPair = prefs.chartPair || 'GBP/USD';
   let chartTf = ['M5','M15','M30','H1','H4','D1'].includes(prefs.chartTf) ? prefs.chartTf : 'H1';
@@ -234,7 +234,7 @@
     const c = chartData.candles[chartView.cross];
     const chg = c.open ? ((c.close - c.open) / c.open * 100) : 0;
     const f = v => price(chartData.symbol, v);
-    ro.textContent = `${fmtChartTime(c.openTime, true)} CAT · O ${f(c.open)} H ${f(c.high)} L ${f(c.low)} C ${f(c.close)} (${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%)` + (c.forming ? ' · forming…' : '') + (c.spike ? ' · ⚠ data spike — wick clamped' : '');
+    ro.textContent = `${fmtChartTime(c.openTime, true)} CAT · O ${f(c.open)} H ${f(c.high)} L ${f(c.low)} C ${f(c.close)} (${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%)` + (c.forming ? ' · forming…' : '') + (c.spike ? ' · data spike — wick clamped' : '');
     ro.style.color = c.close >= c.open ? 'var(--green)' : 'var(--red, #f87171)';
   }
   function drawChart() {
@@ -535,7 +535,7 @@
     card.classList.toggle('chartFullscreen', on);
     document.body.classList.toggle('chart-fullscreen-open', on);
     const btn = $('chartExpand');
-    if (btn) { btn.textContent = on ? '✕' : '⛶'; btn.setAttribute('aria-label', on ? 'Close full screen chart' : 'Expand chart full screen'); }
+    if (btn) { btn.innerHTML = window.FWIcon(on ? 'close' : 'expand'); btn.setAttribute('aria-label', on ? 'Close full screen chart' : 'Expand chart full screen'); }
     if (on && card.requestFullscreen) card.requestFullscreen().catch(() => {});
     if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
     requestAnimationFrame(() => drawChart());
@@ -552,24 +552,47 @@
   function stopChartLive() {
     if (chartRefreshTimer) { clearInterval(chartRefreshTimer); chartRefreshTimer = null; }
     if (chartCountdownTimer) { clearInterval(chartCountdownTimer); chartCountdownTimer = null; }
-    const live = $('chartLive'); if (live) live.hidden = true;
+    const live = $('chartLive'); if (live) { live.hidden = true; live.innerHTML = ''; }
+  }
+  // Market status pill: green pulsing LIVE only when the market is
+  // really open with a forming candle; grey/red pause + next open
+  // when closed. A 30s recheck flips it automatically at the open
+  // (and at the close) with no reload.
+  function renderMarketPill() {
+    const pill = $('chartLive'); if (!pill || !chartData) return;
+    pill.hidden = false;
+    if (chartData.live) {
+      pill.className = 'chartLive marketPill isLive';
+      pill.innerHTML = '<span class="liveDot"></span>LIVE <span id="chartCountdown"></span>';
+    } else if (!chartData.marketOpen) {
+      pill.className = 'chartLive marketPill isClosed';
+      const next = chartData.marketState && chartData.marketState.nextOpenAt;
+      pill.innerHTML = window.FWIcon('pause', { size: 14 }) + '<span>Market Closed'
+        + (next ? ' · opens ' + kigali(next) : '') + '</span>';
+    } else {
+      pill.className = 'chartLive marketPill isStale';
+      pill.innerHTML = window.FWIcon('clock', { size: 14 }) + '<span>Delayed data</span>';
+    }
   }
   function startChartLive() {
-    stopChartLive();
-    if (!chartData || !chartData.live || !chartData.refreshMs) return;
-    const live = $('chartLive'); if (live) live.hidden = false;
+    if (chartRefreshTimer) { clearInterval(chartRefreshTimer); chartRefreshTimer = null; }
+    if (chartCountdownTimer) { clearInterval(chartCountdownTimer); chartCountdownTimer = null; }
+    if (!chartData) { stopChartLive(); return; }
+    renderMarketPill();
     const tickCountdown = () => {
       const el = $('chartCountdown'); if (!el || !chartData) return;
       const left = chartData.candleCloseAt ? Math.max(0, chartData.candleCloseAt - Date.now()) : 0;
       const sec = Math.ceil(left / 1000);
       el.textContent = '· closes ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
     };
-    tickCountdown();
-    chartCountdownTimer = setInterval(tickCountdown, 1000);
+    if (chartData.live) { tickCountdown(); chartCountdownTimer = setInterval(tickCountdown, 1000); }
+    // Open: live refresh. Closed: quiet 30s recheck so the pill (and
+    // chart) flips to LIVE by itself when the market reopens.
+    const every = chartData.live && chartData.refreshMs ? chartData.refreshMs : 30000;
     chartRefreshTimer = setInterval(() => {
       if (document.hidden || chartLoading) return; // no quota burn in background
       loadChart(true);
-    }, chartData.refreshMs);
+    }, every);
   }
   async function loadChart(silent) {
     const meta = $('chartMeta');
@@ -612,7 +635,7 @@
       const last = d.candles[d.candles.length - 1];
       const when = new Date(last.closeTime).toLocaleString('en-GB', { timeZone: 'Africa/Kigali', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' CAT';
       const stale = d.live
-        ? '🟢 LIVE — forming candle updates ' + (d.refreshMs <= 10000 ? 'every ~10s' : 'every ~60s') + '.'
+        ? 'LIVE — forming candle updates ' + (d.refreshMs <= 10000 ? 'every ~10s' : 'every ~60s') + '.'
         : !d.marketOpen
         ? ((d.marketState && d.marketState.label) || 'Market closed')
           + ' — last real candle ' + when + ' (before the close; holiday ticks are not shown).'
@@ -684,7 +707,7 @@
     const fav = e.target.closest('[data-fav]');
     if (fav) { e.stopPropagation(); if (!gated({ tab: 'markets' })) return; const id = fav.dataset.fav;
       favs.has(id) ? favs.delete(id) : favs.add(id);
-      localStorage.setItem('signalsFavs', JSON.stringify([...favs])); fav.textContent = favs.has(id) ? '★' : '☆'; return; }
+      localStorage.setItem('signalsFavs', JSON.stringify([...favs])); fav.innerHTML = window.FWIcon('star', { filled: favs.has(id) }); return; }
     const sh = e.target.closest('[data-share]');
     if (sh) { e.stopPropagation(); if (!gated({ tab: 'markets' })) return; const s = historyCache.find(x => (x.id || x.symbol) === sh.dataset.share); if (s) shareSignal(s); }
   });
@@ -711,15 +734,15 @@
       ${row('TP 2 — Final Target', s.takeProfit2, !!s.tp2HitAt, s.tp2HitAt)}
       ${row('Stop Loss', s.initialStopLoss ?? s.stopLoss, false)}
       ${breakeven ? row('Move SL to entry (trailing)', trail, true, s.lastMonitoredAt) : ''}
-      <div class="row"><button type="button" id="detailShare" aria-label="Share" title="Share">↗ Share</button>
-      <button type="button" class="secondary" id="detailFav">${favs.has(s.id || s.symbol) ? '★ Saved' : '☆ Save'}</button></div>`;
+      <div class="row"><button type="button" id="detailShare" aria-label="Share" title="Share">${window.FWIcon('share')} Share</button>
+      <button type="button" class="secondary" id="detailFav">${window.FWIcon('star', { filled: favs.has(s.id || s.symbol) })} ${favs.has(s.id || s.symbol) ? 'Saved' : 'Save'}</button></div>`;
     const slot = detail.querySelector('#detailChecklistSlot');
     if (slot) slot.appendChild(box); else detail.appendChild(box);
     box.querySelector('#detailShare').onclick = () => { if (gated({ symbol: sym, tab: 'markets' })) shareSignal(s); };
     box.querySelector('#detailFav').onclick = ev => {
       const id = s.id || s.symbol; favs.has(id) ? favs.delete(id) : favs.add(id);
       localStorage.setItem('signalsFavs', JSON.stringify([...favs]));
-      ev.target.textContent = favs.has(id) ? '★ Saved' : '☆ Save';
+      ev.target.innerHTML = window.FWIcon('star', { filled: favs.has(id) }) + ' ' + (favs.has(id) ? 'Saved' : 'Save');
     };
   }).observe(detail, { childList: true });
 
@@ -728,7 +751,7 @@
   if (newsPanel) {
     const note = document.createElement('section');
     note.className = 'card';
-    note.innerHTML = `<h2>📰 News & Calendar</h2><p class="muted">Official economic calendar + market summary generated from our own scans.
+    note.innerHTML = `<h2>${window.FWIcon('news')} News & Calendar</h2><p class="muted">Official economic calendar + market summary generated from our own scans.
       We do not scrape or invent news headlines; forecast/actual values are licensed data and are never fabricated.</p>`;
     newsPanel.prepend(note);
     for (const id of ['dailySummarySection', 'weeklyOutlookSection', 'educationSection']) {
@@ -741,11 +764,11 @@
   if (toolsPanel) {
     const grid = document.createElement('section');
     grid.className = 'card'; grid.id = 'toolsGridSection';
-    const TOOL_DEFS = [['pipCalc', '🧮', 'Pip Calculator', 'Calculate pips in seconds'], ['lotCalc', '📐', 'Lot Size Calculator', 'Lot size based on risk'],
-      ['riskCalc', '🛡️', 'Risk Calculator', 'Calculate your risk amount'], ['sessionsTool', '🕐', 'Trading Sessions', 'Session times (Kigali)'],
-      ['calendarTool', '📅', 'Economic Calendar', 'Track important events'], ['strengthTool', '💪', 'Currency Strength', 'Derived from scan bias']];
-    grid.innerHTML = `<h2>🧰 Tools</h2><div class="toolsGrid">
-      ${TOOL_DEFS.map(([id, icon, t, d]) => `<button type="button" class="toolCard" data-tool="${id}"><span class="toolIcon">${icon}</span><strong>${t}</strong><small>${d}</small></button>`).join('')}
+    const TOOL_DEFS = [['pipCalc', 'calc', 'Pip Calculator', 'Calculate pips in seconds'], ['lotCalc', 'ruler', 'Lot Size Calculator', 'Lot size based on risk'],
+      ['riskCalc', 'shield', 'Risk Calculator', 'Calculate your risk amount'], ['sessionsTool', 'clock', 'Trading Sessions', 'Session times (Kigali)'],
+      ['calendarTool', 'calendar', 'Economic Calendar', 'Track important events'], ['strengthTool', 'gauge', 'Currency Strength', 'Derived from scan bias']];
+    grid.innerHTML = `<h2>${window.FWIcon('tools')} Tools</h2><div class="toolsGrid">
+      ${TOOL_DEFS.map(([id, icon, t, d]) => `<button type="button" class="toolCard" data-tool="${id}"><span class="toolIcon">${window.FWIcon(icon, { size: 26 })}</span><strong>${t}</strong><small>${d}</small></button>`).join('')}
       </div>`;
     toolsPanel.prepend(grid);
 
@@ -756,7 +779,7 @@
     toolView.id = 'toolView'; toolView.className = 'toolView hidden';
     toolView.setAttribute('role', 'dialog'); toolView.setAttribute('aria-modal', 'true');
     toolView.innerHTML = `<div class="toolSheet">
-      <div class="toolHead"><button type="button" class="secondary backBtn" id="toolBack">← Back</button>
+      <div class="toolHead"><button type="button" class="secondary backBtn" id="toolBack">${window.FWIcon('back')}<span>Back</span></button>
       <h2 id="toolTitle" tabindex="-1">Tool</h2></div>
       <div id="toolBody"></div></div>`;
     document.body.appendChild(toolView);
@@ -887,7 +910,7 @@
     // ---- Settings + About (honest premium stays in premiumSection) ----
     const settings = document.createElement('section');
     settings.className = 'card'; settings.id = 'settingsSection';
-    settings.innerHTML = `<h2>⚙️ Settings</h2>
+    settings.innerHTML = `<h2>${window.FWIcon('gear')} Settings</h2>
       <p class="muted">NOTIFICATIONS</p>
       <label class="settingRow"><span><strong>Push Notifications</strong><br><small class="muted">Signal alerts on this device, even when the app is closed</small></span>
         <input type="checkbox" id="pushToggle"></label>
@@ -1027,7 +1050,7 @@
 
     const about = document.createElement('section');
     about.className = 'card'; about.id = 'aboutSection';
-    about.innerHTML = `<h2>ℹ️ About ForexWise Signals</h2>
+    about.innerHTML = `<h2>${window.FWIcon('info')} About ForexWise Signals</h2>
       <p><strong>How it works:</strong> completed 1h candles + 4h trend, BUY/SELL only at confluence ≥5/7 and ADX ≥30, else NO TRADE.
       TP1 ≈1.5R, TP2 ≈2.5R, initial SL 2×ATR then trailing. Results history is transparent, including losses.</p>
       <p><strong>Privacy:</strong> your journal and account are yours; API keys/tokens stay in server env, never in the browser.
@@ -1037,7 +1060,7 @@
 
     const privacy = document.createElement('section');
     privacy.className = 'card'; privacy.id = 'privacySection';
-    privacy.innerHTML = `<h2>🔒 Privacy & Policies</h2>
+    privacy.innerHTML = `<h2>${window.FWIcon('lock')} Privacy & Policies</h2>
       <p><strong>ForexWise Signals</strong></p>
       <h3>Privacy</h3>
       <p>Your account and journal are yours. We do not sell your data. Favorites and settings are stored only on this device.</p>
@@ -1071,7 +1094,7 @@
     const sec = document.createElement('section');
     sec.className = 'card';
     sec.innerHTML = `<div class="toolsGrid">${items.map(([screen, icon, t, d]) =>
-      `<button type="button" class="toolCard" data-open-screen="${screen}"><span class="toolIcon">${icon}</span><strong>${t}</strong><small>${d}</small></button>`).join('')}</div>`;
+      `<button type="button" class="toolCard" data-open-screen="${screen}"><span class="toolIcon">${window.FWIcon(icon, { size: 26 })}</span><strong>${t}</strong><small>${d}</small></button>`).join('')}</div>`;
     return sec;
   };
   const signalsSections = [...document.querySelectorAll('#panel-signals > section')];
@@ -1087,15 +1110,15 @@
     weekly: { title: 'Weekly Outlook', tab: 'calendar', nodes: [$('weeklyOutlookSection')] },
     education: { title: 'Education', tab: 'calendar', nodes: [$('educationSection')] },
     insights: { title: 'Insights & Education', tab: 'more', nodes: [menuNode([
-      ['daily', '🌅', 'Daily Market Summary', 'Today from our scans'],
-      ['weekly', '🗓️', 'Weekly Outlook', 'Bias for the week'],
-      ['education', '🎓', 'Education Lessons', 'Learn the basics'],
-      ['premium', '⭐', 'Free vs Premium', 'Coming soon — payments off']])] },
+      ['daily', 'sunrise', 'Daily Market Summary', 'Today from our scans'],
+      ['weekly', 'calendar', 'Weekly Outlook', 'Bias for the week'],
+      ['education', 'cap', 'Education Lessons', 'Learn the basics'],
+      ['premium', 'crown', 'Free vs Premium', 'Coming soon — payments off']])] },
     premium: { title: 'Free vs Premium', tab: 'more', nodes: [$('premiumSection')] },
     // Drawer screens
     research: { title: 'Research', tab: 'more', nodes: [menuNode([
-      ['researchLab', '🔬', 'Research Laboratory', 'Honest record, incl. failures'],
-      ['howItWorks', '⚙️', 'How It Works', 'Strategy rules and limits']])] },
+      ['researchLab', 'flask', 'Research Laboratory', 'Honest record, incl. failures'],
+      ['howItWorks', 'gear', 'How It Works', 'Strategy rules and limits']])] },
     researchLab: { title: 'Research Laboratory', tab: 'more', nodes: [sectionOf('researchBtn')] },
     howItWorks: { title: 'How It Works', tab: 'more',
       nodes: [byHeading('panel-more', 'How it works'), document.querySelector('#panel-markets .hero')] },
@@ -1127,7 +1150,7 @@
   screenView.id = 'screenView'; screenView.className = 'toolView hidden';
   screenView.setAttribute('role', 'dialog'); screenView.setAttribute('aria-modal', 'true');
   screenView.innerHTML = `<div class="toolSheet">
-    <div class="toolHead"><button type="button" class="secondary backBtn" id="screenBack">← Back</button>
+    <div class="toolHead"><button type="button" class="secondary backBtn" id="screenBack">${window.FWIcon('back')}<span>Back</span></button>
     <h2 id="screenTitle" tabindex="-1">Screen</h2></div>
     <div id="screenBody"></div></div>`;
   document.body.appendChild(screenView);
@@ -1218,12 +1241,12 @@
   const toolsGridEl = document.querySelector('#toolsGridSection .toolsGrid');
   if (toolsGridEl) {
     toolsGridEl.insertAdjacentHTML('beforeend', [
-      ['position', '🧮', 'Position Size', 'Exact lots from entry + SL'],
-      ['guard', '🛡️', 'Small Account Guard', '$5 / $10 / $100 check'],
-      ['portfolio', '📊', 'Portfolio Risk', 'Open risk + correlation'],
-      ['scanner', '🔎', 'Market Scanner', 'Latest scan observations'],
+      ['position', 'calc', 'Position Size', 'Exact lots from entry + SL'],
+      ['guard', 'shield', 'Small Account Guard', '$5 / $10 / $100 check'],
+      ['portfolio', 'chart', 'Portfolio Risk', 'Open risk + correlation'],
+      ['scanner', 'search', 'Market Scanner', 'Latest scan observations'],
     ].map(([screen, icon, t, d]) =>
-      `<button type="button" class="toolCard" data-open-screen="${screen}"><span class="toolIcon">${icon}</span><strong>${t}</strong><small>${d}</small></button>`).join(''));
+      `<button type="button" class="toolCard" data-open-screen="${screen}"><span class="toolIcon">${window.FWIcon(icon, { size: 26 })}</span><strong>${t}</strong><small>${d}</small></button>`).join(''));
   }
   document.querySelectorAll('#panel-more > .panelTitle').forEach(el => el.remove());
 
@@ -1232,12 +1255,12 @@
   const newsNote = document.querySelector('#panel-calendar > section');
   if (newsNote) {
     newsNote.insertAdjacentHTML('beforeend', `<div class="toolsGrid">${[
-      ['calendar', '📅', 'Economic Calendar', 'Official schedules + sessions'],
-      ['daily', '🌅', 'Daily Market Summary', 'Today from our scans'],
-      ['weekly', '🗓️', 'Weekly Outlook', 'Bias for the week'],
-      ['education', '🎓', 'Education Lessons', 'Learn the basics'],
+      ['calendar', 'calendar', 'Economic Calendar', 'Official schedules + sessions'],
+      ['daily', 'sunrise', 'Daily Market Summary', 'Today from our scans'],
+      ['weekly', 'calendar', 'Weekly Outlook', 'Bias for the week'],
+      ['education', 'cap', 'Education Lessons', 'Learn the basics'],
     ].map(([screen, icon, t, d]) =>
-      `<button type="button" class="toolCard" data-open-screen="${screen}"><span class="toolIcon">${icon}</span><strong>${t}</strong><small>${d}</small></button>`).join('')}</div>`);
+      `<button type="button" class="toolCard" data-open-screen="${screen}"><span class="toolIcon">${window.FWIcon(icon, { size: 26 })}</span><strong>${t}</strong><small>${d}</small></button>`).join('')}</div>`);
   }
 
   // Home: greeting/stats/latest only, plus entries to Markets and
@@ -1245,8 +1268,8 @@
   const homeCard = $('homeCard');
   if (homeCard) {
     homeCard.insertAdjacentHTML('beforeend', `<div class="toolsGrid">
-      <button type="button" class="toolCard" data-open-screen="markets"><span class="toolIcon">🌍</span><strong>Markets</strong><small>All instruments, latest scan</small></button>
-      <button type="button" class="toolCard" data-open-screen="overview"><span class="toolIcon">🧭</span><strong>Market Overview</strong><small>Bias counts from latest scan</small></button>
+      <button type="button" class="toolCard" data-open-screen="markets"><span class="toolIcon">${window.FWIcon('globe', { size: 26 })}</span><strong>Markets</strong><small>All instruments, latest scan</small></button>
+      <button type="button" class="toolCard" data-open-screen="overview"><span class="toolIcon">${window.FWIcon('compass', { size: 26 })}</span><strong>Market Overview</strong><small>Bias counts from latest scan</small></button>
     </div>`);
   }
 
@@ -1257,8 +1280,8 @@
     const navRow = document.createElement('section');
     navRow.className = 'card';
     navRow.innerHTML = `<div class="toolsGrid">
-      <button type="button" class="toolCard" data-open-screen="performance"><span class="toolIcon">📊</span><strong>Performance</strong><small>Losses included</small></button>
-      <button type="button" class="toolCard" data-open-screen="history"><span class="toolIcon">🗂️</span><strong>History</strong><small>Wins and losses</small></button>
+      <button type="button" class="toolCard" data-open-screen="performance"><span class="toolIcon">${window.FWIcon('chart', { size: 26 })}</span><strong>Performance</strong><small>Losses included</small></button>
+      <button type="button" class="toolCard" data-open-screen="history"><span class="toolIcon">${window.FWIcon('folder', { size: 26 })}</span><strong>History</strong><small>Wins and losses</small></button>
     </div>`;
     signalsPanel.prepend(navRow);
   }
