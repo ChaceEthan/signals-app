@@ -151,8 +151,11 @@ function clearRenderedData() {
   try {
     localStorage.removeItem('signalsFavs');
     localStorage.removeItem('signalsPrefs');
-    localStorage.removeItem('fw_admin_token');
-    const at=$('adminToken'); if(at) at.value='';
+    // NOTE: the remembered admin token is NOT cleared here. This runs on
+    // any 401/session hiccup and on boot when /api/me says logged out;
+    // wiping it there made the token "immediately disappear" for the
+    // owner. It is cleared only on explicit Logout, Clear saved token,
+    // or turning Remember off (clearAdminToken).
   } catch {}
   document.dispatchEvent(new CustomEvent('signals:logout'));
 }
@@ -710,6 +713,7 @@ async function refreshAuth() {
   currentUser = user || null;
   document.body.classList.toggle('is-admin', Boolean(user && user.isAdmin));
   if (user && user.isAdmin) restoreAdminToken();
+  else if (user) { const at=$('adminToken'); if (at) at.value=''; updateAdminTokenSaved(); }
   if (user) {
     markHasAccount();
     document.body.classList.remove('auth-locked');
@@ -728,6 +732,7 @@ async function refreshAuth() {
     $('logoutBtn').onclick = async () => {
       try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch {}
       currentUser = null; document.body.classList.remove('is-admin'); pendingIntent = null; protectedLoaded = false;
+      clearAdminToken();
       clearRenderedData();
       await clearCaches();
       $('authArea').innerHTML = '';
@@ -859,27 +864,59 @@ refreshAuth().catch(() => { if (!bootResolved) showBootRetry(); else showAuthWal
 
 // Admin token remember: saved only in this device's localStorage when the
 // owner leaves the toggle on; sent only to this app as x-admin-token.
+// Cleared ONLY on explicit Logout, Clear saved token, or toggle off —
+// never by session-expiry/boot cleanup (that was the disappearing bug).
+function adminRememberOn() {
+  const t = $('rememberAdminToken');
+  if (t) return t.checked;
+  try { return localStorage.getItem('fw_admin_remember') !== '0'; } catch { return true; }
+}
+function updateAdminTokenSaved() {
+  const el = $('adminTokenSaved'); if (!el) return;
+  let saved = false;
+  try { saved = Boolean(localStorage.getItem('fw_admin_token')); } catch {}
+  el.textContent = saved ? 'Saved on this device ✓' : '';
+  el.classList.toggle('hidden', !saved);
+}
 function restoreAdminToken() {
   try {
+    const pref = localStorage.getItem('fw_admin_remember');
+    const t = $('rememberAdminToken');
+    if (t && pref !== null) t.checked = pref !== '0';
+    if (!adminRememberOn()) { updateAdminTokenSaved(); return; }
     const saved = localStorage.getItem('fw_admin_token');
     if (saved && !$('adminToken').value) $('adminToken').value = saved;
   } catch {}
+  updateAdminTokenSaved();
 }
 function persistAdminToken() {
   try {
-    if ($('rememberAdminToken') && $('rememberAdminToken').checked && $('adminToken').value) {
+    const on = adminRememberOn();
+    localStorage.setItem('fw_admin_remember', on ? '1' : '0');
+    if (on && $('adminToken').value) {
       localStorage.setItem('fw_admin_token', $('adminToken').value);
-    } else if ($('rememberAdminToken') && !$('rememberAdminToken').checked) {
+    } else if (!on) {
       localStorage.removeItem('fw_admin_token');
     }
   } catch {}
+  updateAdminTokenSaved();
 }
+function clearAdminToken() {
+  try { localStorage.removeItem('fw_admin_token'); } catch {}
+  const at = $('adminToken'); if (at) at.value = '';
+  updateAdminTokenSaved();
+}
+window.FWRestoreAdminToken = restoreAdminToken;
 $('adminToken').addEventListener('input', persistAdminToken);
+$('adminToken').addEventListener('blur', persistAdminToken);
+$('adminToken').addEventListener('change', persistAdminToken);
 $('rememberAdminToken').addEventListener('change', persistAdminToken);
 $('clearAdminTokenBtn').addEventListener('click', () => {
-  try { localStorage.removeItem('fw_admin_token'); } catch {}
-  $('adminToken').value = '';
+  clearAdminToken();
   $('backtestMsg').textContent = 'Saved admin token cleared from this device.';
+});
+document.addEventListener('signals:login', () => {
+  if (currentUser && currentUser.isAdmin) restoreAdminToken();
 });
 // Admin Phase 4 backtest. Polling keeps Render free awake.
 let backtestPoll = null;
