@@ -267,6 +267,8 @@ CREATE TABLE IF NOT EXISTS broadcast_log (
   pruned INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE broadcast_log ADD COLUMN IF NOT EXISTS telegram_requested BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE broadcast_log ADD COLUMN IF NOT EXISTS telegram_status TEXT;
 
 -- In-app notification inbox (additive): per-user entries so an
 -- announcement/signal is visible in the app even when the phone push
