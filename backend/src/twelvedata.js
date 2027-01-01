@@ -42,7 +42,7 @@ const HOUR_MS = 3600000;
  * "YYYY-MM-DD HH:mm:ss" datetimes; we request timezone=UTC, so a naive
  * datetime is read as UTC. Throws MarketDataError on an error payload.
  */
-function parseTimeSeries(json) {
+function parseTimeSeries(json, intervalMs = HOUR_MS) {
   if (!json || typeof json !== 'object') {
     throw new MarketDataError('Twelve Data: empty/invalid response', 'provider_error');
   }
@@ -65,7 +65,7 @@ function parseTimeSeries(json) {
       openTime,
       open: Number(v.open), high: Number(v.high), low: Number(v.low), close: Number(v.close),
       volume: v.volume === undefined ? 0 : Number(v.volume),
-      closeTime: openTime + HOUR_MS - 1,
+      closeTime: openTime + intervalMs - 1,
     });
   }
   return candles.sort((a, b) => a.openTime - b.openTime);
@@ -90,16 +90,16 @@ function createTwelveDataProvider({
 } = {}) {
   const configured = Boolean(apiKey && String(apiKey).trim());
 
-  async function fetchHourlyCandles(instrument, { limit = 300, now = nowFn(), reuseStaleCache = false } = {}) {
+  async function fetchCandles(instrument, { interval='1h', intervalMs=HOUR_MS, limit = 300, now = nowFn(), reuseStaleCache = false, cacheBucketMs = HOUR_MS } = {}) {
     const symbol = instrument.providers.twelvedata;
     if (!configured) {
       throw new MarketDataError(
         `${instrument.symbol}: Twelve Data not configured (TWELVEDATA_API_KEY not set in host env) — forex/metals disabled, crypto still works`,
         'provider_not_configured');
     }
-    const cacheKey = `twelvedata:${symbol}:1h:${limit}`;
+    const cacheKey = `twelvedata:${symbol}:${interval}:${limit}`;
     if (cache) {
-      const cached = cache.get(cacheKey, now);
+      const cached = cache.get(cacheKey, now, cacheBucketMs);
       if (cached) return cached;
       // Market closed (weekend): last completed candles cannot change,
       // so reuse any cached copy instead of spending a credit per hour.
@@ -110,7 +110,7 @@ function createTwelveDataProvider({
     }
     if (budget) await budget.acquire(); // daily cap + per-minute pacing + cooldown
     const params = new URLSearchParams({
-      symbol, interval: '1h', outputsize: String(limit),
+      symbol, interval, outputsize: String(limit),
       timezone: 'UTC', apikey: String(apiKey),
     });
     let res;
@@ -135,10 +135,12 @@ function createTwelveDataProvider({
         `Twelve Data error ${code} for ${symbol}: ${(json && json.message) || res.statusText || 'request failed'}`,
         code === 429 ? 'rate_limited' : 'provider_error');
     }
-    const candles = parseTimeSeries(json);
+    const candles = parseTimeSeries(json, intervalMs);
     if (cache) cache.set(cacheKey, candles, now);
     return candles;
   }
+
+  const fetchHourlyCandles = (instrument, opts={}) => fetchCandles(instrument, {...opts, interval:'1h', intervalMs:HOUR_MS});
 
   /**
    * Paginated H1 history for the Phase 4 backtest (5000 bars/request,
@@ -231,7 +233,7 @@ function createTwelveDataProvider({
     if (!Number.isFinite(price) || price <= 0) throw new MarketDataError(`Twelve Data price missing for ${symbol}`, 'provider_error');
     return price;
   }
-  return { name: 'twelvedata', configured, fetchHourlyCandles, fetchHistory, fetchPrice };
+  return { name: 'twelvedata', configured, fetchCandles, fetchHourlyCandles, fetchHistory, fetchPrice };
 }
 
 module.exports = { createTwelveDataProvider, parseTimeSeries, parseDateTimeUtc };

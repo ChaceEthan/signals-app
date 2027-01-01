@@ -124,8 +124,12 @@
     <div class="chartCard" id="homeChart">
       <div class="sectionHead"><h3>Market Chart</h3>
         <div class="tfToggle" role="group" aria-label="Timeframe">
+          <button type="button" class="tfBtn" data-tf="M5">M5</button>
+          <button type="button" class="tfBtn" data-tf="M15">M15</button>
+          <button type="button" class="tfBtn" data-tf="M30">M30</button>
           <button type="button" class="tfBtn" data-tf="H1">H1</button>
           <button type="button" class="tfBtn" data-tf="H4">H4</button>
+          <button type="button" class="tfBtn" data-tf="D1">D1</button>
         </div></div>
       <div class="pairChips" id="pairChips" aria-label="Choose pair"></div>
       <div class="chartHead"><strong id="chartPair">—</strong>
@@ -183,7 +187,7 @@
   }
   // ---- Home candlestick chart: real completed candles only ----
   let chartPair = prefs.chartPair || 'GBP/USD';
-  let chartTf = prefs.chartTf === 'H4' ? 'H4' : 'H1';
+  let chartTf = ['M5','M15','M30','H1','H4','D1'].includes(prefs.chartTf) ? prefs.chartTf : 'H1';
   let chartData = null;
   function drawChart() {
     const canvas = $('chartCanvas');
@@ -276,7 +280,7 @@
           + (d.marketState && d.marketState.nextOpenAt ? ' Next open ' + kigali(d.marketState.nextOpenAt) + '.' : '')
         : d.freshness && d.freshness.stale ? 'Stale — last completed candle ' + when + '.' : 'Last completed candle ' + when + '.';
       const sig = d.activeSignal ? ` Active ${d.activeSignal.direction} levels shown.` : '';
-      if (meta) meta.textContent = stale + sig + ' Completed candles only.';
+      if (meta) meta.textContent = stale + sig + ' Completed candles only. Signals use H1/H4 — chart timeframe does not change them.';
       drawChart();
     } catch {
       if (meta) meta.textContent = 'Chart unavailable right now — no data is invented.';

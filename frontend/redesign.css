@@ -75,7 +75,7 @@ body.authed #authWall { display: none; }
 .pairChips::-webkit-scrollbar{display:none}
 .pairChip{flex:0 0 auto;padding:8px 12px;min-height:38px;border-radius:999px;background:var(--surface);color:var(--text);border:1px solid var(--border);font-weight:700}
 .pairChip.active{background:var(--green);color:#04120a;border-color:var(--green)}
-.tfToggle{display:flex;gap:6px}
+.tfToggle{display:flex;gap:6px;overflow-x:auto;max-width:62%;scrollbar-width:none;padding-bottom:2px}.tfToggle::-webkit-scrollbar{display:none}.tfBtn{flex:0 0 auto}
 .tfBtn{padding:8px 14px;min-height:38px;border-radius:10px;background:var(--surface);color:var(--text);border:1px solid var(--border);font-weight:800}
 .tfBtn.active{background:var(--green);color:#04120a;border-color:var(--green)}
 .chartHead{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin:2px 0 6px;min-width:0}

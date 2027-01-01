@@ -1350,8 +1350,8 @@ function createApp({
           return sendJson(res, 404, { available: false, error: 'Unknown or disabled pair.' });
         }
         const timeframe = String(url.searchParams.get('timeframe') || 'H1').toUpperCase();
-        if (!['H1', 'H4'].includes(timeframe)) {
-          return sendJson(res, 400, { available: false, error: 'Timeframe must be H1 or H4.' });
+        if (!['M5','M15','M30','H1','H4','D1'].includes(timeframe)) {
+          return sendJson(res, 400, { available: false, error: 'Timeframe must be M5, M15, M30, H1, H4 or D1.' });
         }
         try {
           const chart = await market.getChartCandles(instrument, { now: nowFn(), timeframe });
