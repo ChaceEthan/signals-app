@@ -19,5 +19,5 @@ test('PAUSED only via marketPaused on active; UI has no bare CLOSED badge or pub
   assert.match(redesign,/SL HIT ❌/); assert.match(redesign,/TP2 DONE ✅/); assert.match(redesign,/EXPIRED ⏱/);
   assert.match(app,/s\.marketPaused \? '⏸️ PAUSED — market closed'/);
   assert.doesNotMatch(app,/Publishing restricted — app-only/);
-  assert.match(read('frontend/sw.js'),/signals-app-v45/);
+  assert.match(read('frontend/sw.js'),/signals-app-v46/);
 });
