@@ -289,6 +289,35 @@ CREATE INDEX IF NOT EXISTS notifications_user_idx ON notifications(user_id, crea
 CREATE UNIQUE INDEX IF NOT EXISTS notifications_dedupe_idx
   ON notifications(user_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
 
+-- Feedback + privacy-safe analytics + client errors (additive).
+-- Analytics rows hold only a daily-rotating user hash: no user id,
+-- email, IP address or device fingerprint is ever stored.
+CREATE TABLE IF NOT EXISTS feedback (
+  id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  email TEXT,
+  category TEXT NOT NULL DEFAULT 'other',
+  message TEXT NOT NULL,
+  resolved_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS analytics_events (
+  id TEXT PRIMARY KEY,
+  day TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  screen TEXT,
+  user_hash TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS analytics_events_day_idx ON analytics_events(day);
+CREATE TABLE IF NOT EXISTS client_errors (
+  id TEXT PRIMARY KEY,
+  message TEXT NOT NULL,
+  stack TEXT NOT NULL DEFAULT '',
+  screen TEXT NOT NULL DEFAULT 'other',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE OR REPLACE FUNCTION signals_reject_creation_update() RETURNS trigger AS $$
 BEGIN
   IF NEW.creation IS DISTINCT FROM OLD.creation
@@ -339,6 +368,7 @@ const TABLES = [
   'telegram_outbox', 'instrument_overrides', 'latest_results', 'backtest_jobs',
   'candle_cache', 'backtest_checkpoints', 'journal_trades', 'user_preferences',
   'scheduler_heartbeats', 'push_subscriptions', 'password_reset_tokens', 'broadcast_log', 'notifications',
+  'feedback', 'analytics_events', 'client_errors',
 ];
 
 module.exports = { MIGRATION_SQL, TABLES };

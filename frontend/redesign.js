@@ -55,7 +55,7 @@
   <aside id="drawer" class="drawer hidden" aria-label="Menu">
     <div class="drawerHead"><strong>ForexWise Signals</strong><small>Live Buy/Sell</small></div>
     <button type="button" class="drawerVip" data-drawer="premium">${window.FWIcon('crown')} Premium — coming soon (payments off)</button>
-    ${[['markets', 'home', 'Home'], ['signals', 'signals', 'Signals'], ['journal', 'journal', 'Journal'], ['calendar', 'news', 'News & Calendar'], ['more', 'tools', 'Tools'], ['insights', 'bulb', 'Insights & Education'], ['research', 'flask', 'Research'], ['settings', 'gear', 'Settings'], ['manual', 'book', 'User Manual'], ['support', 'help', 'Help & Support'], ['about', 'info', 'About'], ['privacy', 'lock', 'Privacy & Policies'], ['admin', 'shield', 'Admin (owner only)'], ['share', 'share', 'Share App']]
+    ${[['markets', 'home', 'Home'], ['signals', 'signals', 'Signals'], ['journal', 'journal', 'Journal'], ['calendar', 'news', 'News & Calendar'], ['more', 'tools', 'Tools'], ['insights', 'bulb', 'Insights & Education'], ['research', 'flask', 'Research'], ['settings', 'gear', 'Settings'], ['manual', 'book', 'User Manual'], ['support', 'help', 'Help & Support'], ['feedback', 'help', 'Send Feedback'], ['about', 'info', 'About'], ['privacy', 'lock', 'Privacy & Policies'], ['admin', 'shield', 'Admin (owner only)'], ['share', 'share', 'Share App']]
       .map(([k, icon, label]) => `<button type="button" class="drawerItem" data-drawer="${k}"${(k==='admin'||k==='research')?' data-admin-only hidden':''}>${window.FWIcon(icon)}<span>${label}</span></button>`).join('')}
     <small class="muted">Market analysis for education. Trading involves risk; past performance does not guarantee future results.</small>
   </aside>`;
@@ -102,7 +102,7 @@
     if (['markets', 'signals', 'journal', 'calendar', 'more'].includes(k)) gotoSection(k);
     else if (k === 'settings') gotoSection('more', 'settingsSection');
     else if (k === 'premium') gotoSection('more', 'premiumSection');
-    else if (k === 'insights' || k === 'research' || k === 'admin' || k === 'privacy') openScreenLater(k);
+    else if (k === 'insights' || k === 'research' || k === 'admin' || k === 'privacy' || k === 'feedback') openScreenLater(k);
     else if (k === 'manual' || k === 'about' || k === 'support') gotoSection('more', 'aboutSection');
     else if (k === 'share') {
       const text = 'ForexWise Signals — market analysis, transparent history including losses: ' + location.origin;
@@ -1131,7 +1131,7 @@
     privacy.innerHTML = `<h2>${window.FWIcon('lock')} Privacy & Policies</h2>
       <p><strong>ForexWise Signals</strong></p>
       <h3>Privacy</h3>
-      <p>Your account and journal are yours. We do not sell your data. Favorites and settings are stored only on this device.</p>
+      <p>Your account and journal are yours. We do not sell your data. Favorites and settings are stored only on this device. We count app usage in aggregate only (daily active users via a daily-rotating hash, screen views, signups) — no IP address, email or device fingerprint is stored for analytics. Feedback you send is stored with your account email so the owner can reply. Automatic error reports contain a sanitized message only, with emails and tokens removed.</p>
       <h3>Data & keys</h3>
       <p>API keys and tokens stay in server environment settings, never in the browser or in code. Some instruments are shown in the app only and are not sent to Telegram.</p>
       <h3>Risk policy</h3>
@@ -1139,8 +1139,19 @@
       <h3>Terms</h3>
       <p>Premium is coming soon, focused on advanced analysis, tools and alerts — payments are off for now. Confluence (x/7) is an indicator count, not a win probability. NO TRADE is a normal result.</p>
       <h3>Support</h3>
-      <p>Message the owner on Telegram: @KIGALIFOREXSIGNALS.</p>`;
+      <p>Use Send Feedback in the menu, or message the owner on Telegram: @KIGALIFOREXSIGNALS.</p>`;
     toolsPanel.appendChild(privacy);
+    const feedback = document.createElement('section');
+    feedback.className = 'card'; feedback.id = 'feedbackSection';
+    feedback.innerHTML = `<h2>${window.FWIcon('help')} Send Feedback</h2>
+      <p class="muted">Tell us what is broken, confusing or missing. Your message goes to the owner only.</p>
+      <div class="row"><select id="feedbackCategory" aria-label="Feedback category">
+        <option value="bug">Bug / problem</option><option value="idea">Idea</option>
+        <option value="question">Question</option><option value="other">Other</option></select></div>
+      <div class="row"><textarea id="feedbackMessage" maxlength="1000" rows="5" placeholder="Your message (max 1000 characters)" aria-label="Feedback message"></textarea></div>
+      <div class="row"><button type="button" id="feedbackSendBtn">Send feedback</button></div>
+      <p id="feedbackMsg" class="msg" role="status" aria-live="polite"></p>`;
+    toolsPanel.appendChild(feedback);
   }
 
   // ---- Notifications inbox: bell opens this, not Settings ----
@@ -1307,6 +1318,7 @@
     notificationDetail: { title: 'Notification', tab: 'markets', nodes: [$('notificationDetailSection')] },
     about: { title: 'About / Manual / Support', tab: 'more', nodes: [$('aboutSection')] },
     privacy: { title: 'Privacy & Policies', tab: 'more', nodes: [$('privacySection')] },
+    feedback: { title: 'Send Feedback', tab: 'more', nodes: [$('feedbackSection')] },
     // Home extras
     markets: { title: 'Markets', tab: 'markets', nodes: [$('signalsSection')] },
     overview: { title: 'Market Overview', tab: 'markets', nodes: [byHeading('panel-markets', 'Market overview')] },
@@ -1322,7 +1334,7 @@
   const SECTION_SCREEN = {
     dailySummarySection: 'daily', weeklyOutlookSection: 'weekly',
     educationSection: 'education', premiumSection: 'premium',
-    settingsSection: 'settings', aboutSection: 'about', privacySection: 'privacy',
+    settingsSection: 'settings', aboutSection: 'about', privacySection: 'privacy', feedbackSection: 'feedback',
     guardSection: 'guard', riskSection: 'portfolio',
     scannerSection: 'scanner', adminSection: 'admin',
   };
@@ -1353,6 +1365,7 @@
     document.body.classList.add('tool-open');
     screenView.scrollTop = 0;
     screenView.querySelector('#screenTitle').focus({ preventScroll: true });
+    if (window.FWTrackScreen) window.FWTrackScreen(name === 'markets' ? 'home' : name);
   }
   function closeScreen() {
     const tab = screenReturnTab || (currentScreen ? SCREENS[currentScreen].tab : 'markets');

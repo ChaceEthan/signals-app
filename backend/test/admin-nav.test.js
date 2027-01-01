@@ -14,7 +14,7 @@ test('admin nav: no stale NAV string split; screen system reachable', () => {
   assert.match(red, /const NAV = \{ markets: \['home', 'Home'\]/);
   // Drawer Admin opens its own screen; guard keeps normal users out.
   assert.match(red, /\['admin', 'shield', 'Admin \(owner only\)'\]/);
-  assert.match(red, /k === 'insights' \|\| k === 'research' \|\| k === 'admin' \|\| k === 'privacy'\) openScreenLater\(k\)/);
+  assert.match(red, /k === 'insights' \|\| k === 'research' \|\| k === 'admin' \|\| k === 'privacy' || k === 'feedback'\) openScreenLater\(k\)/);
   assert.match(red, /admin: \{ title: 'Admin \(owner only\)', tab: 'more', nodes: \[\$\('adminSection'\)\] \}/);
   assert.match(red, /name==='admin'.*isAdmin\(\)/);
   assert.match(red, /window\.SignalsScreens = \{/);
@@ -28,5 +28,5 @@ test('admin nav: no stale NAV string split; screen system reachable', () => {
   assert.match(red, /history: \{ title: 'History', tab: 'signals', nodes: \[signalsSections\[2\]\] \}/);
   assert.match(red, /data-open-screen="performance"/);
   assert.match(red, /data-open-screen="history"/);
-  assert.match(read('frontend/sw.js'), /signals-app-v50/);
+  assert.match(read('frontend/sw.js'), /signals-app-v51/);
 });

@@ -55,6 +55,7 @@ function emptyData() {
     telegramOutbox: [], instrumentOverrides: {}, latest: {}, backtestJobs: [],
     journalTrades: [], userPreferences: {},
     pushSubscriptions: [], passwordResetTokens: [], broadcastLog: [], notifications: [],
+    feedback: [], analyticsEvents: [], clientErrors: [],
     backtestCheckpoints: {}, schedulerHeartbeats: [],
   };
 }
@@ -675,6 +676,74 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
       }
       if (count) await persist('onDeleteAllNotifications', () => {}, userId, at);
       return count;
+    },
+
+    // Feedback / analytics / client errors (privacy-safe, self-hosted).
+    async addFeedback(entry) {
+      assertReady();
+      const record = { id: crypto.randomUUID(), userId: entry.userId, email: entry.email || null,
+        category: entry.category, message: entry.message, resolvedAt: null,
+        createdAt: entry.createdAt || new Date().toISOString() };
+      const previous = data.feedback;
+      data.feedback = [...(data.feedback || []), record].slice(-2000);
+      await persist('onAddFeedback', () => { data.feedback = previous; }, record);
+      return clone(record);
+    },
+    async listFeedback(limit = 100) {
+      assertReady();
+      return clone((data.feedback || []).slice().sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, limit));
+    },
+    async resolveFeedback(id, resolved = true) {
+      assertReady();
+      const f = (data.feedback || []).find(x => x.id === id);
+      if (!f) return null;
+      f.resolvedAt = resolved ? new Date().toISOString() : null;
+      await persist('onResolveFeedback', () => {}, id, f.resolvedAt);
+      return clone(f);
+    },
+    async deleteFeedback(id) {
+      assertReady();
+      const before = (data.feedback || []).length;
+      data.feedback = (data.feedback || []).filter(x => x.id !== id);
+      if (data.feedback.length === before) return false;
+      await persist('onDeleteFeedback', () => {}, id);
+      return true;
+    },
+    async recordAnalyticsEvent(entry) {
+      assertReady();
+      const record = { id: crypto.randomUUID(), day: entry.day, kind: entry.kind,
+        screen: entry.screen || null, userHash: entry.userHash || null,
+        createdAt: entry.createdAt || new Date().toISOString() };
+      const previous = data.analyticsEvents;
+      data.analyticsEvents = [...(data.analyticsEvents || []), record].slice(-20000);
+      await persist('onRecordAnalyticsEvent', () => { data.analyticsEvents = previous; }, record);
+      return clone(record);
+    },
+    async listAnalyticsEvents(sinceDay) {
+      assertReady();
+      return clone((data.analyticsEvents || []).filter(e => !sinceDay || e.day >= sinceDay));
+    },
+    async addClientError(entry) {
+      assertReady();
+      const record = { id: crypto.randomUUID(), message: entry.message,
+        stack: entry.stack || '', screen: entry.screen || 'other',
+        createdAt: entry.createdAt || new Date().toISOString() };
+      const previous = data.clientErrors;
+      data.clientErrors = [...(data.clientErrors || []), record].slice(-1000);
+      await persist('onAddClientError', () => { data.clientErrors = previous; }, record);
+      return clone(record);
+    },
+    async listClientErrors(limit = 100) {
+      assertReady();
+      return clone((data.clientErrors || []).slice().sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, limit));
+    },
+    async deleteClientError(id) {
+      assertReady();
+      const before = (data.clientErrors || []).length;
+      data.clientErrors = (data.clientErrors || []).filter(x => x.id !== id);
+      if (data.clientErrors.length === before) return false;
+      await persist('onDeleteClientError', () => {}, id);
+      return true;
     },
 
     // Password-reset tokens: only the SHA-256 hash is stored, single-use,

@@ -209,7 +209,7 @@ function createPostgresStore({
         err.code = 'postgres_unavailable';
         throw err;
       }
-      const [users, sessions, signals, events, scanRuns, outbox, overrides, latest, backtestJobs, journal, prefs, pushSubs, resetTokens, broadcastRows, notifRows] = await Promise.all([
+      const [users, sessions, signals, events, scanRuns, outbox, overrides, latest, backtestJobs, journal, prefs, pushSubs, resetTokens, broadcastRows, notifRows, feedbackRows, analyticsRows, errorRows] = await Promise.all([
         p.query('SELECT id, email, password_hash, created_at FROM users ORDER BY created_at'),
         p.query('SELECT token_hash, user_id, expires_at, created_at FROM sessions WHERE expires_at > now()'),
         p.query('SELECT * FROM signals ORDER BY created_at'),
@@ -225,6 +225,9 @@ function createPostgresStore({
         p.query('SELECT id, user_id, token_hash, expires_at, created_at FROM password_reset_tokens WHERE expires_at > now()'),
         p.query('SELECT * FROM broadcast_log ORDER BY created_at DESC LIMIT 200'),
         p.query('SELECT * FROM notifications ORDER BY created_at DESC LIMIT 5000'),
+        p.query('SELECT * FROM feedback ORDER BY created_at DESC LIMIT 2000'),
+        p.query('SELECT * FROM analytics_events ORDER BY created_at DESC LIMIT 20000'),
+        p.query('SELECT * FROM client_errors ORDER BY created_at DESC LIMIT 1000'),
       ]);
       return {
         users: users.rows.map(r => ({
@@ -266,6 +269,19 @@ function createPostgresStore({
           id: r.id, userId: r.user_id, kind: r.kind, title: r.title,
           body: r.body, link: r.link, dedupeKey: r.dedupe_key,
           readAt: r.read_at ? iso(r.read_at) : null, deletedAt: r.deleted_at ? iso(r.deleted_at) : null, createdAt: iso(r.created_at),
+        })).reverse(),
+        feedback: feedbackRows.rows.map(r => ({
+          id: r.id, userId: r.user_id, email: r.email, category: r.category,
+          message: r.message, resolvedAt: r.resolved_at ? iso(r.resolved_at) : null,
+          createdAt: iso(r.created_at),
+        })).reverse(),
+        analyticsEvents: analyticsRows.rows.map(r => ({
+          id: r.id, day: r.day, kind: r.kind, screen: r.screen,
+          userHash: r.user_hash, createdAt: iso(r.created_at),
+        })).reverse(),
+        clientErrors: errorRows.rows.map(r => ({
+          id: r.id, message: r.message, stack: r.stack, screen: r.screen,
+          createdAt: iso(r.created_at),
         })).reverse(),
         passwordResetTokens: resetTokens.rows.map(r => ({
           id: r.id, userId: r.user_id, tokenHash: r.token_hash,
@@ -592,6 +608,33 @@ function createPostgresStore({
       const p = await loadPool();
       await p.query('UPDATE notifications SET deleted_at=$2 WHERE user_id=$1 AND deleted_at IS NULL',
         [userId, deletedAt]);
+    },
+    async onAddFeedback(record) {
+      const p = await loadPool();
+      await p.query('INSERT INTO feedback (id, user_id, email, category, message, resolved_at, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        [record.id, record.userId, record.email, record.category, record.message, record.resolvedAt, record.createdAt]);
+    },
+    async onResolveFeedback(id, resolvedAt) {
+      const p = await loadPool();
+      await p.query('UPDATE feedback SET resolved_at=$2 WHERE id=$1', [id, resolvedAt]);
+    },
+    async onDeleteFeedback(id) {
+      const p = await loadPool();
+      await p.query('DELETE FROM feedback WHERE id=$1', [id]);
+    },
+    async onRecordAnalyticsEvent(record) {
+      const p = await loadPool();
+      await p.query('INSERT INTO analytics_events (id, day, kind, screen, user_hash, created_at) VALUES ($1,$2,$3,$4,$5,$6)',
+        [record.id, record.day, record.kind, record.screen, record.userHash, record.createdAt]);
+    },
+    async onAddClientError(record) {
+      const p = await loadPool();
+      await p.query('INSERT INTO client_errors (id, message, stack, screen, created_at) VALUES ($1,$2,$3,$4,$5)',
+        [record.id, record.message, record.stack, record.screen, record.createdAt]);
+    },
+    async onDeleteClientError(id) {
+      const p = await loadPool();
+      await p.query('DELETE FROM client_errors WHERE id=$1', [id]);
     },
     async onConsumePasswordResetToken(id) {
       const p = await loadPool();

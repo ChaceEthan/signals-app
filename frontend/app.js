@@ -1425,3 +1425,106 @@ if (exportBtn) exportBtn.onclick = () => {
   if (!requireAuth({ tab: 'journal' })) return;
   location.href = '/api/journal/export.csv';
 };
+
+// ---- Feedback, privacy-safe analytics, client error reports ----
+// Analytics sends only an allowlisted screen name; the server stores a
+// daily-rotating hash, never IP/email/fingerprint. Throttled per screen.
+const fwTracked = {};
+window.FWTrackScreen = screen => {
+  const allowed = ['home','signals','news','tools','journal','settings','notifications','feedback','admin','learn'];
+  const name = allowed.includes(screen) ? screen : 'other';
+  const now = Date.now();
+  if (fwTracked[name] && now - fwTracked[name] < 60000) return;
+  fwTracked[name] = now;
+  fetch('/api/analytics/event', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ screen: name }) }).catch(() => {});
+};
+document.addEventListener('click', e => {
+  const tab = e.target.closest && e.target.closest('.tabBtn[data-tab]');
+  if (tab) window.FWTrackScreen({ markets: 'home', signals: 'signals', calendar: 'news', more: 'tools', journal: 'journal' }[tab.dataset.tab] || 'other');
+});
+document.addEventListener('signals:login', () => window.FWTrackScreen('home'));
+// Sanitized error reports (server strips emails/tokens again). Max 5/session.
+let fwErrorsSent = 0;
+window.addEventListener('error', e => {
+  if (fwErrorsSent >= 5 || !e.message) return;
+  fwErrorsSent++;
+  fetch('/api/client-errors', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ message: String(e.message).slice(0, 300),
+      stack: String((e.error && e.error.stack) || '').slice(0, 1000), screen: 'other' }) }).catch(() => {});
+});
+// Feedback form (section is created by redesign.js; delegate clicks).
+document.addEventListener('click', async e => {
+  if (!e.target.closest || !e.target.closest('#feedbackSendBtn')) return;
+  const msg = $('feedbackMsg'); const btn = $('feedbackSendBtn');
+  const message = $('feedbackMessage').value.trim();
+  if (message.length < 3) { msg.textContent = 'Write a short message first.'; return; }
+  btn.disabled = true; msg.textContent = 'Sending…';
+  try {
+    const res = await fetch('/api/feedback', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ category: $('feedbackCategory').value, message }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    $('feedbackMessage').value = '';
+    msg.textContent = '✅ Thank you — your message was sent.';
+  } catch (err) { msg.textContent = '❌ ' + err.message; }
+  finally { btn.disabled = false; }
+});
+// Admin: analytics dashboard + feedback list + error reports.
+async function loadAdminAnalytics() {
+  const box = $('analyticsBox'); box.textContent = 'Loading analytics…';
+  try {
+    const { data } = await adminApi('/api/admin/analytics');
+    const today = data.days[data.days.length - 1] || {};
+    const rows = data.days.map(d => `<tr><td>${esc(d.day)}</td><td>${d.activeUsers}</td><td>${d.screenViews}</td><td>${d.signups}</td></tr>`).join('');
+    box.innerHTML = `<p><strong>Today:</strong> ${today.activeUsers || 0} active · ${today.screenViews || 0} screen views · ${today.signups || 0} signups · ${data.totalUsers} total users · ${data.openFeedback} open feedback · ${data.clientErrors} error reports</p>
+      <table><thead><tr><th>Day</th><th>Active</th><th>Views</th><th>Signups</th></tr></thead><tbody>${rows}</tbody></table>
+      <p class="muted">${esc(data.note)}</p>`;
+  } catch (err) { box.textContent = '❌ ' + err.message; }
+}
+async function loadAdminFeedback() {
+  const box = $('feedbackBox'); box.textContent = 'Loading feedback…';
+  try {
+    const { data } = await adminApi('/api/admin/feedback');
+    box.innerHTML = data.feedback.length ? data.feedback.map(f =>
+      `<div class="feedbackItem"><p><strong>${esc(f.category)}</strong> · ${esc(f.email || '')} · ${esc(String(f.createdAt).slice(0, 16).replace('T', ' '))}${f.resolvedAt ? ' · ✅ resolved' : ''}</p>
+       <p>${esc(f.message)}</p>
+       <button type="button" class="secondary" data-feedback-resolve="${esc(f.id)}">${f.resolvedAt ? 'Reopen' : 'Resolve'}</button>
+       <button type="button" class="secondary" data-feedback-delete="${esc(f.id)}">Delete</button></div>`).join('')
+      : '<p>No feedback yet.</p>';
+  } catch (err) { box.textContent = '❌ ' + err.message; }
+}
+async function loadAdminErrors() {
+  const box = $('clientErrorsBox'); box.textContent = 'Loading error reports…';
+  try {
+    const { data } = await adminApi('/api/admin/client-errors');
+    box.innerHTML = data.errors.length ? data.errors.map(x =>
+      `<div class="feedbackItem"><p><strong>${esc(x.screen)}</strong> · ${esc(String(x.createdAt).slice(0, 16).replace('T', ' '))}</p>
+       <p>${esc(x.message)}</p>
+       <button type="button" class="secondary" data-error-delete="${esc(x.id)}">Delete</button></div>`).join('')
+      : '<p>No error reports. 🎉</p>';
+  } catch (err) { box.textContent = '❌ ' + err.message; }
+}
+document.addEventListener('click', async e => {
+  const t = e.target.closest && e.target.closest('#analyticsBtn,#feedbackListBtn,#clientErrorsBtn,[data-feedback-resolve],[data-feedback-delete],[data-error-delete]');
+  if (!t) return;
+  try {
+    if (t.id === 'analyticsBtn') return loadAdminAnalytics();
+    if (t.id === 'feedbackListBtn') return loadAdminFeedback();
+    if (t.id === 'clientErrorsBtn') return loadAdminErrors();
+    if (t.dataset.feedbackResolve) {
+      const reopen = t.textContent.trim() === 'Reopen';
+      await adminApi(`/api/admin/feedback/${encodeURIComponent(t.dataset.feedbackResolve)}/resolve`,
+        { method: 'POST', body: JSON.stringify({ resolved: !reopen }) });
+      return loadAdminFeedback();
+    }
+    if (t.dataset.feedbackDelete) {
+      await adminApi(`/api/admin/feedback/${encodeURIComponent(t.dataset.feedbackDelete)}`, { method: 'DELETE' });
+      return loadAdminFeedback();
+    }
+    if (t.dataset.errorDelete) {
+      await adminApi(`/api/admin/client-errors/${encodeURIComponent(t.dataset.errorDelete)}`, { method: 'DELETE' });
+      return loadAdminErrors();
+    }
+  } catch (err) { alert(err.message); }
+});

@@ -14,6 +14,7 @@ const PAGES = {
     <p>We reply as fast as a small team can. Never send passwords, API keys or payment details to anyone claiming to be us — we will never ask for them.</p>`],
   '/privacy': ['Privacy Policy', `
     <h2>What we collect</h2><p>Your account email, a hashed password, your journal entries and app preferences. We do not sell personal data.</p>
+    <h2>Analytics, feedback and error reports</h2><p>We count app usage in aggregate only: daily active users (via a daily-rotating hash), screen views and signups. No IP address, email or device fingerprint is stored for analytics. Feedback you send in the app is stored with your account email so we can reply. Automatic error reports contain a sanitized message only, with emails and tokens removed.</p>
     <h2>Cookies</h2><p>We use one session cookie to keep you logged in. If advertising is enabled in future, Google AdSense may use cookies to serve ads; you can control ad personalisation in your Google account settings.</p>
     <h2>Your data</h2><p>Your journal and account are yours. API keys and tokens stay in server environment variables, never in the browser. Contact us to delete your account and data.</p>`],
   '/terms': ['Terms of Use', `
