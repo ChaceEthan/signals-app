@@ -74,7 +74,7 @@ test('auth wall UI: landing first, no protected fetch before login, logout clear
   const redesign = read('redesign.js');
   const css = read('redesign.css');
   const sw = read('sw.js');
-  assert.match(html, /<body class="auth-locked">/);
+  assert.match(html, /<body class="auth-locked boot-checking">/);
   assert.match(html, /id="authWall"/);
   assert.match(html, /Welcome to ForexWise Signals/);
   assert.match(html, /Risk disclosure/);
@@ -91,5 +91,5 @@ test('auth wall UI: landing first, no protected fetch before login, logout clear
   assert.match(redesign, /historyCache = \[\]/);
   // English only on the landing/app shell.
   assert.doesNotMatch(html, /Isoko|ifite|Kinyarwanda/);
-  assert.match(sw, /signals-app-v44/);
+  assert.match(sw, /signals-app-v45/);
 });

@@ -14,7 +14,14 @@
 <link rel="stylesheet" href="/styles.css">
 <link rel="stylesheet" href="/redesign.css">
 </head>
-<body class="auth-locked">
+<body class="auth-locked boot-checking">
+<div id="bootSplash" role="status" aria-label="Loading">
+  <div class="bootCard">
+    <div class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 14 21 5"/><polyline points="15 5 21 5 21 11"/></svg></span><div><strong>ForexWise Signals</strong></div></div>
+    <p id="bootMsg">Loading…</p>
+    <button type="button" id="bootRetry" class="hidden">Retry</button>
+  </div>
+</div>
 <header class="top">
   <button type="button" class="brand brandHome" id="brandHome" aria-label="ForexWise Signals — go to Home" title="Home"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 14 21 5"/><polyline points="15 5 21 5 21 11"/></svg></span><span><strong>ForexWise Signals</strong><small>TP / SL</small></span></button>
   <div id="authArea"></div>
