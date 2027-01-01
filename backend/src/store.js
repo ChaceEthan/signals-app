@@ -620,7 +620,7 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
         id: crypto.randomUUID(), userId: entry.userId,
         kind: entry.kind || 'announcement', title: entry.title,
         body: entry.body || '', link: entry.link || '/',
-        dedupeKey: entry.dedupeKey || null, readAt: null,
+        dedupeKey: entry.dedupeKey || null, readAt: null, deletedAt: null,
         createdAt: entry.createdAt || new Date().toISOString(),
       };
       const previous = data.notifications;
@@ -630,17 +630,17 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
     },
     async listNotifications(userId, limit = 50) {
       assertReady();
-      return clone((data.notifications || []).filter(n => n.userId === userId)
+      return clone((data.notifications || []).filter(n => n.userId === userId && !n.deletedAt)
         .slice().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
         .slice(0, limit));
     },
     async unreadNotificationCount(userId) {
       assertReady();
-      return (data.notifications || []).filter(n => n.userId === userId && !n.readAt).length;
+      return (data.notifications || []).filter(n => n.userId === userId && !n.readAt && !n.deletedAt).length;
     },
     async markNotificationRead(userId, id) {
       assertReady();
-      const n = (data.notifications || []).find(x => x.id === id && x.userId === userId);
+      const n = (data.notifications || []).find(x => x.id === id && x.userId === userId && !x.deletedAt);
       if (!n) return null;
       if (!n.readAt) {
         n.readAt = new Date().toISOString();
@@ -652,9 +652,28 @@ function createCoreStore({ mode, persistent, hooks = {}, requireInit = false }) 
       assertReady();
       const at = new Date().toISOString(); let count = 0;
       for (const n of data.notifications || []) {
-        if (n.userId === userId && !n.readAt) { n.readAt = at; count++; }
+        if (n.userId === userId && !n.readAt && !n.deletedAt) { n.readAt = at; count++; }
       }
       if (count) await persist('onMarkAllNotificationsRead', () => {}, userId, at);
+      return count;
+    },
+    // Soft delete: row + dedupeKey stay as a tombstone so broadcast
+    // backfill can never resurrect a deleted notification.
+    async deleteNotification(userId, id) {
+      assertReady();
+      const n = (data.notifications || []).find(x => x.id === id && x.userId === userId && !x.deletedAt);
+      if (!n) return null;
+      n.deletedAt = new Date().toISOString();
+      await persist('onDeleteNotification', () => { n.deletedAt = null; }, userId, id, n.deletedAt);
+      return clone(n);
+    },
+    async deleteAllNotifications(userId) {
+      assertReady();
+      const at = new Date().toISOString(); let count = 0;
+      for (const n of data.notifications || []) {
+        if (n.userId === userId && !n.deletedAt) { n.deletedAt = at; count++; }
+      }
+      if (count) await persist('onDeleteAllNotifications', () => {}, userId, at);
       return count;
     },
 

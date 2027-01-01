@@ -284,6 +284,7 @@ CREATE TABLE IF NOT EXISTS notifications (
   read_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS notifications_user_idx ON notifications(user_id, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS notifications_dedupe_idx
   ON notifications(user_id, dedupe_key) WHERE dedupe_key IS NOT NULL;

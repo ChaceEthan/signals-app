@@ -156,3 +156,11 @@ body.is-admin button[data-admin-only]{display:flex!important}
 .notifPreviewTitle{-webkit-line-clamp:2}
 .notifPreviewBody{-webkit-line-clamp:3}
 .notifDetailBody{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;font-size:16px;margin:12px 0 18px}
+
+.notifHeadActions{display:flex;align-items:center;gap:6px}
+.notifRow{display:flex;align-items:flex-start;border-bottom:1px solid var(--border,#26324a)}
+.notifRow .notifItem{flex:1;border-bottom:0;min-width:0}
+.notifMenuWrap{position:relative;flex:none}
+.notifDots{background:transparent;border:0;color:inherit;font-size:22px;line-height:1;padding:12px 10px;cursor:pointer;min-width:44px;min-height:44px}
+.notifMenu{position:absolute;right:0;top:44px;z-index:30;background:var(--card,#16233a);border:1px solid var(--border,#26324a);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.45);overflow:hidden}
+.notifMenu button{display:block;width:100%;text-align:left;background:transparent;border:0;color:#ff6b6b;padding:13px 18px;font-size:15px;cursor:pointer;white-space:nowrap}

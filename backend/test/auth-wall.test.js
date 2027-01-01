@@ -91,5 +91,5 @@ test('auth wall UI: landing first, no protected fetch before login, logout clear
   assert.match(redesign, /historyCache = \[\]/);
   // English only on the landing/app shell.
   assert.doesNotMatch(html, /Isoko|ifite|Kinyarwanda/);
-  assert.match(sw, /signals-app-v49/);
+  assert.match(sw, /signals-app-v50/);
 });

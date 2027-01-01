@@ -314,7 +314,7 @@ test('email reset: configured flow, single-use, sessions invalidated, expiry', a
 
 test('frontend: SW push handlers, Settings real toggle, forgot + reset page', async () => {
   const sw = read('frontend/sw.js');
-  assert.match(sw, /signals-app-v49/);
+  assert.match(sw, /signals-app-v50/);
   assert.match(sw, /addEventListener\('push'/);
   assert.match(sw, /notificationclick/);
   assert.match(sw, /showNotification/);
