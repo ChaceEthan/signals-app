@@ -254,6 +254,20 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
 );
 CREATE INDEX IF NOT EXISTS password_reset_tokens_user_idx ON password_reset_tokens(user_id);
 
+-- Admin broadcast audit log (additive): one row per announcement send.
+CREATE TABLE IF NOT EXISTS broadcast_log (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  link TEXT NOT NULL DEFAULT '/',
+  signal_like BOOLEAN NOT NULL DEFAULT false,
+  devices INTEGER NOT NULL DEFAULT 0,
+  sent INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0,
+  pruned INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE OR REPLACE FUNCTION signals_reject_creation_update() RETURNS trigger AS $$
 BEGIN
   IF NEW.creation IS DISTINCT FROM OLD.creation
@@ -303,7 +317,7 @@ const TABLES = [
   'users', 'sessions', 'signals', 'signal_events', 'scan_runs',
   'telegram_outbox', 'instrument_overrides', 'latest_results', 'backtest_jobs',
   'candle_cache', 'backtest_checkpoints', 'journal_trades', 'user_preferences',
-  'scheduler_heartbeats', 'push_subscriptions', 'password_reset_tokens',
+  'scheduler_heartbeats', 'push_subscriptions', 'password_reset_tokens', 'broadcast_log',
 ];
 
 module.exports = { MIGRATION_SQL, TABLES };

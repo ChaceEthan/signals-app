@@ -36,12 +36,12 @@ test('guard via approx rate: JPY SKIP small, OK $1000 at 1%', () => {
   const big = tools.smallAccountGuard({ balance: 1000, riskPct: 1, signals: [sig], registry, conversionRate: rate });
   assert.equal(big.rows[0].verdict, 'OK'); assert.ok(big.rows[0].riskUsd <= 10);
 });
-test('frontend: axis drag, detail sizer, SW v35', () => {
+test('frontend: axis drag, detail sizer, SW v36', () => {
   const js = read('frontend/redesign.js');
   assert.match(js, /mode = axisTap \? 'axis'/);
   assert.match(js, /chartView\.yScale = Math\.max\(0\.25/);
   assert.match(js, /Drag price scale/);
   assert.match(js, /Your account size \(risk 1%\)/);
   assert.match(js, /small-account-guard/);
-  assert.match(read('frontend/sw.js'), /signals-app-v35/);
+  assert.match(read('frontend/sw.js'), /signals-app-v36/);
 });

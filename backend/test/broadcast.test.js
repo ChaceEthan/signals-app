@@ -1,0 +1,113 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createApp } = require('../src/app');
+const { createStore } = require('../src/store');
+const { generateVapidKeys } = require('../src/push');
+const { validateBroadcast, looksLikeSignal } = require('../src/broadcast');
+const read = f => fs.readFileSync(path.join(__dirname, '../../', f), 'utf8');
+
+test('broadcast validation: lengths, in-app link only, signal-like flag', () => {
+  assert.equal(validateBroadcast({ title: 'Hi', message: 'New lesson' }).ok, true);
+  assert.equal(validateBroadcast({ title: '', message: 'x' }).ok, false);
+  assert.equal(validateBroadcast({ title: 'x'.repeat(81), message: 'x' }).ok, false);
+  assert.equal(validateBroadcast({ title: 'x', message: 'x'.repeat(241) }).ok, false);
+  assert.equal(validateBroadcast({ title: 'x', message: 'y', link: '/learn' }).ok, true);
+  assert.equal(validateBroadcast({ title: 'x', message: 'y', link: 'https://evil.example' }).ok, false);
+  assert.equal(validateBroadcast({ title: 'x', message: 'y', link: '//evil.example' }).ok, false);
+  assert.equal(looksLikeSignal('BUY EUR/USD now', 'entry 1.0850'), true);
+  assert.equal(looksLikeSignal('Guaranteed profit', 'join now'), true);
+  assert.equal(looksLikeSignal('New lesson', 'Learn risk management today'), false);
+});
+
+async function withServer(fn) {
+  const keys = generateVapidKeys();
+  const store = createStore(':memory:');
+  const sentTo = [];
+  const app = createApp({
+    store,
+    env: {
+      ADMIN_TOKEN: 'test-admin-token',
+      VAPID_PUBLIC_KEY: keys.publicKey, VAPID_PRIVATE_KEY: keys.privateKey,
+      VAPID_SUBJECT: 'mailto:owner@example.com',
+    },
+    sendPushImpl: async sub => {
+      sentTo.push(sub.endpoint);
+      return sub.endpoint.includes('dead') ? { dead: true, status: 410 } : { status: 201 };
+    },
+  });
+  await new Promise(r => app.server.listen(0, r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  try { await fn({ base, store, sentTo }); }
+  finally { await new Promise(r => app.server.close(r)); }
+}
+const admin = { 'content-type': 'application/json', 'x-admin-token': 'test-admin-token' };
+
+test('broadcast: admin gate, confirm, counts, send+prune+audit, rate limit', async () => {
+  await withServer(async ({ base, store, sentTo }) => {
+    await store.addPushSubscription('u1', { endpoint: 'https://push.example/a', keys: { p256dh: 'x', auth: 'y' } });
+    await store.addPushSubscription('u2', { endpoint: 'https://push.example/dead', keys: { p256dh: 'x', auth: 'y' } });
+
+    let res = await fetch(`${base}/api/admin/broadcast`);
+    assert.equal(res.status, 401);
+    res = await fetch(`${base}/api/admin/broadcast`, { headers: admin });
+    let data = await res.json();
+    assert.equal(data.devices, 2);
+    assert.equal(data.subscribers, 2);
+
+    // No confirm -> refused, nothing sent.
+    res = await fetch(`${base}/api/admin/broadcast`, {
+      method: 'POST', headers: admin,
+      body: JSON.stringify({ title: 'Hello', message: 'New lesson is live' }),
+    });
+    assert.equal(res.status, 400);
+    assert.equal(sentTo.length, 0);
+
+    // Signal-like -> warning until acknowledged.
+    res = await fetch(`${base}/api/admin/broadcast`, {
+      method: 'POST', headers: admin,
+      body: JSON.stringify({ title: 'BUY EUR/USD', message: 'entry 1.0850', confirm: true }),
+    });
+    assert.equal(res.status, 400);
+    assert.equal((await res.json()).code, 'signal_like_warning');
+    assert.equal(sentTo.length, 0);
+
+    res = await fetch(`${base}/api/admin/broadcast`, {
+      method: 'POST', headers: admin,
+      body: JSON.stringify({ title: 'Hello', message: 'New lesson is live', link: '/learn', confirm: true }),
+    });
+    data = await res.json();
+    assert.equal(res.status, 200);
+    assert.deepEqual([data.devices, data.sent, data.failed, data.pruned], [2, 1, 0, 1]);
+    assert.equal((await store.listPushSubscriptions()).length, 1);
+    const log = await store.listBroadcastLog();
+    assert.equal(log.length, 1);
+    assert.equal(log[0].title, 'Hello');
+
+    // 3/hour cap: two more sends pass, the fourth is limited.
+    for (let i = 0; i < 2; i++) {
+      res = await fetch(`${base}/api/admin/broadcast`, {
+        method: 'POST', headers: admin,
+        body: JSON.stringify({ title: `Update ${i}`, message: 'News', confirm: true }),
+      });
+      assert.equal(res.status, 200);
+    }
+    res = await fetch(`${base}/api/admin/broadcast`, {
+      method: 'POST', headers: admin,
+      body: JSON.stringify({ title: 'One too many', message: 'News', confirm: true }),
+    });
+    assert.equal(res.status, 429);
+  });
+});
+
+test('frontend: broadcast form, preview, confirm, SW v36', () => {
+  const html = read('frontend/index.html');
+  const js = read('frontend/app.js');
+  assert.match(html, /Broadcast notification \(owner only\)/);
+  assert.match(html, /id="broadcastTitle"/);
+  assert.match(js, /broadcastPreviewUpdate/);
+  assert.match(js, /confirm: true/);
+  assert.match(read('frontend/sw.js'), /signals-app-v36/);
+});

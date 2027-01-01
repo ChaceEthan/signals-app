@@ -297,6 +297,24 @@
       <input id="resetPassword" type="password" placeholder="New password (8+ characters)" autocomplete="new-password" aria-label="New password (8+ characters)">
       <button type="button" id="resetPasswordBtn" class="secondary">Reset password</button>
     </div>
+    <h3>Broadcast notification (owner only)</h3>
+    <p class="muted">Send an announcement push to every user who enabled notifications. Announcements only — never a trading signal. Max 3 per hour; every send is logged.</p>
+    <div class="row">
+      <input id="broadcastTitle" type="text" maxlength="80" placeholder="Title (max 80)" autocomplete="off" aria-label="Broadcast title">
+    </div>
+    <div class="row">
+      <textarea id="broadcastMessage" maxlength="240" rows="3" placeholder="Message (max 240)" aria-label="Broadcast message"></textarea>
+    </div>
+    <div class="row">
+      <input id="broadcastLink" type="text" maxlength="200" placeholder="Link path, e.g. /learn (optional)" autocomplete="off" aria-label="Broadcast link path">
+      <button type="button" id="broadcastCountBtn" class="secondary">Check subscribers</button>
+    </div>
+    <div id="broadcastPreview" class="muted" aria-live="polite"></div>
+    <div class="row">
+      <button type="button" id="broadcastSendBtn">Send broadcast</button>
+    </div>
+    <p id="broadcastMsg" class="msg" role="status"></p>
+    <div id="broadcastHistory" class="muted"></div>
     <p id="resetMsg" class="msg" role="status"></p>
     <p id="telegramTestMsg" class="msg"></p>
     <p id="backtestMsg" class="msg"></p>
