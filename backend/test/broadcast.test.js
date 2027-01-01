@@ -45,8 +45,12 @@ async function withServer(fn) {
 }
 const admin = { 'content-type': 'application/json', 'x-admin-token': 'test-admin-token' };
 
-test('broadcast: admin gate, confirm, counts, send+prune+audit, rate limit', async () => {
+test('broadcast: admin gate, counts, send+prune+audit, 10/hour limit ignoring failed', async () => {
   await withServer(async ({ base, store, sentTo }) => {
+    // 0-device / all-failed attempts never consume the hourly limit.
+    for (let i = 0; i < 12; i++) {
+      await store.addBroadcastLog({ title: `Failed ${i}`, message: 'x', devices: i % 2 ? 2 : 0, sent: 0, failed: i % 2 ? 2 : 0, pruned: 0 });
+    }
     await store.addPushSubscription('u1', { endpoint: 'https://push.example/a', keys: { p256dh: 'x', auth: 'y' } });
     await store.addPushSubscription('u2', { endpoint: 'https://push.example/dead', keys: { p256dh: 'x', auth: 'y' } });
 
@@ -82,12 +86,12 @@ test('broadcast: admin gate, confirm, counts, send+prune+audit, rate limit', asy
     assert.equal(res.status, 200);
     assert.deepEqual([data.devices, data.sent, data.failed, data.pruned], [2, 1, 0, 1]);
     assert.equal((await store.listPushSubscriptions()).length, 1);
-    const log = await store.listBroadcastLog();
-    assert.equal(log.length, 1);
+    const log = await store.listBroadcastLog(50);
+    assert.equal(log.length, 13); // 12 failed seeds + this send
     assert.equal(log[0].title, 'Hello');
 
-    // 3/hour cap: two more sends pass, the fourth is limited.
-    for (let i = 0; i < 2; i++) {
+    // 10/hour cap on accepted sends: nine more pass, the eleventh is limited.
+    for (let i = 0; i < 9; i++) {
       res = await fetch(`${base}/api/admin/broadcast`, {
         method: 'POST', headers: admin,
         body: JSON.stringify({ title: `Update ${i}`, message: 'News', confirm: true }),
@@ -99,17 +103,27 @@ test('broadcast: admin gate, confirm, counts, send+prune+audit, rate limit', asy
       body: JSON.stringify({ title: 'One too many', message: 'News', confirm: true }),
     });
     assert.equal(res.status, 429);
+    const limited = await res.json();
+    assert.match(limited.error, /Broadcast limit reached \(10 per hour\)\. Try again at .* CAT\./);
+    assert.ok(limited.retryAt && limited.retryAfterSeconds > 0);
+    assert.ok(res.headers.get('retry-after'));
   });
 });
 
-test('frontend: broadcast form, preview, confirm, SW v41', () => {
+test('frontend: broadcast form, preview, instant send no dialog, SW v42', () => {
   const html = read('frontend/index.html');
   const js = read('frontend/app.js');
   assert.match(html, /Broadcast notification \(owner only\)/);
   assert.match(html, /id="broadcastTitle"/);
   assert.match(js, /broadcastPreviewUpdate/);
   assert.match(js, /confirm: true/);
-  assert.match(read('frontend/sw.js'), /signals-app-v41/);
+  assert.doesNotMatch(js, /window\.confirm\(`Send this announcement/);
+  assert.doesNotMatch(js, /cancelled the confirmation/);
+  assert.match(js, /tapping Send broadcast sends immediately/);
+  assert.match(read('frontend/index.html'), /sends immediately, no confirmation step/);
+  assert.match(read('frontend/index.html'), /Max 10 per hour/);
+  assert.match(js, /timeZone: 'Africa\/Kigali'/); // recent log in CAT, not UTC
+  assert.match(read('frontend/sw.js'), /signals-app-v42/);
 });
 
 test('frontend regression: broadcast wired at top level, result area, plain errors', () => {
@@ -127,7 +141,7 @@ test('frontend regression: broadcast wired at top level, result area, plain erro
   assert.match(js, /Enter your admin token first/);
   assert.match(js, /Wrong admin token/);
   assert.match(js, /0 subscribers/);
-  assert.match(js, /Broadcast limit reached \(3 per hour\)/);
+  assert.match(js, /exact retry time in CAT/);
   assert.match(js, /Sending broadcast…/);
   assert.match(js, /Accepted by the push service/);
   assert.match(read('frontend/styles.css'), /\.broadcastResult\.ok/);

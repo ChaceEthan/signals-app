@@ -1082,9 +1082,23 @@
       try {
         const res = await fetch('/api/push/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
         const data = await res.json().catch(() => ({}));
-        pushState.textContent = res.ok
-          ? 'Test sent to ' + data.sent + ' device(s) — check your notifications.'
-          : (data.error || 'Test failed.');
+        if (!res.ok) { pushState.textContent = data.error || 'Test failed.'; return; }
+        pushState.textContent = 'Test sent to ' + data.sent + ' device(s) — check your notifications.';
+        // Local copy right away so the user sees feedback even if the
+        // push service is slow; same tag as the real push, so the
+        // service worker dedupes instead of alerting twice.
+        try {
+          if ('serviceWorker' in navigator && 'Notification' in window && Notification.permission === 'granted') {
+            const reg = await navigator.serviceWorker.ready;
+            await reg.showNotification(data.title || 'ForexWise Signals — test', {
+              body: data.body || 'SYSTEM TEST — NOT A TRADING SIGNAL. Push notifications work on this device.',
+              icon: '/icon-192.png', badge: '/badge-96.png',
+              tag: data.tag || ('forexwise-test-' + Date.now()),
+              renotify: true, silent: false, vibrate: [200, 100, 200],
+              data: { url: '/', kind: 'test-local-copy' },
+            });
+          }
+        } catch { /* local copy is feedback only */ }
       } catch { pushState.textContent = 'Test failed (offline?).'; }
     };
     settings.addEventListener('change', async e => {

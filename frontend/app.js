@@ -326,7 +326,7 @@ function renderMarkets() {
     document.querySelectorAll('[data-category]').forEach(b => b.classList.toggle('active', b.dataset.category === 'all')); renderMarkets(); };
 }
 
-// Admin broadcast: preview + subscriber count + confirm before send.
+// Admin broadcast: preview + subscriber count; Send sends immediately (no OK dialog).
 // Wired once at top level on load (regression: this block was nested
 // inside the clear-filter onclick, so the buttons did nothing at all).
 function broadcastPreviewUpdate() {
@@ -350,7 +350,7 @@ function broadcastPlainError(e) {
   const m = String((e && e.message) || e || 'Something went wrong.');
   if (/invalid admin token/i.test(m)) return '❌ Wrong admin token. Check the token at the top of the Admin screen and try again.';
   if (/not available/i.test(m)) return '❌ This account is not the admin account. Log in with the owner email.';
-  if (/rate|limit reached|3 per hour/i.test(m)) return '❌ Broadcast limit reached (3 per hour). Wait, then try again.';
+  if (/limit reached/i.test(m)) return '❌ ' + m; // server message carries the exact retry time in CAT
   if (/push.*not configured/i.test(m)) return '❌ Push notifications are not configured on the server yet (push keys in server settings).';
   if (/admin is not configured/i.test(m)) return '❌ Admin token is not set on the server (in server settings).';
   if (/looks like a trading signal/i.test(m)) return '❌ ' + m;
@@ -382,8 +382,15 @@ if (broadcastCountBtn) broadcastCountBtn.onclick = async () => {
     else if (!data.devices) broadcastShow('⚠️ 0 subscribers — nobody has turned Push ON yet. Open Settings → Push ON on a phone first, then check again.', 'error');
     else broadcastShow(`✅ ${data.subscribers} subscriber(s), ${data.devices} device(s) will receive it.`, 'ok');
     const hist = $('broadcastHistory');
+    const catTime = at => {
+      const d = new Date(at);
+      return Number.isNaN(d.getTime()) ? String(at || '') : new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Africa/Kigali', day: '2-digit', month: 'short',
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      }).format(d) + ' CAT';
+    };
     if (hist) hist.textContent = (data.history || []).length
-      ? 'Recent: ' + data.history.map(h => `${String(h.at).slice(0, 16).replace('T', ' ')} “${h.title}” sent ${h.sent}/${h.devices}`).join(' · ')
+      ? 'Recent: ' + data.history.map(h => `${catTime(h.at)} “${h.title}” sent ${h.sent}/${h.devices}`).join(' · ')
       : 'No broadcasts sent yet.';
   } catch (e) { broadcastShow(broadcastPlainError(e), 'error'); }
   finally { broadcastBusy(false); }
@@ -395,9 +402,7 @@ if (broadcastSendBtn) broadcastSendBtn.onclick = async () => {
   const message = $('broadcastMessage').value.trim();
   const link = $('broadcastLink').value.trim();
   if (!title || !message) { broadcastShow('❌ Title and message are required.', 'error'); return; }
-  if (!window.confirm(`Send this announcement to all subscribers?\n\nForexWise Signals — ${title}\n${message}`)) {
-    broadcastShow('Not sent — you cancelled the confirmation.'); return;
-  }
+  // No OK/confirm dialog: tapping Send broadcast sends immediately.
   broadcastBusy(true, ['broadcastSendBtn', 'Sending…']);
   broadcastShow('Sending broadcast…');
   const send = ack => adminApi('/api/admin/broadcast', {
@@ -409,10 +414,10 @@ if (broadcastSendBtn) broadcastSendBtn.onclick = async () => {
     try { ({ data } = await send(false)); }
     catch (e) {
       if (!/looks like a trading signal/i.test(e.message)) throw e;
-      if (!window.confirm('⚠️ This looks like a trading signal. Broadcasts are announcements only. Send anyway?')) {
-        broadcastShow('Not sent. Reword it as an announcement.', 'error'); return;
-      }
-      ({ data } = await send(true));
+      // No dialog here either: signal-like wording is refused with a
+      // plain message so the owner rewords it as an announcement.
+      broadcastShow('❌ Not sent — this looks like a trading signal. Broadcasts are announcements only; reword it and tap Send again.', 'error');
+      return;
     }
     if (!data.devices) broadcastShow('⚠️ Sent to 0 devices — nobody has turned Push ON yet. Settings → Push ON first.', 'error');
     else {
@@ -424,11 +429,11 @@ if (broadcastSendBtn) broadcastSendBtn.onclick = async () => {
       // also goes to the admin) dedupes in the service worker instead
       // of alerting twice.
       try {
-        if (data.tag && 'serviceWorker' in navigator && 'Notification' in window && Notification.permission === 'granted') {
+        if ('serviceWorker' in navigator && 'Notification' in window && Notification.permission === 'granted') {
           const reg = await navigator.serviceWorker.ready;
           await reg.showNotification(`📣 Your broadcast — ${title}`, {
             body: message, icon: '/icon-192.png', badge: '/badge-96.png',
-            tag: data.tag, renotify: true, silent: false, vibrate: [200, 100, 200],
+            tag: data.tag || ('forexwise-announcement-' + Date.now()), renotify: true, silent: false, vibrate: [200, 100, 200],
             data: { url: link || '/', kind: 'broadcast-admin-copy', id: data.broadcastId || '' },
           });
         }

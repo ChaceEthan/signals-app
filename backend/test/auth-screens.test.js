@@ -14,7 +14,7 @@ test('separate Register/Login screens, new visitor Register first',()=>{
  assert.match(reg,/showRegPassword/);assert.match(login,/showPassword/);
  assert.match(app,/fw_has_account/);assert.match(app,/authScreen = 'login'/);
  assert.match(app,/noSession: true/);assert.match(app,/Account created\. Now log in/);
- assert.match(read('sw.js'),/signals-app-v41/);
+ assert.match(read('sw.js'),/signals-app-v42/);
 });
 test('register with noSession creates account without session, then login works',async()=>{
  const app=createApp({store:createStore(':memory:'),env:{}});

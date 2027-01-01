@@ -17,7 +17,7 @@ test('broadcast payload: unique tag per send, kind/id marked', () => {
 
 test('SW push: always shows, renotify+vibrate, PNG icon/badge, dedupe by tag', () => {
   const sw = read('frontend/sw.js');
-  assert.match(sw, /signals-app-v41/);
+  assert.match(sw, /signals-app-v42/);
   assert.match(sw, /showNotification/);
   assert.match(sw, /renotify: true/);
   assert.match(sw, /silent: false/);
@@ -58,4 +58,14 @@ test('backend: broadcast includes sender, ignores category prefs, returns tag', 
   assert.match(block, /senderIncluded/);
   assert.match(block, /broadcastId: payloadObj\.id, tag: payloadObj\.tag/);
   assert.doesNotMatch(block, /pushNewSignals|pushTpUpdates|pushSlExpired/);
+});
+
+test('frontend: Settings test shows local copy with same tag; SW dedupes', () => {
+  const js = read('frontend/redesign.js');
+  assert.match(js, /pushTestBtn/);
+  assert.match(js, /showNotification\(data\.title/);
+  assert.match(js, /tag: data\.tag/);
+  assert.match(js, /test-local-copy/);
+  assert.match(read('backend/src/app.js'), /tag: testPayload\.tag/);
+  assert.match(read('frontend/sw.js'), /getNotifications\(\{ tag \}\)/);
 });
