@@ -109,5 +109,5 @@ test('frontend: broadcast form, preview, confirm, SW v36', () => {
   assert.match(html, /id="broadcastTitle"/);
   assert.match(js, /broadcastPreviewUpdate/);
   assert.match(js, /confirm: true/);
-  assert.match(read('frontend/sw.js'), /signals-app-v38/);
+  assert.match(read('frontend/sw.js'), /signals-app-v39/);
 });

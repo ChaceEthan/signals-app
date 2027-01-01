@@ -31,7 +31,7 @@ test('auth errors distinguish no-account, wrong password, duplicate signup', asy
     const noAccount = await post(base, '/api/auth/login', { email: 'new@b.rw', password: 'password123' });
     assert.equal(noAccount.status, 401);
     assert.equal(noAccount.body.code, 'no_account');
-    assert.match(noAccount.body.error, /Create account first/);
+    assert.match(noAccount.body.error, /Register screen first/);
 
     const signup = await post(base, '/api/auth/signup', { email: ' New@B.rw ', password: 'password123' });
     assert.equal(signup.status, 201);
