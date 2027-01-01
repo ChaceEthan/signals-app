@@ -20,6 +20,7 @@
 const binance = require('./binance');
 const { createTwelveDataProvider } = require('./twelvedata');
 const { providerFor, isMarketOpen, hoursSinceWeeklyOpen } = require('./instruments');
+const { marketState } = require('./market-hours');
 const { MarketDataError, fetchWithTimeout } = require('./fetchutil');
 
 const HOUR_MS = 3600000;
@@ -270,7 +271,10 @@ function createMarketData({
     const provider = providerFor(instrument);
     const closed = instrument.tradingHours !== '24_7' && !isMarketOpen(instrument, now);
     if (closed && !allowClosed) {
-      throw new MarketDataError(`${instrument.symbol}: market closed (weekend) — no fetch`, 'market_closed');
+      const st = marketState(instrument, now);
+      throw new MarketDataError(
+        `${instrument.symbol}: ${st.label.toLowerCase()} — no fetch, no new signal. Next open ${st.nextOpenAt || 'unknown'}.`,
+        'market_closed');
     }
     if (provider === 'twelvedata') {
       const hourly = await twelvedata.fetchHourlyCandles(instrument, { limit, now, reuseStaleCache: closed });
@@ -321,7 +325,8 @@ function createMarketData({
     if (!['H1', 'H4'].includes(tf)) {
       throw new MarketDataError(`Unsupported chart timeframe ${timeframe} (H1 or H4)`, 'bad_timeframe');
     }
-    const marketOpen = instrument.tradingHours === '24_7' || isMarketOpen(instrument, now);
+    const state = marketState(instrument, now);
+    const marketOpen = state.open;
     // limit 300 matches the scan fetch, so the chart normally hits the
     // same-hour cache the scanner already paid for.
     const data = await getCandles(instrument, { now, limit: 300, allowClosed: true });
@@ -340,10 +345,11 @@ function createMarketData({
       changePct: pct(last.close, prev && prev.close),
       windowChangePct: pct(last.close, first.open),
       marketOpen,
+      marketState: state,
       freshness: {
         ...data.freshness,
         stale: data.freshness.stale || !marketOpen,
-        reason: !marketOpen ? 'market closed — last completed candles' : data.freshness.reason,
+        reason: !marketOpen ? `${state.label.charAt(0).toLowerCase()}${state.label.slice(1)} — last completed candles` : data.freshness.reason,
         ageMinutes: data.freshness.ageMs === null ? null : Math.round(data.freshness.ageMs / 60000),
       },
       note: 'Completed candles only (forming candle excluded). H4 is derived from the same H1 data — no extra provider request.',

@@ -118,6 +118,7 @@
   const hourKigali = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Kigali', hour: 'numeric', hour12: false }).format(new Date()));
   const greet = hourKigali < 12 ? 'Good Morning' : hourKigali < 18 ? 'Good Afternoon' : 'Good Night';
   home.innerHTML = `<small class="muted">${greet}</small><h2>ForexWise Signals</h2>
+    <p class="muted" id="marketHoursBanner" hidden></p>
     <div class="homeStats" id="homeStats"><div class="stat"><b>…</b><span>Today</span></div>
     <div class="stat"><b>…</b><span>Win rate</span></div><div class="stat"><b>…</b><span>Open</span></div></div>
     <div class="chartCard" id="homeChart">
@@ -141,6 +142,15 @@
   let historyCache = [];
   async function loadHome() {
     try {
+      // Market-hours banner: forex/gold paused on weekend/holiday,
+      // crypto still 24/7 — shown before any signal card.
+      fetch('/api/status').then(r => r.json()).then(st => {
+        const b = $('marketHoursBanner'); if (!b || !st.marketHours) return;
+        b.hidden = false;
+        b.textContent = (st.marketHours.forexGoldOpen ? '🟢 ' : '⏸️ ') + st.marketHours.label
+          + (!st.marketHours.forexGoldOpen && st.marketHours.nextOpenAt
+            ? ' Next forex open: ' + kigali(st.marketHours.nextOpenAt) + '.' : '');
+      }).catch(() => {});
       const r = await fetch('/api/history'); const d = await r.json();
       historyCache = d.signals || [];
       const todayKigali = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kigali' }).format(new Date());
@@ -157,7 +167,7 @@
       $('homeLatest').innerHTML = historyCache.slice(0, 5).map(s => `
         <article class="signal signalCard latestCard" data-open-symbol="${esc(s.symbol)}" role="button" tabindex="0">
           <h3>${flagsOf(s.symbol)} ${esc(s.symbol)} <span class="badge ${s.direction === 'BUY' ? 'buy' : 'sell'}">${esc(s.direction)}</span>
-          <span class="badge notrade">${esc(s.status === 'active' ? 'ACTIVE' : 'CLOSED')}</span>
+          <span class="badge notrade">${esc(s.status === 'active' ? (s.marketPaused ? '⏸️ PAUSED — market closed' : 'ACTIVE') : 'CLOSED')}</span>
           <button type="button" class="favBtn" data-fav="${esc(s.id || s.symbol)}" aria-label="Favorite">${favs.has(s.id || s.symbol) ? '★' : '☆'}</button></h3>
           <small class="muted">${kigali(s.createdAt)} · H1</small>
           <div class="kvTiles">
@@ -260,7 +270,10 @@
       $('chartChange').style.color = ch >= 0 ? 'var(--green)' : 'var(--red, #f87171)';
       const last = d.candles[d.candles.length - 1];
       const when = new Date(last.closeTime).toLocaleString('en-GB', { timeZone: 'Africa/Kigali', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' CAT';
-      const stale = !d.marketOpen ? 'Market closed — last completed candles.'
+      const stale = !d.marketOpen
+        ? ((d.marketState && d.marketState.label) || 'Market closed')
+          + ' — last completed candle ' + when + '.'
+          + (d.marketState && d.marketState.nextOpenAt ? ' Next open ' + kigali(d.marketState.nextOpenAt) + '.' : '')
         : d.freshness && d.freshness.stale ? 'Stale — last completed candle ' + when + '.' : 'Last completed candle ' + when + '.';
       const sig = d.activeSignal ? ` Active ${d.activeSignal.direction} levels shown.` : '';
       if (meta) meta.textContent = stale + sig + ' Completed candles only.';

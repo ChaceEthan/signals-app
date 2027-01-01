@@ -14,7 +14,7 @@ const { createMarketData } = require('../src/marketdata');
 
 const HOUR = 3600000;
 const MIN = 60000;
-const T0 = Date.UTC(2026, 11, 28, 15, 0, 0); // Monday 15:00 UTC
+const T0 = Date.UTC(2026, 11, 21, 15, 0, 0); // Monday 15:00 UTC
 
 function sampleSignal(overrides = {}) {
   return {

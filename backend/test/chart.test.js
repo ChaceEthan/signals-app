@@ -132,7 +132,7 @@ test('home chart UI: chips, canvas, levels, unavailable state, above Latest Sign
   assert.match(redesign, /\['SL'/);
   assert.match(redesign, /\['TP1'/);
   assert.match(redesign, /Chart unavailable right now — no data is invented/);
-  assert.match(redesign, /Market closed — last completed candles/);
+  assert.match(redesign, /last completed candle/);
   assert.match(redesign, /signals:login', loadChart/);
   assert.match(css, /#chartCanvas\{display:block;width:100%/);
   assert.match(css, /\.pairChips\{display:flex;gap:8px;overflow-x:auto/);

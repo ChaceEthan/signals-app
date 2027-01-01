@@ -17,7 +17,7 @@ const { createStore } = require('../src/store');
 
 const HOUR = 3600000;
 // Monday 2026-12-28 15:00 UTC — forex market open.
-const MON = Date.UTC(2026, 11, 28, 15, 0, 0);
+const MON = Date.UTC(2026, 11, 21, 15, 0, 0);
 
 // Deterministic hourly candles ending with the last completed hour before `now`.
 function hourlyCandles({ n = 300, start = 1.08, drift = 0.0004, now = MON } = {}) {
@@ -125,8 +125,9 @@ test('weekend open/closed logic and sessions (UTC approximation)', () => {
   assert.equal(isMarketOpen(eur, Date.UTC(2026, 11, 26, 12)), false); // Saturday
   assert.equal(isMarketOpen(eur, Date.UTC(2026, 11, 27, 21, 59)), false); // Sunday pre-open
   assert.equal(isMarketOpen(eur, Date.UTC(2026, 11, 27, 22, 0)), true); // Sunday open
-  assert.equal(isMarketOpen(eur, Date.UTC(2027, 0, 1, 21, 59)), true); // Friday
-  assert.equal(isMarketOpen(eur, Date.UTC(2027, 0, 1, 22, 0)), false); // Friday close
+  assert.equal(isMarketOpen(eur, Date.UTC(2027, 0, 1, 12)), false); // Fri Jan 1: New Year holiday
+  assert.equal(isMarketOpen(eur, Date.UTC(2027, 0, 8, 21, 59)), true); // ordinary Friday
+  assert.equal(isMarketOpen(eur, Date.UTC(2027, 0, 8, 22, 0)), false); // Friday close
   assert.equal(isMarketOpen(btc, Date.UTC(2026, 11, 26, 12)), true); // crypto 24/7
   assert.deepEqual(activeSessions(eur, MON), ['London', 'New York']); // 15:00 UTC overlap
   assert.deepEqual(activeSessions(eur, Date.UTC(2026, 11, 26, 12)), []); // weekend

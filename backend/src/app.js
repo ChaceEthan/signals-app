@@ -12,6 +12,7 @@ const { hashPassword, verifyPassword, newSessionToken, safeEqual } = require('./
 const { formatSignal, formatResolution, formatMilestone, formatMarketDigest, telegramDigestHours, digestWindowStart, sendTelegram } = require('./telegram');
 const { loadCalendar, newsConfig, protectionFor, calendarStatus, publicEvent } = require('./calendar');
 const { sessionsAt } = require('./sessions');
+const { marketState, marketHoursSummary } = require('./market-hours');
 const { createBacktestJobRunner } = require('./backtest-job');
 const { telegramAllowed, telegramAllowlist, paperTradingStatus, statsSplit } = require('./paper-focus');
 const tools = require('./tools');
@@ -130,13 +131,24 @@ function createApp({
   // Active signals inside a news window are flagged, never auto-closed:
   // the pause stops NEW signals; it does not protect open positions.
   function withNewsRisk(signal, now = nowFn()) {
-    if (!signal || signal.status !== 'active') return { ...publicSignal(signal), newsRisk: false };
+    if (!signal || signal.status !== 'active') return { ...publicSignal(signal), newsRisk: false, marketPaused: false };
     const instrument = findInstrument(registry, signal.instrument || signal.symbol);
     const protection = protectionFor(calendarProvider, instrument, now, newsCfg);
+    // Market-hours realism: an active forex/gold signal over a weekend/
+    // holiday is PAUSED, not live — no fresh quote exists, so it must not
+    // present a live-updating R. Crypto is 24/7 and never pauses.
+    const state = instrument ? marketState(instrument, now) : null;
+    const paused = Boolean(state && !state.open);
     return {
       ...publicSignal(signal),
       newsRisk: protection.blocked,
       newsRiskReason: protection.blocked ? protection.reason : null,
+      marketPaused: paused,
+      marketState: state,
+      marketPausedLabel: paused
+        ? `${state.label} — signal paused, resumes at next open${state.nextOpenAt ? ` (${state.nextOpenAt})` : ''}.`
+        : null,
+      ...(paused ? { unrealizedR: null } : {}),
     };
   }
 
@@ -178,6 +190,13 @@ function createApp({
       // entry/initial-SL/trailing/TP/reference/unrealized-R view.
       newsRisk: base.newsRisk,
       newsRiskReason: base.newsRiskReason,
+      marketPaused: base.marketPaused,
+      marketState: base.marketState,
+      marketPausedLabel: base.marketPausedLabel,
+      ...(base.marketPaused ? {
+        unrealizedR: null,
+        unrealizedRNote: 'Paused — market closed, no live price. R resumes when the market reopens.',
+      } : {}),
       latestScanDecision: row ? row.scanDecision : null,
       watchlistClassification: row ? row.watchlistClassification : 'ACTIVE_SIGNAL',
     };
@@ -637,6 +656,7 @@ function createApp({
       if (data.freshness.stale) {
         result = {
           ...analyze({ symbol, instrument, candles: [], higherCandles: [], now }),
+          direction: 'NO_TRADE', status: 'DATA_STALE',
           reasons: [`Stale market data: ${data.freshness.reason} — NO TRADE until fresh completed candles arrive.`],
           stale: true,
         };
@@ -645,7 +665,8 @@ function createApp({
       }
       result = { ...result, provider: data.provider, stale: Boolean(data.freshness.stale), sessions: sessionState.active, sessionOverlaps: sessionState.overlaps };
       let created = null;
-      let decision = result.direction === 'NO_TRADE' ? 'no_trade' : null;
+      let decision = result.status === 'DATA_STALE' ? 'data_stale'
+        : result.direction === 'NO_TRADE' ? 'no_trade' : null;
       let blockedReason = null;
       let telegramStatus = null;
       // Explicit candle-dedupe record stored on the scan_run decision.
@@ -831,6 +852,16 @@ function createApp({
       };
       if (!instrument) { row.resolution = 'unknown_instrument'; checked.push(row); continue; }
       if (providerFor(instrument) !== 'binance') {
+        const state = marketState(instrument, now);
+        if (!state.open) {
+          // Weekend/holiday: no real quote exists. Never resolve (or
+          // expire) a forex/gold signal on a stale holiday quote — the
+          // signal is paused until the market reopens.
+          row.resolution = 'market_closed_paused';
+          row.marketState = state;
+          checked.push(row);
+          continue;
+        }
         // Intraday SL/TP check for ACTIVE forex/gold only: one Twelve
         // Data /price quote cached 15 min (96 credits/day/active).
         try {
@@ -1201,6 +1232,7 @@ function createApp({
           paperTrading: paperTradingStatus(db.data.signals, { now: nowFn(), env }),
           calendar: calendarStatus(calendarProvider, newsCfg, nowFn()),
           sessions: sessionsAt(nowFn()),
+          marketHours: marketHoursSummary(nowFn()),
           telegramOutbox: await db.telegramOutboxCounts().catch(() => null),
           schedulerMinutes: scanIntervalMinutes(env),
           monitorIntervalMinutes: monitorIntervalMinutes(env),
@@ -1296,6 +1328,7 @@ function createApp({
             .map(s => activeWithDetail(s, latestRows)),
           calendar: calendarStatus(calendarProvider, newsCfg, nowFn()),
           sessions: sessionsAt(nowFn()),
+          marketHours: marketHoursSummary(nowFn()),
           paperTrading: paperTradingStatus(db.data.signals, { now: nowFn(), env }),
         });
       }
