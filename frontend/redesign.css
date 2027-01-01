@@ -124,3 +124,7 @@ h2 .fwIcon{vertical-align:-3px;color:var(--green)}
 .chartEmaBtn.active{background:var(--green);color:#04120a;border-color:var(--green)}
 
 .acctSizer{margin-top:12px}.acctBtns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.acctBtns input{width:110px;margin:0}.acctOut{margin-top:10px;line-height:1.5}
+
+[data-admin-only]{display:none!important}
+body.is-admin [data-admin-only]{display:revert!important}
+body.is-admin button[data-admin-only]{display:flex!important}

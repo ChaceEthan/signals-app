@@ -243,5 +243,5 @@ test('active-signal: frontend shows ACTIVE + latest scan separately, SW bumped',
   assert.match(appJs, /Initial SL/);
   assert.match(appJs, /Trailing stop/);
   assert.match(appJs, /Unrealized R/);
-  assert.match(sw, /signals-app-v36/);
+  assert.match(sw, /signals-app-v37/);
 });

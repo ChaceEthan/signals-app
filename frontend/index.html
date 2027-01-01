@@ -222,8 +222,8 @@
     <button type="button" id="scannerBtn">Load scanner</button>
     <div id="scannerBox" class="muted">Login, then load.</div>
   </section>
-<h2 class="panelTitle">Research &amp; admin</h2>
-<section class="card">
+<h2 class="panelTitle" data-admin-only hidden>Research &amp; admin</h2>
+<section class="card" id="researchSection" data-admin-only hidden>
     <h2>Research laboratory</h2>
     <p class="muted">Strategy versions, rejected variants, hypotheses and limitations — the honest record, including what failed.</p>
     <button type="button" id="researchBtn">Load research lab</button>
@@ -240,11 +240,11 @@
       <li><strong>News protection:</strong> 30 minutes before/after high-impact releases (NFP, CPI, FOMC…) no new signals — <strong>WAIT FOR NEWS</strong>. Sessions (Sydney/Tokyo/London/New York) are shown above and recorded per scan.</li>
     </ul>
   </section>
-<section class="card" id="adminSection">
+<section class="card" id="adminSection" data-admin-only hidden>
     <h2>Admin — Phase 4 backtest</h2>
-    <p class="muted">Owner only. Runs the 3-year forex/gold backtest <strong>on the server</strong>, where the Twelve Data key already lives in Render env — the key never leaves the server. Enter the <strong>ADMIN_TOKEN you invented</strong> (it is sent only to this app, never stored in the browser). Uses ~40 Twelve Data credits for all 8 instruments (~5 for one instrument, e.g. XAU/USD only). Keep this page open while it runs (Render free sleeps when idle; partial results are saved per instrument and reload with <strong>Load latest job</strong> after a refresh).</p>
+    <p class="muted">Owner only. Runs the 3-year forex/gold backtest <strong>on the server</strong>, where the market-data key stays on the server. Enter the <strong>admin token you invented</strong> (it is sent only to this app, never stored in the browser). Uses ~40 Twelve Data credits for all 8 instruments (~5 for one instrument, e.g. XAU/USD only). Keep this page open while it runs (Render free sleeps when idle; partial results are saved per instrument and reload with <strong>Load latest job</strong> after a refresh).</p>
     <div class="row">
-      <input id="adminToken" type="password" placeholder="ADMIN_TOKEN (yours, from Render env)" autocomplete="off" aria-label="ADMIN_TOKEN (yours, from Render env)">
+      <input id="adminToken" type="password" placeholder="admin token (yours, from server settings)" autocomplete="off" aria-label="admin token (yours, from server settings)">
       <select id="backtestYears" aria-label="Select option">
         <option value="1">1 year</option>
         <option value="3" selected>3 years</option>
@@ -288,10 +288,10 @@
       </select>
       <button type="button" id="diagnosticsBtn">Load diagnostics</button>
     </div>
-    <div id="diagnosticsBox" class="muted">Enter ADMIN_TOKEN above, then load diagnostics.</div>
+    <div id="diagnosticsBox" class="muted">Enter admin token above, then load diagnostics.</div>
     <p class="muted">Phase 4b tests 8 pre-registered variants (H4/D1, ADX≥40, score≥6, London+NY, wider stop/trail, mean-reversion majors, gold-session) against the baseline, with a promotion gate defined before running. History is cached in Postgres after the first fetch, so repeat runs use ~0 credits. Each variant+instrument pair is checkpointed in Postgres as it finishes: if Render restarts mid-run, tapping <strong>Run / Resume Phase 4b</strong> continues where it stopped (resumed pairs are skipped and counted), and an interrupted run auto-resumes up to 3 times on startup. A single variant can be run alone to fit Render free comfortably. Live signals are <strong>not</strong> changed by a Phase 4b run.</p>
     <h3>Reset a user password (owner only)</h3>
-    <p class="muted">Forgot your account password? Enter your ADMIN_TOKEN above, the account email and a new password, then tap Reset password. Then Login with the new password. No email service exists at $0, so this admin reset is the recovery path.</p>
+    <p class="muted">Forgot your account password? Enter your admin token above, the account email and a new password, then tap Reset password. Then Login with the new password. No email service exists at $0, so this admin reset is the recovery path.</p>
     <div class="row">
       <input id="resetEmail" type="email" placeholder="Account email" autocomplete="off" aria-label="Account email">
       <input id="resetPassword" type="password" placeholder="New password (8+ characters)" autocomplete="new-password" aria-label="New password (8+ characters)">

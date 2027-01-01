@@ -383,7 +383,7 @@ test('app: scan records NO_TRADE scan_run and enqueues telegram via outbox', asy
 });
 
 test('app: health/status report storage mode without secrets; auth rate limited', async () => {
-  const app = testApp({ env: { AUTH_RATE_LIMIT_MAX: '3', DATABASE_URL: 'postgres://user:secretpass@host/db' } });
+  const app = testApp({ env: { AUTH_RATE_LIMIT_MAX: '3', DATABASE_URL: 'postgres://user:secretpass@host/db', ADMIN_EMAILS: 'owner@b.rw' } });
   // Note: store injected is JSON :memory:, so health must say json even
   // though env carries a DATABASE_URL (and must not echo it).
   await new Promise(r => app.server.listen(0, r));

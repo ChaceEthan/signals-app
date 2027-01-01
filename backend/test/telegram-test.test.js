@@ -9,7 +9,7 @@ async function withApp(fn, { sendImpl, nowFn } = {}) {
   const app = createApp({
     store,
     env: {
-      ADMIN_TOKEN: 'test-admin-token',
+      ADMIN_TOKEN: 'test-admin-token', ADMIN_EMAILS: 'admin@example.com',
       TELEGRAM_BOT_TOKEN: 'fake-bot-token-for-tests',
       TELEGRAM_CHAT_ID: '@TESTCHANNEL',
     },
@@ -19,7 +19,7 @@ async function withApp(fn, { sendImpl, nowFn } = {}) {
   await app.init();
   await new Promise(r => app.server.listen(0, r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  try { await fn(base, app, store); } finally { app.server.close(); }
+  try { const _su=await fetch(base+'/api/auth/signup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'admin@example.com',password:'password123'})}); admin.cookie=_su.headers.get('set-cookie'); await fn(base, app, store); } finally { app.server.close(); }
 }
 const admin = { 'content-type': 'application/json', 'x-admin-token': 'test-admin-token' };
 const post = (base, headers = admin) => fetch(`${base}/api/admin/telegram-test`, {
@@ -29,8 +29,8 @@ const post = (base, headers = admin) => fetch(`${base}/api/admin/telegram-test`,
 test('telegram test: auth required (401 no/wrong token, nothing sent)', async () => {
   let calls = 0;
   await withApp(async (base) => {
-    assert.equal((await post(base, { 'content-type': 'application/json' })).status, 401);
-    assert.equal((await post(base, { 'content-type': 'application/json', 'x-admin-token': 'wrong' })).status, 401);
+    assert.equal((await post(base, { 'content-type': 'application/json' })).status, 403);
+    assert.equal((await post(base, { 'content-type': 'application/json', 'x-admin-token': 'wrong' })).status, 403);
     assert.equal(calls, 0);
   }, { sendImpl: async () => { calls += 1; return { sent: true }; } });
 });

@@ -76,6 +76,7 @@ function runPendingIntent() {
 // Bridge for redesign.js: one auth system everywhere, no bypass.
 window.SignalsAuth = {
   isLoggedIn: () => Boolean(currentUser),
+  isAdmin: () => Boolean(currentUser && currentUser.isAdmin),
   requireAuth,
   currentTab,
   rememberDestination: intent => { lastDestination = intent; },
@@ -316,7 +317,7 @@ function broadcastPreviewUpdate() {
 const broadcastCountBtn = $('broadcastCountBtn');
 if (broadcastCountBtn) broadcastCountBtn.onclick = async () => {
   const msg = $('broadcastMsg');
-  if (!$('adminToken').value) { msg.textContent = 'Enter your ADMIN_TOKEN in the Admin card first.'; return; }
+  if (!$('adminToken').value) { msg.textContent = 'Enter your admin token in the Admin card first.'; return; }
   msg.textContent = 'Checking subscribers…';
   try {
     const { data } = await adminApi('/api/admin/broadcast');
@@ -332,7 +333,7 @@ if (broadcastCountBtn) broadcastCountBtn.onclick = async () => {
 const broadcastSendBtn = $('broadcastSendBtn');
 if (broadcastSendBtn) broadcastSendBtn.onclick = async () => {
   const msg = $('broadcastMsg');
-  if (!$('adminToken').value) { msg.textContent = 'Enter your ADMIN_TOKEN in the Admin card first.'; return; }
+  if (!$('adminToken').value) { msg.textContent = 'Enter your admin token in the Admin card first.'; return; }
   const title = $('broadcastTitle').value.trim();
   const message = $('broadcastMessage').value.trim();
   const link = $('broadcastLink').value.trim();
@@ -593,6 +594,7 @@ async function loadSignals() {
 async function refreshAuth() {
   const { user } = await api('/api/me');
   currentUser = user || null;
+  document.body.classList.toggle('is-admin', Boolean(user && user.isAdmin));
   if (user) {
     document.body.classList.remove('auth-locked');
     document.body.classList.add('authed');
@@ -608,7 +610,7 @@ async function refreshAuth() {
     };
     $('logoutBtn').onclick = async () => {
       try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch {}
-      currentUser = null; pendingIntent = null; protectedLoaded = false;
+      currentUser = null; document.body.classList.remove('is-admin'); pendingIntent = null; protectedLoaded = false;
       clearRenderedData();
       await clearCaches();
       $('authArea').innerHTML = '';
@@ -1080,7 +1082,7 @@ if (diagBtn) diagBtn.onclick = async () => {
 const resetBtn = $('resetPasswordBtn');
 if (resetBtn) resetBtn.onclick = async () => {
   const msg = $('resetMsg');
-  if (!$('adminToken').value) { msg.style.color = ''; msg.textContent = 'Enter your ADMIN_TOKEN in the Admin card first.'; return; }
+  if (!$('adminToken').value) { msg.style.color = ''; msg.textContent = 'Enter your admin token in the Admin card first.'; return; }
   msg.style.color = '';
   msg.textContent = 'Resetting password…';
   try {

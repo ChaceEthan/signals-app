@@ -29,7 +29,7 @@ async function withServer(fn) {
   const app = createApp({
     store,
     env: {
-      ADMIN_TOKEN: 'test-admin-token',
+      ADMIN_TOKEN: 'test-admin-token', ADMIN_EMAILS: 'admin@example.com',
       VAPID_PUBLIC_KEY: keys.publicKey, VAPID_PRIVATE_KEY: keys.privateKey,
       VAPID_SUBJECT: 'mailto:owner@example.com',
     },
@@ -40,7 +40,7 @@ async function withServer(fn) {
   });
   await new Promise(r => app.server.listen(0, r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  try { await fn({ base, store, sentTo }); }
+  try { const _su=await fetch(base+'/api/auth/signup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'admin@example.com',password:'password123'})}); admin.cookie=_su.headers.get('set-cookie'); await fn({ base, store, sentTo }); }
   finally { await new Promise(r => app.server.close(r)); }
 }
 const admin = { 'content-type': 'application/json', 'x-admin-token': 'test-admin-token' };
@@ -51,7 +51,7 @@ test('broadcast: admin gate, confirm, counts, send+prune+audit, rate limit', asy
     await store.addPushSubscription('u2', { endpoint: 'https://push.example/dead', keys: { p256dh: 'x', auth: 'y' } });
 
     let res = await fetch(`${base}/api/admin/broadcast`);
-    assert.equal(res.status, 401);
+    assert.equal(res.status, 403);
     res = await fetch(`${base}/api/admin/broadcast`, { headers: admin });
     let data = await res.json();
     assert.equal(data.devices, 2);
@@ -109,5 +109,5 @@ test('frontend: broadcast form, preview, confirm, SW v36', () => {
   assert.match(html, /id="broadcastTitle"/);
   assert.match(js, /broadcastPreviewUpdate/);
   assert.match(js, /confirm: true/);
-  assert.match(read('frontend/sw.js'), /signals-app-v36/);
+  assert.match(read('frontend/sw.js'), /signals-app-v37/);
 });

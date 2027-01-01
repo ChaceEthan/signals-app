@@ -1,3 +1,4 @@
+let adminCookie='';
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -215,7 +216,7 @@ function monitorApp({ store, nowRef, fetchCandlesImpl, price = 100, env = {}, se
   const registry = loadInstruments({ INSTRUMENTS_ENABLED: 'BTC/USD', ...env });
   return createApp({
     store, instruments: registry,
-    env: { ADMIN_TOKEN: 'test-admin-token', TELEGRAM_BOT_TOKEN: 'fake-token', TELEGRAM_CHAT_ID: '@TEST', ...env },
+    env: { ADMIN_TOKEN: 'test-admin-token', ADMIN_EMAILS: 'admin@example.com', TELEGRAM_BOT_TOKEN: 'fake-token', TELEGRAM_CHAT_ID: '@TEST', ...env },
     nowFn: () => nowRef.now,
     fetchCandlesImpl,
     fetchPriceImpl: async () => price,
@@ -322,7 +323,7 @@ test('monitor: gold active gets intraday quote check (15m cache), no key = stale
   let fetchCalls = 0;
   const app = createApp({
     store, instruments: registry,
-    env: { ADMIN_TOKEN: 'test-admin-token' },
+    env: { ADMIN_TOKEN: 'test-admin-token', ADMIN_EMAILS: 'admin@example.com' },
     nowFn: () => T0 + 2 * MIN,
     fetchCandlesImpl: async () => { fetchCalls += 1; return []; },
     fetchPriceImpl: async () => { fetchCalls += 1; return 2400; },
@@ -400,9 +401,10 @@ test('admin monitoring endpoint: auth, scheduler/quota/cache/stale/frequency/lim
   await new Promise(r => app.server.listen(0, r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   try {
-    assert.equal((await fetch(base + '/api/admin/monitoring')).status, 401);
+    const _su=await fetch(base+'/api/auth/signup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'admin@example.com',password:'password123'})}); adminCookie=_su.headers.get('set-cookie');
+    assert.equal((await fetch(base + '/api/admin/monitoring')).status, 403);
     const res = await fetch(base + '/api/admin/monitoring?window=24h', {
-      headers: { 'x-admin-token': 'test-admin-token' },
+      headers: { 'x-admin-token': 'test-admin-token', cookie: adminCookie },
     });
     assert.equal(res.status, 200);
     const body = await res.json();
@@ -422,12 +424,12 @@ test('admin monitoring endpoint: auth, scheduler/quota/cache/stale/frequency/lim
     assert.equal(body.telegram.marketDigest.intervalHours, 4);
     assert.ok(!JSON.stringify(body).includes('fake-token'));
     const bad = await fetch(base + '/api/admin/monitoring?window=1y', {
-      headers: { 'x-admin-token': 'test-admin-token' },
+      headers: { 'x-admin-token': 'test-admin-token', cookie: adminCookie },
     });
     assert.equal(bad.status, 400);
     // Manual monitor run in the same window is an idempotent skip.
     const manual = await fetch(base + '/api/admin/monitor', {
-      method: 'POST', headers: { 'x-admin-token': 'test-admin-token', 'content-type': 'application/json' },
+      method: 'POST', headers: { 'x-admin-token': 'test-admin-token', 'content-type': 'application/json', cookie: adminCookie },
       body: '{}',
     });
     assert.equal(manual.status, 200);

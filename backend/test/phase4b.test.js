@@ -182,14 +182,14 @@ async function withApp(fn, { env = {}, fetchImpl = null } = {}) {
   const store = createStore(':memory:');
   const app = createApp({
     store,
-    env: { ADMIN_TOKEN: 'test-admin-token', BACKTEST_PACE_MS: '0', ...env },
+    env: { ADMIN_TOKEN: 'test-admin-token', ADMIN_EMAILS: 'admin@example.com', BACKTEST_PACE_MS: '0', ...env },
     backtestFetchImpl: fetchImpl || (async () => ({ candles: trendCandles(3000), creditsUsed: 5 })),
     sendTelegramImpl: async () => ({ sent: false }),
   });
   await app.init();
   await new Promise(r => app.server.listen(0, r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
-  try { await fn(base, app, store); } finally { app.server.close(); }
+  try { const _su=await fetch(base+'/api/auth/signup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'admin@example.com',password:'password123'})}); admin.cookie=_su.headers.get('set-cookie'); await fn(base, app, store); } finally { app.server.close(); }
 }
 const admin = { 'content-type': 'application/json', 'x-admin-token': 'test-admin-token' };
 
@@ -208,7 +208,7 @@ test('phase4b endpoint: auth required, lifecycle, variants + verdicts + cache', 
   let fetches = 0;
   await withApp(async (base) => {
     const noToken = await fetch(`${base}/api/admin/backtest-phase4b`, { method: 'POST', body: '{}' });
-    assert.equal(noToken.status, 401);
+    assert.equal(noToken.status, 403);
 
     const res = await fetch(`${base}/api/admin/backtest-phase4b`, {
       method: 'POST', headers: admin,

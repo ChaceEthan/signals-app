@@ -56,7 +56,7 @@
     <div class="drawerHead"><strong>ForexWise Signals</strong><small>Live Buy/Sell</small></div>
     <button type="button" class="drawerVip" data-drawer="premium">${window.FWIcon('crown')} Premium — coming soon (payments off)</button>
     ${[['markets', 'home', 'Home'], ['signals', 'signals', 'Signals'], ['journal', 'journal', 'Journal'], ['calendar', 'news', 'News & Calendar'], ['more', 'tools', 'Tools'], ['insights', 'bulb', 'Insights & Education'], ['research', 'flask', 'Research'], ['settings', 'gear', 'Settings'], ['manual', 'book', 'User Manual'], ['support', 'help', 'Help & Support'], ['about', 'info', 'About'], ['privacy', 'lock', 'Privacy & Policies'], ['admin', 'shield', 'Admin (owner only)'], ['share', 'share', 'Share App']]
-      .map(([k, icon, label]) => `<button type="button" class="drawerItem" data-drawer="${k}">${window.FWIcon(icon)}<span>${label}</span></button>`).join('')}
+      .map(([k, icon, label]) => `<button type="button" class="drawerItem" data-drawer="${k}"${(k==='admin'||k==='research')?' data-admin-only hidden':''}>${window.FWIcon(icon)}<span>${label}</span></button>`).join('')}
     <small class="muted">Market analysis for education. Trading involves risk; past performance does not guarantee future results.</small>
   </aside>`;
   document.body.appendChild(drawer);
@@ -1238,6 +1238,7 @@
     if (btn) btn.click();
   }
   function openScreen(name) {
+    if ((name==='admin'||name==='research'||name==='researchLab') && !(window.SignalsAuth && window.SignalsAuth.isAdmin && window.SignalsAuth.isAdmin())) return;
     const def = SCREENS[name];
     if (!def || !def.nodes.length) return false;
     if (!gated({ tab: def.tab, screen: name })) return true;
