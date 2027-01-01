@@ -48,12 +48,19 @@ function validateBroadcast(input = {}) {
   };
 }
 
-function broadcastPayload({ title, message, link }) {
+function broadcastPayload({ title, message, link }, id) {
+  // Unique tag per broadcast: reusing one tag replaces the previous
+  // notification silently on Android (no alert, looks like nothing
+  // arrived). The id also lets the sender's phone show an admin copy
+  // with the same tag, so the real push dedupes against it.
+  const broadcastId = id || require('crypto').randomUUID();
   return {
+    kind: 'broadcast',
+    id: broadcastId,
     title: `ForexWise Signals — ${title}`,
     body: message,
     url: link || '/',
-    tag: 'forexwise-announcement',
+    tag: `forexwise-announcement-${broadcastId}`,
   };
 }
 

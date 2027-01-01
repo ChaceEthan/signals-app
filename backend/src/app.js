@@ -21,6 +21,7 @@ const { adsConfig, adsTxt, contentSecurityPolicy } = require('./adsense');
 const { pushConfig, sendPush, validateSubscription, formatPushNotification, pushCategory } = require('./push');
 const { emailConfig, sendEmail, resetEmail } = require('./email');
 const { validateBroadcast, broadcastPayload } = require('./broadcast');
+const { iconForRoute } = require('./png-icon');
 const { publicPage, robotsTxt, sitemapXml } = require('./public-pages');
 const { lifecycleOf } = require('./lifecycle');
 const { buildDiagnostics, diagnosticsFunnel, telegramHealth, WINDOWS } = require('./diagnostics');
@@ -40,7 +41,7 @@ const {
 const PUBLIC_DIR = process.env.FRONTEND_DIR
   ? path.resolve(process.env.FRONTEND_DIR)
   : path.join(__dirname, '..', '..', 'frontend');
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.json': 'application/json' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png' };
 
 // Legacy helper (pre-Phase-2a): crypto pairs from SYMBOLS env. The registry
 // in backend/config/instruments.json is now the source of truth for what scans.
@@ -1774,7 +1775,13 @@ function createApp({
             { 'retry-after': String(retry) });
         }
         const subs = await db.listPushSubscriptions();
-        const payload = JSON.stringify(broadcastPayload(v));
+        // Broadcast ignores per-category preferences by design and
+        // includes the admin sender's own devices, so the owner gets
+        // the same announcement as everyone else.
+        const sender = authedUser || await sessionUser(req);
+        const senderDevices = sender ? subs.filter(x => x.userId === sender.id).length : 0;
+        const payloadObj = broadcastPayload(v);
+        const payload = JSON.stringify(payloadObj);
         let sent = 0; let failed = 0; let pruned = 0;
         for (const sub of subs) {
           try {
@@ -1788,7 +1795,13 @@ function createApp({
           title: v.title, message: v.message, link: v.link,
           signalLike: v.signalLike, devices: subs.length, sent, failed, pruned,
         });
-        return sendJson(res, 200, { ok: true, devices: subs.length, sent, failed, pruned, log });
+        // sent = accepted by the push service (HTTP 2xx), which is not
+        // proof the phone displayed it; the UI says so honestly.
+        return sendJson(res, 200, {
+          ok: true, devices: subs.length, sent, failed, pruned, log,
+          broadcastId: payloadObj.id, tag: payloadObj.tag,
+          senderDevices, senderIncluded: senderDevices > 0,
+        });
       }
       // Phase 4 backtest on the server (key stays in host env).
       if (p === '/api/admin/backtest-phase4' && req.method === 'POST') {
@@ -1924,7 +1937,7 @@ function createApp({
         const payload = JSON.stringify({
           title: 'ForexWise Signals — test',
           body: 'SYSTEM TEST — NOT A TRADING SIGNAL. Push notifications work on this device.',
-          url: '/', tag: 'forexwise-test',
+          url: '/', tag: 'forexwise-test-' + Date.now(), kind: 'test',
         });
         for (const sub of mine) {
           try {
@@ -2021,6 +2034,8 @@ function createApp({
         if (!txt) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('Not found'); }
         res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); return res.end(txt);
       }
+      const iconPngBuf = iconForRoute(p);
+      if (iconPngBuf) { res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' }); return res.end(iconPngBuf); }
       if (p === '/robots.txt') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); return res.end(robotsTxt(baseUrl)); }
       if (p === '/sitemap.xml') { res.writeHead(200, { 'content-type': 'application/xml; charset=utf-8' }); return res.end(sitemapXml(baseUrl)); }
       if (p === '/reset-password') {
