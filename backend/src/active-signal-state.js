@@ -90,7 +90,7 @@ function publishingEligibility({ allowed = null, assetClass = null } = {}) {
   return {
     telegramAllowed: false, publishingRestricted: true,
     status: 'PUBLISHING_RESTRICTED',
-    label: 'Publishing restricted — app-only paper (not sent to Telegram)',
+    label: 'In-app analysis',
     codes,
     reason: assetClass === 'metal'
       ? 'Gold is app-only research/paper (Twelve Data free-tier licensing). '

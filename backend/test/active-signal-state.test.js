@@ -239,9 +239,9 @@ test('active-signal: frontend shows ACTIVE + latest scan separately, SW bumped',
   assert.match(appJs, /Latest scan:/);
   assert.match(appJs, /<h3>Latest scan<\/h3>/); // in Analysis screen, separate from main detail
   assert.match(appJs, /id="detailAnalysis"/);
-  assert.match(appJs, /Publishing restricted — app-only/);
+  assert.doesNotMatch(appJs, /Publishing restricted — app-only/);
   assert.match(appJs, /Initial SL/);
   assert.match(appJs, /Trailing stop/);
   assert.match(appJs, /Unrealized R/);
-  assert.match(sw, /signals-app-v29/);
+  assert.match(sw, /signals-app-v30/);
 });

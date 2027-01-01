@@ -167,7 +167,7 @@
       $('homeLatest').innerHTML = historyCache.slice(0, 5).map(s => `
         <article class="signal signalCard latestCard" data-open-symbol="${esc(s.symbol)}" role="button" tabindex="0">
           <h3>${flagsOf(s.symbol)} ${esc(s.symbol)} <span class="badge ${s.direction === 'BUY' ? 'buy' : 'sell'}">${esc(s.direction)}</span>
-          <span class="badge notrade">${esc(s.status === 'active' ? (s.marketPaused ? '⏸️ PAUSED — market closed' : 'ACTIVE') : 'CLOSED')}</span>
+          <span class="badge notrade">${esc(s.status === 'active' ? (s.marketPaused ? '⏸️ PAUSED — market closed' : 'ACTIVE') : ((s.lifecycle && s.lifecycle.label && s.lifecycle.label !== 'CLOSED') ? s.lifecycle.label : (String(s.outcome||'').includes('timeout')||String(s.outcome||'').includes('expir') ? 'EXPIRED ⏱' : s.tp2HitAt && !(s.resultR<0) ? 'TP2 DONE ✅' : s.resultR>0 ? 'CLOSED IN PROFIT ✅' : 'SL HIT ❌')))}</span>
           <button type="button" class="favBtn" data-fav="${esc(s.id || s.symbol)}" aria-label="Favorite">${favs.has(s.id || s.symbol) ? '★' : '☆'}</button></h3>
           <small class="muted">${kigali(s.createdAt)} · H1</small>
           <div class="kvTiles">

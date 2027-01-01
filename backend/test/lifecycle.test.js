@@ -19,7 +19,9 @@ test('gold SL hit shows SL HIT not ACTIVE, with final R + time',()=>{
 });
 test('expired and trailing-profit closed',()=>{
   assert.strictEqual(lifecycleOf({...base,status:'closed',outcome:'timeout',resultR:0.2,resolvedAt:'2026-12-30T00:00:00Z'}).label,'EXPIRED ⏱');
-  assert.strictEqual(lifecycleOf({...base,status:'closed',outcome:'trailing_stop',resultR:1.8,tp1HitAt:'2026-12-30T01:00:00Z',resolvedAt:'2026-12-30T05:00:00Z'}).label,'CLOSED ✅');
+  assert.strictEqual(lifecycleOf({...base,status:'closed',outcome:'trailing_stop',resultR:1.8,tp1HitAt:'2026-12-30T01:00:00Z',resolvedAt:'2026-12-30T05:00:00Z'}).label,'CLOSED IN PROFIT ✅');
+  assert.strictEqual(lifecycleOf({...base,status:'closed',outcome:'trailing_stop',resultR:2.5,tp2HitAt:'2026-12-30T02:00:00Z',resolvedAt:'2026-12-30T05:00:00Z'}).label,'TP2 DONE ✅');
+  assert.strictEqual(lifecycleOf({...base,status:'active'},{marketPaused:true}).label,'⏸️ PAUSED — market closed');
 });
 test('insights resolvedToday uses resolvedAt + lifecycle',()=>{
   const now=Date.parse('2026-12-30T12:00:00Z');
@@ -32,5 +34,5 @@ test('frontend renders banner everywhere + SW bumped',()=>{
   assert.ok((app.match(/lifecycleBanner\(/g)||[]).length>=6); // detail main: one status badge; banner on cards/history
   for(const t of ['TP1 DONE ✅','TP2 DONE ✅','SL HIT ❌','EXPIRED ⏱']) assert.ok(app.includes(t),t);
   const sw=fs.readFileSync(path.join(__dirname,'../../frontend/sw.js'),'utf8');
-  assert.ok(sw.includes('signals-app-v29'));
+  assert.ok(sw.includes('signals-app-v30'));
 });

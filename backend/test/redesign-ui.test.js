@@ -53,7 +53,7 @@ test('settings toggles, English only, loaded and cached by service worker v17', 
   assert.match(telegram, /Past performance does not guarantee/);
   assert.match(html, /redesign\.css/);
   assert.match(html, /redesign\.js/);
-  assert.match(sw, /signals-app-v29/);
+  assert.match(sw, /signals-app-v30/);
   assert.match(sw, /redesign\.js/);
 });
 
@@ -151,11 +151,11 @@ test('signal detail essentials only; Analysis/History separate; Privacy & Polici
     'PAPER / UNVALIDATED', 'lifecycleBanner(active)'])
     assert.ok(!main.includes(verbose), verbose);
   const analysis = appJs.slice(appJs.indexOf('id="detailAnalysis"'), appJs.indexOf('id="detailHistory"'));
-  for (const t of ['Latest scan', 'Requirements', 'Why', 'News', 'Publishing'])
+  for (const t of ['Latest scan', 'Requirements', 'Why', 'News'])
     assert.ok(analysis.includes(t), t);
   // Active signal: Analysis leads with it staying open; latest scan is
   // "no NEW signal", never a bare NO TRADE badge confusing the user.
-  assert.ok(analysis.includes('Active ${esc(active.direction)} stays open'));
+  assert.ok(analysis.includes('stays open')); assert.ok(analysis.includes('PAUSED — market closed')); assert.ok(!analysis.includes('Publishing restricted'));
   assert.ok(analysis.includes('Latest scan: no NEW signal'));
   assert.ok(analysis.indexOf('stays open') < analysis.indexOf('Latest scan: no NEW signal'));
   // Detail title not clipped under sticky header.
