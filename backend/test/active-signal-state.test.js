@@ -184,6 +184,7 @@ test('active-signal: /api/signals overlays latest + detailed active (Gold SELL +
   const app = createApp({
     store, env: { ...process.env, TELEGRAM_INSTRUMENTS: 'BTCUSDT,ETHUSDT,SOLUSDT' },
     sendTelegramImpl: async () => ({ sent: false, reason: 'not_configured' }),
+    nowFn: () => Date.UTC(2026, 11, 30, 12), // ordinary Wednesday, market open
   });
   await store.createSignal({ ...goldSell, trailingStop: 2410 });
   // createSignal resets trailingStop from input; restore the trailed value
@@ -242,5 +243,5 @@ test('active-signal: frontend shows ACTIVE + latest scan separately, SW bumped',
   assert.match(appJs, /Initial SL/);
   assert.match(appJs, /Trailing stop/);
   assert.match(appJs, /Unrealized R/);
-  assert.match(sw, /signals-app-v28/);
+  assert.match(sw, /signals-app-v29/);
 });

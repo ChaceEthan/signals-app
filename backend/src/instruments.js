@@ -28,6 +28,7 @@
  * approximate UTC windows and also shift ~1h with DST.
  */
 const fs = require('fs');
+const { marketState } = require('./market-hours');
 const path = require('path');
 
 const DEFAULT_CONFIG = path.join(__dirname, '..', 'config', 'instruments.json');
@@ -199,14 +200,9 @@ function estimatedRoundTripCost(instrument, entryPrice) {
 
 /** Is the market open for this instrument at `now` (ms epoch)? See header for the UTC approximation. */
 function isMarketOpen(instrument, now = Date.now()) {
-  if (!instrument || instrument.tradingHours === '24_7') return true;
-  const d = new Date(now);
-  const day = d.getUTCDay(); // 0 Sun .. 6 Sat
-  const hour = d.getUTCHours();
-  if (day === 6) return false;               // Saturday: closed all day
-  if (day === 0 && hour < 22) return false;  // Sunday before 22:00 UTC open
-  if (day === 5 && hour >= 22) return false; // Friday from 22:00 UTC close
-  return true;
+  // Weekend AND major holidays (Jan 1, Good Friday, Dec 25/26 + observed
+  // shifts) — see market-hours.js. Crypto is 24/7.
+  return marketState(instrument, now).open;
 }
 
 /** Hours since the weekly open (forex_24_5), or Infinity for 24/7 / mid-week. */
@@ -245,6 +241,7 @@ function publicInstrument(instrument, now = Date.now()) {
     contractSize: instrument.contractSize, precision: instrument.precision,
     tradingHours: instrument.tradingHours,
     marketOpen: isMarketOpen(instrument, now),
+    marketState: marketState(instrument, now),
     sessions: instrument.sessions,
     activeSessions: activeSessions(instrument, now),
     typicalSpreadPips: instrument.costModel.typicalSpreadPips,
@@ -258,6 +255,6 @@ function publicInstrument(instrument, now = Date.now()) {
 
 module.exports = {
   loadInstruments, findInstrument, providerFor, toPips,
-  estimatedRoundTripCost, isMarketOpen, hoursSinceWeeklyOpen,
+  estimatedRoundTripCost, isMarketOpen, marketState, hoursSinceWeeklyOpen,
   activeSessions, publicInstrument, aliasKey, SESSIONS_UTC,
 };
