@@ -210,9 +210,12 @@ test('push api: unconfigured is honest; configured subscribe/notify/prune/prefs'
     r = await app.notifyPush('sl', { ...sig, resultR: -1.02 });
     assert.equal(r.sent, 1);
 
-    // Dead subscription (410) is pruned.
-    deadNext = true;
+    // Same transition again: persisted dedupe -> no second push.
     r = await app.notifyPush('signal', sig);
+    assert.equal(r.sent, 0);
+    // Dead subscription (410) is pruned (new signal, so not deduped).
+    deadNext = true;
+    r = await app.notifyPush('signal', { ...sig, id: 'sig2' });
     assert.deepEqual([r.sent, r.pruned], [0, 1]);
     const cfg2 = await (await fetch(base + '/api/push/config', { headers: { cookie } })).json();
     assert.equal(cfg2.subscriptionCount, 0);
@@ -314,7 +317,7 @@ test('email reset: configured flow, single-use, sessions invalidated, expiry', a
 
 test('frontend: SW push handlers, Settings real toggle, forgot + reset page', async () => {
   const sw = read('frontend/sw.js');
-  assert.match(sw, /signals-app-v52/);
+  assert.match(sw, /signals-app-v53/);
   assert.match(sw, /addEventListener\('push'/);
   assert.match(sw, /notificationclick/);
   assert.match(sw, /showNotification/);

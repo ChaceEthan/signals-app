@@ -4,6 +4,13 @@
    existing app: Journal/Markets/More features stay reachable, frozen V2 and
    paper/unvalidated labelling untouched. No fake news, ads, broker or VIP. */
 (function () {
+  // Capture Chrome's install prompt early (Android + laptop) so the
+  // Install App buttons can trigger it later; cleared after use.
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    window.__fwInstallPrompt = e;
+  });
+  window.addEventListener('appinstalled', () => { window.__fwInstallPrompt = null; });
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const prefs = JSON.parse(localStorage.getItem('signalsPrefs') || '{}');
@@ -55,7 +62,7 @@
   <aside id="drawer" class="drawer hidden" aria-label="Menu">
     <div class="drawerHead"><strong>ForexWise Signals</strong><small>Live Buy/Sell</small></div>
     <button type="button" class="drawerVip" data-drawer="premium">${window.FWIcon('crown')} Premium — coming soon (payments off)</button>
-    ${[['markets', 'home', 'Home'], ['signals', 'signals', 'Signals'], ['journal', 'journal', 'Journal'], ['calendar', 'news', 'News & Calendar'], ['more', 'tools', 'Tools'], ['insights', 'bulb', 'Insights & Education'], ['research', 'flask', 'Research'], ['settings', 'gear', 'Settings'], ['manual', 'book', 'User Manual'], ['support', 'help', 'Help & Support'], ['feedback', 'help', 'Send Feedback'], ['about', 'info', 'About'], ['privacy', 'lock', 'Privacy & Policies'], ['admin', 'shield', 'Admin (owner only)'], ['share', 'share', 'Share App']]
+    ${[['markets', 'home', 'Home'], ['signals', 'signals', 'Signals'], ['journal', 'journal', 'Journal'], ['calendar', 'news', 'News & Calendar'], ['more', 'tools', 'Tools'], ['insights', 'bulb', 'Insights & Education'], ['research', 'flask', 'Research'], ['settings', 'gear', 'Settings'], ['manual', 'book', 'User Manual'], ['support', 'help', 'Help & Support'], ['feedback', 'help', 'Send Feedback'], ['about', 'info', 'About'], ['privacy', 'lock', 'Privacy & Policies'], ['admin', 'shield', 'Admin (owner only)'], ['install', 'home', 'Install App'], ['share', 'share', 'Share App']]
       .map(([k, icon, label]) => `<button type="button" class="drawerItem" data-drawer="${k}"${(k==='admin'||k==='research')?' data-admin-only hidden':''}>${window.FWIcon(icon)}<span>${label}</span></button>`).join('')}
     <small class="muted">Market analysis for education. Trading involves risk; past performance does not guarantee future results.</small>
   </aside>`;
@@ -111,6 +118,7 @@
     else if (k === 'premium') gotoSection('more', 'premiumSection');
     else if (k === 'insights' || k === 'research' || k === 'admin' || k === 'privacy' || k === 'feedback') openScreenLater(k);
     else if (k === 'manual' || k === 'about' || k === 'support') gotoSection('more', 'aboutSection');
+    else if (k === 'install') { if (window.FWInstallApp) window.FWInstallApp(); }
     else if (k === 'share') {
       const text = 'ForexWise Signals — market analysis, transparent history including losses: ' + location.origin;
       if (navigator.share) { try { await navigator.share({ title: 'ForexWise Signals', text, url: location.origin }); } catch {} }
@@ -990,7 +998,10 @@
       <label class="settingRow"><span><strong>Language</strong><br><small class="muted">English only</small></span>
         <select id="langSel" aria-label="Language"><option value="en" selected>English</option></select></label>
       <p class="muted">ACCOUNT</p>
-      <button type="button" class="secondary" data-drawer-link="privacySection">Privacy & Policies</button>`;
+      <button type="button" class="secondary" data-drawer-link="privacySection">Privacy & Policies</button>
+      <p class="muted">APP</p>
+      <button type="button" class="secondary" id="installAppBtn">Install app (phone / laptop)</button>
+      <p class="muted" id="installState">Install ForexWise on this device for full-screen use and signal notifications.</p>`;
     toolsPanel.appendChild(settings);
     const langSel = settings.querySelector('#langSel');
     // English only: clear any saved non-English preference and restore
@@ -1122,6 +1133,40 @@
       if (box.dataset.pref === 'vibration' && box.checked && navigator.vibrate) navigator.vibrate(80);
     });
     settings.querySelector('[data-drawer-link]').onclick = () => gotoSection('more', 'privacySection');
+    // PWA install: capture Chrome's prompt (Android + laptop), fall back
+    // to exact manual steps per platform. Already-installed = say so.
+    const installBtn = settings.querySelector('#installAppBtn');
+    const installState = settings.querySelector('#installState');
+    const standalone = window.matchMedia('(display-mode: standalone)').matches
+      || window.navigator.standalone === true;
+    if (standalone) {
+      installBtn.disabled = true;
+      installBtn.textContent = 'App installed on this device';
+      installState.textContent = 'ForexWise is running as an installed app here. Enable Push Notifications above for signal alerts.';
+    }
+    window.FWInstallApp = async () => {
+      if (standalone) { alert('ForexWise is already installed on this device.'); return; }
+      const promptEvent = window.__fwInstallPrompt;
+      if (promptEvent) {
+        promptEvent.prompt();
+        const choice = await promptEvent.userChoice.catch(() => null);
+        window.__fwInstallPrompt = null;
+        if (choice && choice.outcome === 'accepted') {
+          installState.textContent = 'Installing… open ForexWise from your home screen / desktop.';
+        } else {
+          installState.textContent = 'Install dismissed. You can install later from the menu: Install App.';
+        }
+        return;
+      }
+      const ua = navigator.userAgent || '';
+      const ios = /iphone|ipad|ipod/i.test(ua);
+      const msg = ios
+        ? 'On iPhone/iPad: tap Share, then "Add to Home Screen", then Add. Open ForexWise from the new icon and enable Push Notifications in Settings.'
+        : 'On laptop Chrome/Edge: click the install icon at the right end of the address bar (or menu ⋮ → "Install ForexWise Signals"), then Install. On Android Chrome: menu ⋮ → "Install app". Then enable Push Notifications in Settings.';
+      installState.textContent = msg;
+      alert(msg);
+    };
+    if (installBtn) installBtn.onclick = () => window.FWInstallApp();
 
     const about = document.createElement('section');
     about.className = 'card'; about.id = 'aboutSection';

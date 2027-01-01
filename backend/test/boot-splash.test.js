@@ -20,7 +20,7 @@ test('boot splash: splash first, Login only after /api/me says unauthenticated, 
   assert.match(app, /document\.body\.classList\.add\('authed'\);\s*\n\s*endBoot\(\);/);
   assert.match(app, /function showAuthWall\(\) \{\s*\n\s*endBoot\(\);/);
   assert.doesNotMatch(app, /refreshAuth\(\)\.catch\(\(\) => showAuthWall\(\)\)/);
-  assert.match(read('sw.js'), /signals-app-v52/);
+  assert.match(read('sw.js'), /signals-app-v53/);
 });
 
 test('boot states DOM simulation: checking -> retry -> resolved hides splash', () => {

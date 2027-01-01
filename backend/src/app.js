@@ -321,23 +321,30 @@ function createApp({
   // In-app inbox: every registered user (per category prefs) gets an
   // entry, even with push off/unconfigured — the bell is the feedback
   // channel when a phone push is not displayed. Deduped per transition.
+  // Returns the user ids whose inbox entry was NEWLY created. That
+  // persisted dedupe row (signalId + transition) is also the push
+  // claim: a repeated notify for the same transition creates no new
+  // row and therefore sends no second push, across restarts/sleep.
   async function notifyInbox(kind, signal) {
+    const fresh = new Set();
     try {
-      const note = formatPushNotification(kind, signal);
+      const note = formatPushNotification(kind, signal, nowFn());
       const category = pushCategory(kind);
       for (const user of await db.listUsers()) {
         const prefs = await db.getUserPreferences(user.id).catch(() => ({}));
         if (prefs[category] === false) continue;
-        await db.addNotification({
+        const created = await db.addNotification({
           userId: user.id, kind, title: note.title, body: note.body,
           link: note.url || '/', dedupeKey: `signal:${signal.id}:${kind}`,
         }).catch(() => null);
+        if (created) fresh.add(user.id);
       }
     } catch (e) { console.error('notifyInbox failed:', e.message); }
+    return fresh;
   }
 
   async function notifyPush(kind, signal) {
-    if (signal) await notifyInbox(kind, signal);
+    const fresh = signal ? await notifyInbox(kind, signal) : new Set();
     const vapid = pushConfig(env);
     if (!vapid.configured || !signal) return { sent: 0, pruned: 0, configured: vapid.configured };
     let sent = 0; let pruned = 0;
@@ -345,8 +352,9 @@ function createApp({
       const subs = await db.listPushSubscriptions();
       const category = pushCategory(kind);
       const prefsCache = new Map();
-      const payload = JSON.stringify(formatPushNotification(kind, signal));
+      const payload = JSON.stringify(formatPushNotification(kind, signal, nowFn()));
       for (const sub of subs) {
+        if (!fresh.has(sub.userId)) continue; // already notified this transition
         if (!prefsCache.has(sub.userId)) {
           prefsCache.set(sub.userId, await db.getUserPreferences(sub.userId).catch(() => ({})));
         }
@@ -535,7 +543,10 @@ function createApp({
     }
     if (evaluation.closed) {
       await enqueueTelegram('resolution', updated, formatResolution(updated));
-      await notifyPush(updated.outcome === 'timeout' ? 'expired' : 'sl', updated);
+      const trailed = Boolean(updated.tp1HitAt || updated.tp2HitAt)
+        || (Number.isFinite(updated.trailingStop) && Number.isFinite(updated.stopLoss)
+          && Math.abs(updated.trailingStop - updated.stopLoss) > 1e-12);
+      await notifyPush(updated.outcome === 'timeout' ? 'expired' : trailed ? 'trailing' : 'sl', updated);
     }
     return updated;
   }
