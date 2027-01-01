@@ -991,7 +991,7 @@
     prefs.lang = 'en'; savePrefs();
     document.documentElement.lang = 'en';
     document.querySelectorAll('.tabBtn').forEach(b => {
-      if (NAV[b.dataset.tab]) b.innerHTML = '<span aria-hidden="true">' + NAV[b.dataset.tab].split(' ')[0] + '</span>' + NAV[b.dataset.tab].split(' ')[1];
+      if (NAV[b.dataset.tab]) b.innerHTML = window.FWIcon(NAV[b.dataset.tab][0]) + '<span>' + NAV[b.dataset.tab][1] + '</span>';
     });
     langSel.onchange = () => { langSel.value = 'en'; prefs.lang = 'en'; savePrefs(); };
     // Real Web Push: server VAPID config + this device's subscription are
