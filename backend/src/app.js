@@ -1980,6 +1980,19 @@ function createApp({
         return sendJson(res, 200, { ok: true, notification: note, unread: await db.unreadNotificationCount(user.id) });
       }
 
+      if (p === '/api/notifications' && req.method === 'DELETE') {
+        const user = authedUser || await sessionUser(req);
+        const deleted = await db.deleteAllNotifications(user.id);
+        return sendJson(res, 200, { ok: true, deleted, unread: 0 });
+      }
+      const notifDeleteMatch = p.match(/^\/api\/notifications\/([^/]+)$/);
+      if (notifDeleteMatch && req.method === 'DELETE') {
+        const user = authedUser || await sessionUser(req);
+        const note = await db.deleteNotification(user.id, decodeURIComponent(notifDeleteMatch[1]));
+        if (!note) return sendJson(res, 404, { error: 'Notification not found.' });
+        return sendJson(res, 200, { ok: true, deleted: 1, unread: await db.unreadNotificationCount(user.id) });
+      }
+
       // ---- Web Push (auth-walled by the gate above) ----
       if (p === '/api/push/config' && req.method === 'GET') {
         const user = authedUser || await sessionUser(req);

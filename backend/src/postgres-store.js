@@ -265,7 +265,7 @@ function createPostgresStore({
         notifications: notifRows.rows.map(r => ({
           id: r.id, userId: r.user_id, kind: r.kind, title: r.title,
           body: r.body, link: r.link, dedupeKey: r.dedupe_key,
-          readAt: r.read_at ? iso(r.read_at) : null, createdAt: iso(r.created_at),
+          readAt: r.read_at ? iso(r.read_at) : null, deletedAt: r.deleted_at ? iso(r.deleted_at) : null, createdAt: iso(r.created_at),
         })).reverse(),
         passwordResetTokens: resetTokens.rows.map(r => ({
           id: r.id, userId: r.user_id, tokenHash: r.token_hash,
@@ -582,6 +582,16 @@ function createPostgresStore({
       const p = await loadPool();
       await p.query('UPDATE notifications SET read_at=$2 WHERE user_id=$1 AND read_at IS NULL',
         [userId, readAt]);
+    },
+    async onDeleteNotification(userId, id, deletedAt) {
+      const p = await loadPool();
+      await p.query('UPDATE notifications SET deleted_at=$3 WHERE id=$1 AND user_id=$2 AND deleted_at IS NULL',
+        [id, userId, deletedAt]);
+    },
+    async onDeleteAllNotifications(userId, deletedAt) {
+      const p = await loadPool();
+      await p.query('UPDATE notifications SET deleted_at=$2 WHERE user_id=$1 AND deleted_at IS NULL',
+        [userId, deletedAt]);
     },
     async onConsumePasswordResetToken(id) {
       const p = await loadPool();

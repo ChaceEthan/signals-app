@@ -99,7 +99,7 @@ test('frontend: bell opens Notifications screen with badge, SW v47', () => {
   assert.doesNotMatch(js, /bell\.onclick.*settings/);
   assert.match(js, /Mark all read/);
   assert.match(js, /\/api\/notifications/);
-  assert.match(read('frontend/sw.js'), /signals-app-v49/);
+  assert.match(read('frontend/sw.js'), /signals-app-v50/);
   assert.match(read('backend/src/schema.js'), /CREATE TABLE IF NOT EXISTS notifications/);
 });
 
@@ -113,5 +113,52 @@ test('frontend: notification opens own detail screen, preview clamped, SW v47', 
   assert.doesNotMatch(js, /data-notif-link[^]*location\.href = link; return/);
   assert.match(css, /notifPreviewBody\{-webkit-line-clamp:3\}/);
   assert.match(css, /notifDetailBody\{white-space:pre-wrap/);
-  assert.match(read('frontend/sw.js'), /signals-app-v49/);
+  assert.match(read('frontend/sw.js'), /signals-app-v50/);
+});
+
+test('delete notifications: own only, badge count, delete-all, backfill no resurrection', async () => {
+  await withServer(async ({ base, store, signup }) => {
+    const a = await signup('a@example.com');
+    const b = await signup('b@example.com');
+    await store.addBroadcastLog({ title: 'Old', message: 'M', link: '/', devices: 1, sent: 1, failed: 0, pruned: 0 });
+    let res = await fetch(base + '/api/notifications', { headers: { cookie: a } });
+    let data = await res.json();
+    assert.equal(data.notifications.length, 1);
+    const id = data.notifications[0].id;
+    // Other user cannot delete it (own copy is separate; unknown id for b after b lists)
+    res = await fetch(base + '/api/notifications/' + id, { method: 'DELETE', headers: { cookie: b } });
+    assert.equal(res.status, 404);
+    // Unauth cannot delete
+    res = await fetch(base + '/api/notifications/' + id, { method: 'DELETE' });
+    assert.equal(res.status, 401);
+    // Owner deletes immediately; unread drops to 0
+    res = await fetch(base + '/api/notifications/' + id, { method: 'DELETE', headers: { cookie: a } });
+    data = await res.json();
+    assert.equal(res.status, 200); assert.equal(data.unread, 0);
+    // Backfill must not resurrect the deleted broadcast
+    res = await fetch(base + '/api/notifications', { headers: { cookie: a } });
+    data = await res.json();
+    assert.equal(data.notifications.length, 0); assert.equal(data.unread, 0);
+    // Delete all
+    const users = await store.listUsers();
+    const me = users.find(u => u.email === 'a@example.com');
+    await store.addNotification({ userId: me.id, kind: 'test', title: 'T1', body: 'x' });
+    await store.addNotification({ userId: me.id, kind: 'test', title: 'T2', body: 'y' });
+    res = await fetch(base + '/api/notifications', { method: 'DELETE', headers: { cookie: a } });
+    data = await res.json();
+    assert.equal(data.deleted, 2); assert.equal(data.unread, 0);
+    res = await fetch(base + '/api/notifications', { headers: { cookie: a } });
+    assert.equal((await res.json()).notifications.length, 0);
+  });
+});
+
+test('delete UI: three-dot menus, delete all, detail delete, SW v50', () => {
+  const js = read('frontend/redesign.js');
+  assert.match(js, /data-notif-dots/);
+  assert.match(js, /data-notif-delete/);
+  assert.match(js, /Delete all notifications/);
+  assert.match(js, /notifDetailDelete/);
+  assert.match(js, /method: 'DELETE'/);
+  assert.match(read('frontend/sw.js'), /signals-app-v50/);
+  assert.match(read('backend/src/schema.js'), /deleted_at/);
 });

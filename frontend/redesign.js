@@ -1147,18 +1147,22 @@
   const notifSection = document.createElement('section');
   notifSection.className = 'card'; notifSection.id = 'notificationsSection';
   notifSection.innerHTML = `<div class="notifHead"><h2>${window.FWIcon('bell')} Notifications</h2>
-    <button type="button" class="secondary" id="notifMarkAll">Mark all read</button></div>
+    <span class="notifHeadActions"><button type="button" class="secondary" id="notifMarkAll">Mark all read</button>
+    <span class="notifMenuWrap"><button type="button" class="notifDots" id="notifHeadDots" aria-label="Notification options" aria-haspopup="true">⋮</button>
+    <span class="notifMenu hidden" id="notifHeadMenu"><button type="button" id="notifDeleteAll">Delete all notifications</button></span></span></span></div>
     <div id="notifList"><p class="muted">Loading…</p></div>`;
   document.body.appendChild(notifSection);
   // Detail: one message on its own full screen, scrollable if long.
   const notifDetail = document.createElement('section');
   notifDetail.className = 'card notifDetail'; notifDetail.id = 'notificationDetailSection';
-  notifDetail.innerHTML = `<h2 id="notifDetailTitle"></h2>
+  notifDetail.innerHTML = `<div class="notifHead"><h2 id="notifDetailTitle"></h2>
+    <span class="notifMenuWrap"><button type="button" class="notifDots" id="notifDetailDots" aria-label="Notification options" aria-haspopup="true">⋮</button>
+    <span class="notifMenu hidden" id="notifDetailMenu"><button type="button" id="notifDetailDelete">Delete</button></span></span></div>
     <p class="muted" id="notifDetailTime"></p>
     <div class="notifDetailBody" id="notifDetailBody"></div>
     <button type="button" id="notifDetailOpen" class="hidden">Open</button>`;
   document.body.appendChild(notifDetail);
-  let notifCache = [];
+  let notifCache = []; let notifDetailId = null;
   const setBellBadge = n => {
     const badge = $('bellBadge'); if (!badge) return;
     badge.textContent = n > 99 ? '99+' : String(n);
@@ -1175,9 +1179,11 @@
       setBellBadge(data.unread || 0);
       if (!list) return;
       list.innerHTML = data.notifications.length ? data.notifications.map(n =>
-        `<button type="button" class="notifItem${n.readAt ? '' : ' unread'}" data-notif-id="${esc(n.id)}" data-notif-link="${esc(n.link || '/')}">
+        `<div class="notifRow"><button type="button" class="notifItem${n.readAt ? '' : ' unread'}" data-notif-id="${esc(n.id)}" data-notif-link="${esc(n.link || '/')}">
           <strong class="notifPreviewTitle">${esc(n.title)}</strong><span class="notifPreviewBody">${esc(n.body)}</span>
-          <small class="muted">${kigali(n.createdAt)}${n.readAt ? '' : ' · New'}</small></button>`).join('')
+          <small class="muted">${kigali(n.createdAt)}${n.readAt ? '' : ' · New'}</small></button>
+          <span class="notifMenuWrap"><button type="button" class="notifDots" data-notif-dots="${esc(n.id)}" aria-label="Notification options" aria-haspopup="true">⋮</button>
+          <span class="notifMenu hidden"><button type="button" data-notif-delete="${esc(n.id)}">Delete</button></span></span></div>`).join('')
         : '<p class="muted">No notifications yet. Announcements and signal updates will appear here.</p>';
     } catch { if (list) list.innerHTML = '<p class="muted">Could not load notifications. Check connection and reopen.</p>'; }
   }
@@ -1187,7 +1193,37 @@
       if (res.ok) setBellBadge((await res.json()).unread || 0); else setBellBadge(0);
     } catch {}
   }
+  async function deleteNotification(id) {
+    const res = await fetch(`/api/notifications/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => null);
+    if (res && res.ok) { const d = await res.json().catch(() => ({})); if (typeof d.unread === 'number') setBellBadge(d.unread); }
+    notifCache = notifCache.filter(x => String(x.id) !== String(id));
+    loadNotifications();
+  }
+  notifDetail.addEventListener('click', async e => {
+    if (e.target.closest('#notifDetailDots')) { $('notifDetailMenu').classList.toggle('hidden'); return; }
+    if (e.target.closest('#notifDetailDelete') && notifDetailId) {
+      $('notifDetailMenu').classList.add('hidden');
+      await deleteNotification(notifDetailId);
+      if (window.SignalsScreens) window.SignalsScreens.back();
+    }
+  });
   notifSection.addEventListener('click', async e => {
+    if (e.target.closest('#notifHeadDots')) { $('notifHeadMenu').classList.toggle('hidden'); return; }
+    if (e.target.closest('#notifDeleteAll')) {
+      $('notifHeadMenu').classList.add('hidden');
+      await fetch('/api/notifications', { method: 'DELETE' }).catch(() => null);
+      setBellBadge(0); notifCache = []; loadNotifications(); return;
+    }
+    const dots = e.target.closest('[data-notif-dots]');
+    if (dots) {
+      const menu = dots.parentElement.querySelector('.notifMenu');
+      const wasHidden = menu.classList.contains('hidden');
+      notifSection.querySelectorAll('.notifMenu').forEach(m => m.classList.add('hidden'));
+      if (wasHidden) menu.classList.remove('hidden');
+      return;
+    }
+    const del = e.target.closest('[data-notif-delete]');
+    if (del) { await deleteNotification(del.dataset.notifDelete); return; }
     if (e.target.closest('#notifMarkAll')) {
       await fetch('/api/notifications/read-all', { method: 'POST' }).catch(() => null);
       loadNotifications(); return;
@@ -1195,6 +1231,7 @@
     const item = e.target.closest('[data-notif-id]'); if (!item) return;
     const n = notifCache.find(x => String(x.id) === item.dataset.notifId);
     if (n) {
+      notifDetailId = n.id;
       $('notifDetailTitle').textContent = n.title || 'Notification';
       $('notifDetailTime').textContent = kigali(n.createdAt);
       $('notifDetailBody').textContent = n.body || '';
@@ -1355,6 +1392,7 @@
   });
   window.SignalsScreens = {
     open: openScreen,
+    back: () => { if (screenStack.length) renderScreen(screenStack.pop()); else closeScreen(); },
     closeAll: () => { stashCurrent(); screenStack.length = 0; screenReturnTab = null; screenView.classList.add('hidden'); document.body.classList.remove('tool-open'); },
     openSection: id => SECTION_SCREEN[id] ? openScreen(SECTION_SCREEN[id]) : false,
   };

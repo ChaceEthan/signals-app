@@ -10,7 +10,7 @@ test('saved indicator + restore on Admin open, SW v47',()=>{
  assert.match(js,/Saved on this device ✓/);
  assert.match(js,/window\.FWRestoreAdminToken = restoreAdminToken/);
  assert.match(redesign,/name==='admin' && window\.FWRestoreAdminToken/);
- assert.match(sw,/signals-app-v49/);
+ assert.match(sw,/signals-app-v50/);
 });
 
 test('session cleanup no longer wipes the remembered token',()=>{
