@@ -8,7 +8,7 @@ test('telegram announcement escapes HTML, professional, SW v48 checkbox default 
  const t=formatTelegramAnnouncement({title:'Happy <b>2027</b>',message:'A & B <script>'});
  assert.match(t,/ForexWise Signals/);assert.match(t,/Happy &lt;b&gt;2027&lt;\/b&gt;/);assert.doesNotMatch(t,/<script>/);
  assert.match(read('frontend/index.html'),/id="broadcastTelegram" type="checkbox" checked/);
- assert.match(read('frontend/sw.js'),/signals-app-v48/);
+ assert.match(read('frontend/sw.js'),/signals-app-v49/);
 });
 test('broadcast default also telegram; uncheck app-only; audit status',async()=>{
  const store=createStore(':memory:');const tg=[];

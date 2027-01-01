@@ -64,13 +64,54 @@ function iconPng(size) {
   ]);
 }
 
+/**
+ * Android notification badge: monochrome silhouette on transparency.
+ * Android masks the badge by alpha, so an opaque square (the large
+ * icon reused) renders as a generic solid square. White chart line +
+ * dot, padded so the mask circle never clips it.
+ */
+function badgePng(size) {
+  const s = size / 100;
+  const pts = [[20, 70], [37, 50], [49, 60], [67, 33], [80, 42]]
+    .map(([x, y]) => [x * s, y * s]);
+  const lineHalf = Math.max(1.5, 6 * s);
+  const raw = Buffer.alloc(size * (1 + size * 4));
+  const distToSeg = (px, py, [x1, y1], [x2, y2]) => {
+    const dx = x2 - x1, dy = y2 - y1;
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  };
+  for (let y = 0; y < size; y++) {
+    const row = y * (1 + size * 4);
+    raw[row] = 0;
+    for (let x = 0; x < size; x++) {
+      let d = Infinity;
+      for (let i = 0; i < pts.length - 1; i++) d = Math.min(d, distToSeg(x, y, pts[i], pts[i + 1]));
+      d = Math.min(d, Math.max(0, Math.hypot(x - 67 * s, y - 33 * s) - 7 * s));
+      const alpha = Math.max(0, Math.min(1, lineHalf + 0.5 - d));
+      const o = row + 1 + x * 4;
+      raw[o] = 255; raw[o + 1] = 255; raw[o + 2] = 255;
+      raw[o + 3] = Math.round(alpha * 255);
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0); ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw, { level: 9 })),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
 const cache = new Map();
 const ICON_ROUTES = { '/icon-192.png': 192, '/icon-512.png': 512, '/badge-96.png': 96 };
 function iconForRoute(p) {
   const size = ICON_ROUTES[p];
   if (!size) return null;
-  if (!cache.has(size)) cache.set(size, iconPng(size));
-  return cache.get(size);
+  if (!cache.has(p)) cache.set(p, p.startsWith('/badge') ? badgePng(size) : iconPng(size));
+  return cache.get(p);
 }
 
-module.exports = { iconPng, iconForRoute, ICON_ROUTES };
+module.exports = { iconPng, badgePng, iconForRoute, ICON_ROUTES };

@@ -15,5 +15,5 @@ test('admin token remembered on this device only',()=>{
  assert.match(js,/restoreAdminToken/);
  assert.match(js,/if \(user && user\.isAdmin\) restoreAdminToken\(\)/);
  assert.match(js,/localStorage\.removeItem\('fw_admin_token'\)/); // clear button + logout
- assert.match(sw,/signals-app-v48/);
+ assert.match(sw,/signals-app-v49/);
 });
