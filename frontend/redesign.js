@@ -144,7 +144,7 @@
       </div>
       <p class="chartReadout" id="chartReadout" aria-live="polite"></p>
       <canvas id="chartCanvas" height="220" aria-label="Candlestick chart. Drag to pan, pinch or use plus and minus to zoom, long-press for crosshair, double-tap to reset."></canvas>
-      <p class="muted chartHint">Drag to pan · Pinch / + − to zoom · Long-press for crosshair · Double-tap resets</p>
+      <p class="muted chartHint">Drag to pan · Pinch / + − to zoom · Drag price scale ↕ to stretch candles · Double-tap scale = auto</p>
       <p class="muted chartMeta" id="chartMeta">Loading chart…</p>
     </div>
     <div class="sectionHead"><h3>Latest Signals</h3><button type="button" class="secondary" id="homeAllSignals">All ›</button></div>
@@ -204,13 +204,13 @@
   let chartTf = ['M5','M15','M30','H1','H4','D1'].includes(prefs.chartTf) ? prefs.chartTf : 'H1';
   let chartData = null;
   const CHART_MIN_VISIBLE = 8, CHART_DEFAULT_VISIBLE = 56;
-  let chartView = { visible: CHART_DEFAULT_VISIBLE, offset: 0, cross: null };
+  let chartView = { visible: CHART_DEFAULT_VISIBLE, offset: 0, cross: null, yScale: 1 };
   let chartGeom = null; // last drawn geometry, for gesture math
   let chartRaf = 0;
   let chartEmaOn = prefs.chartEma !== false;
   let chartRefreshTimer = null, chartCountdownTimer = null, chartLoading = false;
   function chartResetView() {
-    chartView = { visible: CHART_DEFAULT_VISIBLE, offset: 0, cross: null };
+    chartView = { visible: CHART_DEFAULT_VISIBLE, offset: 0, cross: null, yScale: 1 };
     const ro = $('chartReadout'); if (ro) ro.textContent = '';
   }
   function clampChartView() {
@@ -270,6 +270,9 @@
     let max = Math.max(...candles.map(c => c.displayHigh ?? c.high));
     const pad = (max - min) * 0.09 || max * 0.001 || 1;
     min -= pad; max += pad;
+    // MT5 price-axis stretch: yScale>1 candles taller, <1 shorter.
+    const yScale = Math.max(0.25, Math.min(6, chartView.yScale || 1));
+    if (yScale !== 1) { const mid = (min + max) / 2, half = (max - min) / 2 / yScale; min = mid - half; max = mid + half; }
     const axisW = 66, plotW = Math.max(40, w - axisW - 6), plotH = h - 26;
     const y = v => 6 + (max - v) / (max - min) * plotH;
     const step = plotW / candles.length;
@@ -341,6 +344,13 @@
     }
     // Signal levels: dashed lines + pill tags, vertically de-overlapped
     // so TP1/TP2 (or Entry/SL) tags never sit on top of each other.
+    const distLabel = v => {
+      const d = a && a.levelDistances; if (!d || !Number.isFinite(a.entry)) return '';
+      const dist = Math.abs(v - a.entry);
+      const pips = d.pipSize ? ` ${(dist / d.pipSize).toFixed(0)}p` : ` ${(dist / a.entry * 100).toFixed(2)}%`;
+      const usd = d.conversionRateApprox ? ` ≈$${(dist * d.contractSize * 0.01 * d.conversionRateApprox).toFixed(2)}` : '';
+      return pips + usd;
+    };
     const levelTags = levels.map(([label, v, color]) => {
       const inRange = v >= min && v <= max;
       return { label, v, color, inRange, ty: inRange ? y(v) - 10 : (v > max ? 8 : plotH - 8) };
@@ -360,7 +370,7 @@
     ctx.setLineDash([]);
     ctx.font = 'bold 10px system-ui, sans-serif';
     for (const t of levelTags) {
-      const text = t.inRange ? t.label : `${t.label} ${t.v > max ? '▲' : '▼'} ${price(chartData.symbol, t.v)}`;
+      const text = (t.inRange ? t.label : `${t.label} ${t.v > max ? '▲' : '▼'} ${price(chartData.symbol, t.v)}`) + (t.label === 'Entry' ? '' : distLabel(t.v));
       const tw = ctx.measureText(text).width + 10;
       ctx.fillStyle = 'rgba(4,18,10,.88)';
       ctx.beginPath(); ctx.roundRect?.(3, t.ty - 1, tw, 15, 4); ctx.fill();
@@ -429,7 +439,9 @@
     if (!canvas || canvas.dataset.gesturesBound) return;
     canvas.dataset.gesturesBound = '1';
     const pointers = new Map();
-    let mode = null; // 'pan' | 'pinch' | 'cross'
+    let mode = null; // 'pan' | 'pinch' | 'cross' | 'axis'
+    let startYScale = 1, axisTap = false;
+    const onAxis = e => { const r = canvas.getBoundingClientRect(); return chartGeom && (e.clientX - r.left) > chartGeom.plotW; };
     let startX = 0, startY = 0, startOffset = 0, startVisible = 0, startDist = 0, pinchAnchor = null;
     let longPressTimer = null, lastTapAt = 0, moved = false;
     const clearLong = () => { if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; } };
@@ -445,7 +457,8 @@
         startVisible = chartView.visible;
         pinchAnchor = chartIndexAt((p1.x + p2.x) / 2);
       } else if (pointers.size === 1) {
-        mode = 'pan'; startX = e.clientX; startY = e.clientY; startOffset = chartView.offset;
+        axisTap = onAxis(e);
+        mode = axisTap ? 'axis' : 'pan'; startX = e.clientX; startY = e.clientY; startOffset = chartView.offset; startYScale = chartView.yScale || 1;
         clearLong();
         longPressTimer = setTimeout(() => {
           if (mode === 'pan' && !moved) {
@@ -461,6 +474,7 @@
     canvas.addEventListener('pointermove', e => {
       if (!chartData) return;
       if (e.pointerType === 'mouse' && pointers.size === 0) {
+        canvas.style.cursor = onAxis(e) ? 'ns-resize' : '';
         // Desktop hover crosshair, MT5-style.
         chartView.cross = chartIndexAt(e.clientX);
         scheduleDrawChart();
@@ -483,6 +497,12 @@
           clampChartView();
         }
         moved = true; scheduleDrawChart();
+      } else if (mode === 'axis') {
+        const dy = e.clientY - startY;
+        if (Math.abs(dy) > 4) { moved = true; clearLong(); }
+        // Drag up = candles stretch taller, drag down = compress (MT5).
+        chartView.yScale = Math.max(0.25, Math.min(6, startYScale * Math.exp(-dy / 140)));
+        scheduleDrawChart();
       } else if (mode === 'cross') {
         chartView.cross = chartIndexAt(e.clientX);
         moved = true; scheduleDrawChart();
@@ -503,9 +523,12 @@
       pointers.delete(e.pointerId);
       if (pointers.size === 0) {
         mode = null;
-        if (wasMode === 'pan' && !moved && e.pointerType !== 'mouse') {
+        if ((wasMode === 'pan' || wasMode === 'axis') && !moved && e.pointerType !== 'mouse') {
           const now = Date.now();
-          if (now - lastTapAt < 320) { chartResetView(); scheduleDrawChart(); lastTapAt = 0; }
+          if (now - lastTapAt < 320) {
+            if (axisTap) chartView.yScale = 1; else chartResetView();
+            scheduleDrawChart(); lastTapAt = 0;
+          }
           else {
             lastTapAt = now;
             chartView.cross = chartIndexAt(e.clientX);
@@ -520,7 +543,7 @@
     };
     canvas.addEventListener('pointerup', endPointer);
     canvas.addEventListener('pointercancel', endPointer);
-    canvas.addEventListener('dblclick', e => { e.preventDefault(); chartResetView(); scheduleDrawChart(); });
+    canvas.addEventListener('dblclick', e => { e.preventDefault(); if (onAxis(e)) chartView.yScale = 1; else chartResetView(); scheduleDrawChart(); });
     canvas.addEventListener('wheel', e => {
       if (!chartData) return;
       e.preventDefault();
@@ -727,17 +750,48 @@
     const trail = Number(s.trailingStop ?? s.stopLoss), entry = Number(s.entry);
     const breakeven = Number.isFinite(trail) && Number.isFinite(entry)
       && (s.direction === 'BUY' ? trail >= entry : trail <= entry) && s.status === 'active';
+    const ld = s.levelDistances || {};
+    const distTxt = d => !d ? '' : (d.pips !== null && d.pips !== undefined
+      ? `${d.pips} pips` : `${d.pct}%`) + (d.usdAt001Lot !== null && d.usdAt001Lot !== undefined
+      ? ` · ≈$${Number(d.usdAt001Lot).toFixed(2)} at ${ld.unitLabel || '0.01 lot'}` : '');
     const box = document.createElement('div');
     box.className = 'tpChecklist';
     box.innerHTML = `<h3>Targets</h3>
-      ${row('TP 1 — 1st Target', s.takeProfit1, !!s.tp1HitAt, s.tp1HitAt)}
-      ${row('TP 2 — Final Target', s.takeProfit2, !!s.tp2HitAt, s.tp2HitAt)}
-      ${row('Stop Loss', s.initialStopLoss ?? s.stopLoss, false)}
+      ${row('TP 1 — 1st Target' + (distTxt(ld.takeProfit1) ? ' · ' + distTxt(ld.takeProfit1) : ''), s.takeProfit1, !!s.tp1HitAt, s.tp1HitAt)}
+      ${row('TP 2 — Final Target' + (distTxt(ld.takeProfit2) ? ' · ' + distTxt(ld.takeProfit2) : ''), s.takeProfit2, !!s.tp2HitAt, s.tp2HitAt)}
+      ${row('Stop Loss' + (distTxt(ld.stopLoss) ? ' · ' + distTxt(ld.stopLoss) : ''), s.initialStopLoss ?? s.stopLoss, false)}
+      <div class="acctSizer"><h3>Your account size (risk 1%)</h3>
+      <p class="muted">SL/TP distance follows volatility — your account changes the <strong>lot size</strong>, not the SL. A tighter SL is hit more often.</p>
+      <div class="acctBtns">${[5,10,100,1000].map(v => `<button type="button" class="secondary acctBtn" data-acct="${v}">$${v}</button>`).join('')}
+      <input type="number" min="1" inputmode="decimal" placeholder="Custom $" id="acctCustom" aria-label="Custom account size in dollars">
+      <button type="button" class="secondary" id="acctCustomGo">Check</button></div>
+      <p class="acctOut" id="acctOut" aria-live="polite">Tap your account size to see the suggested lot — or SKIP if 0.01 lot already risks too much.</p></div>
       ${breakeven ? row('Move SL to entry (trailing)', trail, true, s.lastMonitoredAt) : ''}
       <div class="row"><button type="button" id="detailShare" aria-label="Share" title="Share">${window.FWIcon('share')} Share</button>
       <button type="button" class="secondary" id="detailFav">${window.FWIcon('star', { filled: favs.has(s.id || s.symbol) })} ${favs.has(s.id || s.symbol) ? 'Saved' : 'Save'}</button></div>`;
     const slot = detail.querySelector('#detailChecklistSlot');
     if (slot) slot.appendChild(box); else detail.appendChild(box);
+    const runAcct = async balance => {
+      const out = box.querySelector('#acctOut'); if (!out) return;
+      if (!(balance > 0)) { out.textContent = 'Enter an account size above $0.'; return; }
+      out.textContent = 'Checking…';
+      try {
+        const r = await fetch('/api/tools/small-account-guard', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ balance, riskPct: 1, signalId: s.id,
+            conversionRate: ld.conversionRateApprox || undefined }) });
+        const d = await r.json(); const row0 = d.rows && d.rows[0];
+        if (!r.ok || !row0) { out.textContent = d.error || 'Could not check — try again.'; return; }
+        out.innerHTML = row0.verdict === 'OK'
+          ? (row0.suggestedLots !== undefined
+            ? `<strong>$${balance}: use ${row0.suggestedLots} lot</strong> — risks ≈$${row0.riskUsd} (${row0.riskPctOfBalance}%) if SL hits. TP1 ≈$${ld.takeProfit1 && ld.takeProfit1.usdAt001Lot !== null ? (ld.takeProfit1.usdAt001Lot * row0.suggestedLots / 0.01).toFixed(2) : '—'}.`
+            : `<strong>$${balance}: buy ≈$${row0.notionalUsd} worth</strong> (fractional, no leverage) — risks ≈$${row0.riskUsd} if SL hits.`)
+          : `<strong>$${balance}: SKIP this signal.</strong> ${esc(row0.reason || '')} A cent account or demo keeps the same SL with a smaller lot.`;
+      } catch { out.textContent = 'Could not check — try again.'; }
+    };
+    box.querySelectorAll('.acctBtn').forEach(b => { b.onclick = () => runAcct(Number(b.dataset.acct)); });
+    const cg = box.querySelector('#acctCustomGo');
+    if (cg) cg.onclick = () => runAcct(Number(box.querySelector('#acctCustom')?.value));
     box.querySelector('#detailShare').onclick = () => { if (gated({ symbol: sym, tab: 'markets' })) shareSignal(s); };
     box.querySelector('#detailFav').onclick = ev => {
       const id = s.id || s.symbol; favs.has(id) ? favs.delete(id) : favs.add(id);

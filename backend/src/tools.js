@@ -173,6 +173,44 @@ function smallAccountGuard({ balance, riskPct = 1, dailyLossPct = 3,
   };
 }
 
+
+/* ---- SL/TP distance clarity (display only; frozen V2 untouched) ---- */
+/**
+ * Distance from entry to SL/TP1/TP2 in pips (forex/JPY/gold), % and
+ * approx USD at 0.01 lot. Crypto has no pip: % + $ per 0.01 unit.
+ * USD conversion: quote USD/USDT = 1; USD-base pairs (USD/JPY etc.)
+ * approx 1/entry; anything else null — never guessed. Approx only:
+ * broker contract/spread/slippage differ.
+ */
+function signalLevelDistances({ instrument, entry, stopLoss, takeProfit1, takeProfit2 } = {}) {
+  entry = num(entry);
+  if (!instrument || !(entry > 0)) return null;
+  const quote = instrument.quote || 'USD';
+  let rate = null;
+  if (quote === 'USD' || quote === 'USDT') rate = 1;
+  else if (instrument.base === 'USD') rate = 1 / entry;
+  const level = v => {
+    v = num(v); if (!(v > 0)) return null;
+    const dist = Math.abs(v - entry);
+    return {
+      price: v, priceDistance: round(dist, 8),
+      pips: instrument.pipSize ? round(dist / instrument.pipSize, 1) : null,
+      pct: round(dist / entry * 100, 2),
+      usdAt001Lot: rate === null ? null
+        : round(dist * (instrument.contractSize || 1) * 0.01 * rate, 2),
+    };
+  };
+  return {
+    assetClass: instrument.assetClass, pipSize: instrument.pipSize || null,
+    contractSize: instrument.contractSize || 1, quoteCurrency: quote,
+    conversionRateApprox: rate === null ? null : round(rate, 8),
+    unitLabel: instrument.assetClass === 'crypto' ? '0.01 unit' : '0.01 lot',
+    stopLoss: level(stopLoss), takeProfit1: level(takeProfit1),
+    takeProfit2: level(takeProfit2),
+    note: 'Approx at 0.01 lot before spread/fees/slippage; broker contract may differ. SL/TP distance is set by volatility (frozen V2) — account size changes the LOT, not the SL: a tighter SL is hit more often.',
+  };
+}
+
 /* ---------------- Trading journal ---------------- */
 const JOURNAL_FIELDS = ['instrument', 'direction', 'entryPrice', 'exitPrice',
   'stopLoss', 'size', 'sizeUnit', 'contractSize', 'costs', 'openedAt',
@@ -557,7 +595,7 @@ function researchLab({ hypotheses = [], paperTrading = null, stats = null } = {}
 }
 
 module.exports = {
-  positionSize, smallAccountGuard, validateJournalTrade, journalTradeResult, journalStats,
+  positionSize, smallAccountGuard, signalLevelDistances, validateJournalTrade, journalTradeResult, journalStats,
   parseCsv, journalToCsv, journalFromCsv, JOURNAL_CSV_COLUMNS, JOURNAL_FIELDS,
   portfolioRisk, scannerRows, explainEvent, researchLab,
 };
