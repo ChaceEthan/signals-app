@@ -306,7 +306,7 @@
       <button type="button" id="resetPasswordBtn" class="secondary">Reset password</button>
     </div>
     <h3>Broadcast notification (owner only)</h3>
-    <p class="muted">Send an announcement push to every user who enabled notifications. Announcements only — never a trading signal. Max 3 per hour; every send is logged.</p>
+    <p class="muted">Send an announcement push to every user who enabled notifications. Announcements only — never a trading signal. Max 3 per hour; every send is logged. <strong>First enter your admin token at the very top of this Admin screen.</strong></p>
     <div class="row">
       <input id="broadcastTitle" type="text" maxlength="80" placeholder="Title (max 80)" autocomplete="off" aria-label="Broadcast title">
     </div>
@@ -321,7 +321,7 @@
     <div class="row">
       <button type="button" id="broadcastSendBtn">Send broadcast</button>
     </div>
-    <p id="broadcastMsg" class="msg" role="status"></p>
+    <div id="broadcastMsg" class="broadcastResult" role="status" aria-live="polite">Result will appear here after Check subscribers / Send broadcast.</div>
     <div id="broadcastHistory" class="muted"></div>
     <p id="resetMsg" class="msg" role="status"></p>
     <p id="telegramTestMsg" class="msg"></p>
