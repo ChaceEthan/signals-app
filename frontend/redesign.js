@@ -133,11 +133,13 @@
         </div></div>
       <div class="pairChips" id="pairChips" aria-label="Choose pair"></div>
       <div class="chartHead"><strong id="chartPair">—</strong>
-        <span id="chartPrice"></span><span id="chartChange"></span></div>
+        <span id="chartPrice"></span><span id="chartChange"></span>
+        <span id="chartLive" class="chartLive" hidden><span class="liveDot"></span>LIVE <span id="chartCountdown"></span></span></div>
       <div class="chartTools" role="group" aria-label="Chart controls">
         <button type="button" class="chartToolBtn" id="chartZoomOut" aria-label="Zoom out">−</button>
         <button type="button" class="chartToolBtn" id="chartZoomIn" aria-label="Zoom in">+</button>
         <button type="button" class="chartToolBtn" id="chartReset" aria-label="Reset chart view">⟲</button>
+        <button type="button" class="chartToolBtn chartEmaBtn" id="chartEma" aria-label="Toggle EMA 20 line" aria-pressed="true">EMA</button>
         <button type="button" class="chartToolBtn" id="chartExpand" aria-label="Expand chart full screen">⛶</button>
       </div>
       <p class="chartReadout" id="chartReadout" aria-live="polite"></p>
@@ -205,6 +207,8 @@
   let chartView = { visible: CHART_DEFAULT_VISIBLE, offset: 0, cross: null };
   let chartGeom = null; // last drawn geometry, for gesture math
   let chartRaf = 0;
+  let chartEmaOn = prefs.chartEma !== false;
+  let chartRefreshTimer = null, chartCountdownTimer = null, chartLoading = false;
   function chartResetView() {
     chartView = { visible: CHART_DEFAULT_VISIBLE, offset: 0, cross: null };
     const ro = $('chartReadout'); if (ro) ro.textContent = '';
@@ -230,7 +234,7 @@
     const c = chartData.candles[chartView.cross];
     const chg = c.open ? ((c.close - c.open) / c.open * 100) : 0;
     const f = v => price(chartData.symbol, v);
-    ro.textContent = `${fmtChartTime(c.openTime, true)} CAT · O ${f(c.open)} H ${f(c.high)} L ${f(c.low)} C ${f(c.close)} (${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%)`;
+    ro.textContent = `${fmtChartTime(c.openTime, true)} CAT · O ${f(c.open)} H ${f(c.high)} L ${f(c.low)} C ${f(c.close)} (${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%)` + (c.forming ? ' · forming…' : '') + (c.spike ? ' · ⚠ data spike — wick clamped' : '');
     ro.style.color = c.close >= c.open ? 'var(--green)' : 'var(--red, #f87171)';
   }
   function drawChart() {
@@ -262,8 +266,8 @@
     // Price scale from the VISIBLE candles (MT5 behaviour) so zooming
     // actually magnifies; signal levels outside the range get an edge
     // tag with an arrow instead of crushing the candles.
-    let min = Math.min(...candles.map(c => c.low));
-    let max = Math.max(...candles.map(c => c.high));
+    let min = Math.min(...candles.map(c => c.displayLow ?? c.low));
+    let max = Math.max(...candles.map(c => c.displayHigh ?? c.high));
     const pad = (max - min) * 0.09 || max * 0.001 || 1;
     min -= pad; max += pad;
     const axisW = 66, plotW = Math.max(40, w - axisW - 6), plotH = h - 26;
@@ -272,23 +276,58 @@
     const xAt = i => i * step + step / 2; // i relative to visible slice
     chartGeom = { start, end, step, plotW, plotH, min, max, w, h };
     ctx.font = '11px system-ui, sans-serif';
-    ctx.strokeStyle = 'rgba(71,85,105,.35)'; ctx.fillStyle = '#94a3b8'; ctx.lineWidth = 1;
-    for (let i = 0; i <= 4; i++) {
-      const v = min + (max - min) * i / 4, yy = y(v);
+    ctx.strokeStyle = 'rgba(71,85,105,.4)'; ctx.fillStyle = '#94a3b8'; ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]); // MT5-style dashed grid
+    for (let i = 0; i <= 5; i++) {
+      const v = min + (max - min) * i / 5, yy = y(v);
       ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(plotW, yy); ctx.stroke();
+      ctx.setLineDash([]);
       ctx.fillText(price(chartData.symbol, v), plotW + 5, yy + 4);
+      ctx.setLineDash([4, 4]);
     }
+    const vLines = Math.max(2, Math.min(6, Math.floor(plotW / 64)));
+    for (let i = 0; i <= vLines; i++) {
+      const xx = plotW * i / vLines;
+      ctx.beginPath(); ctx.moveTo(xx, 0); ctx.lineTo(xx, plotH + 6); ctx.stroke();
+    }
+    ctx.setLineDash([]);
     const bodyW = Math.max(1, Math.min(16, step * 0.62));
     candles.forEach((c, i) => {
       const x = xAt(i);
       const up = c.close >= c.open;
       ctx.strokeStyle = up ? '#10c98d' : '#f87171';
       ctx.fillStyle = up ? '#10c98d' : '#f87171';
-      ctx.beginPath(); ctx.moveTo(x, y(c.high)); ctx.lineTo(x, y(c.low)); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x, y(c.displayHigh ?? c.high)); ctx.lineTo(x, y(c.displayLow ?? c.low)); ctx.stroke();
       const top = y(Math.max(c.open, c.close));
       const height = Math.max(1, Math.abs(y(c.open) - y(c.close)));
-      ctx.fillRect(x - bodyW / 2, top, bodyW, height);
+      if (c.forming) { // live candle: translucent body + dashed outline
+        ctx.globalAlpha = 0.55; ctx.fillRect(x - bodyW / 2, top, bodyW, height); ctx.globalAlpha = 1;
+        ctx.setLineDash([3, 2]); ctx.strokeRect(x - bodyW / 2, top, bodyW, height); ctx.setLineDash([]);
+      } else ctx.fillRect(x - bodyW / 2, top, bodyW, height);
+      if (c.spike) { ctx.fillStyle = '#fbbf24'; ctx.fillText('⚠', x - 5, Math.max(10, y(c.displayHigh ?? c.high) - 3)); ctx.fillStyle = up ? '#10c98d' : '#f87171'; }
     });
+    // EMA 20 (toggleable, MT5-style overlay) over all loaded candles.
+    if (chartEmaOn && all.length > 5) {
+      const k = 2 / 21; let ema = all[0].close; const pts = [];
+      all.forEach((c, i) => { ema = i === 0 ? c.close : c.close * k + ema * (1 - k); pts.push(ema); });
+      ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 1.6; ctx.beginPath();
+      let started = false;
+      for (let i = start; i < end; i++) {
+        const yy = y(pts[i]);
+        if (yy < -20 || yy > plotH + 26) { started = false; continue; }
+        if (!started) { ctx.moveTo(xAt(i - start), yy); started = true; } else ctx.lineTo(xAt(i - start), yy);
+      }
+      ctx.stroke(); ctx.lineWidth = 1;
+    }
+    // Bid/last price line across the plot at the live/last price.
+    const lastPx = chartData.lastPrice;
+    if (Number.isFinite(lastPx) && lastPx >= min && lastPx <= max) {
+      const upPx = !candles.length || lastPx >= candles[candles.length-1].open;
+      ctx.strokeStyle = upPx ? 'rgba(16,201,141,.75)' : 'rgba(248,113,113,.75)';
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath(); ctx.moveTo(0, y(lastPx)); ctx.lineTo(plotW, y(lastPx)); ctx.stroke();
+      ctx.setLineDash([]);
+    }
     // Last-price tag on the axis (visible window's last candle when
     // panned back, real last price at the right edge).
     const lastC = candles[candles.length - 1];
@@ -300,18 +339,36 @@
       ctx.fillText(price(chartData.symbol, lastC.close), plotW + 5, yy + 4);
       ctx.font = '11px system-ui, sans-serif';
     }
+    // Signal levels: dashed lines + pill tags, vertically de-overlapped
+    // so TP1/TP2 (or Entry/SL) tags never sit on top of each other.
+    const levelTags = levels.map(([label, v, color]) => {
+      const inRange = v >= min && v <= max;
+      return { label, v, color, inRange, ty: inRange ? y(v) - 10 : (v > max ? 8 : plotH - 8) };
+    }).sort((a,b) => a.ty - b.ty);
+    for (let i = 1; i < levelTags.length; i++) {
+      if (levelTags[i].ty < levelTags[i-1].ty + 17) levelTags[i].ty = levelTags[i-1].ty + 17;
+    }
+    for (let i = levelTags.length - 2; i >= 0; i--) {
+      const maxTy = plotH - 4 - (levelTags.length - 1 - i) * 17;
+      if (levelTags[i].ty > maxTy) levelTags[i].ty = maxTy;
+    }
     ctx.setLineDash([5, 4]);
-    for (const [label, v, color] of levels) {
-      ctx.strokeStyle = color; ctx.fillStyle = color;
-      if (v >= min && v <= max) {
-        ctx.beginPath(); ctx.moveTo(0, y(v)); ctx.lineTo(plotW, y(v)); ctx.stroke();
-        ctx.fillText(label, 4, y(v) - 4);
-      } else {
-        const yy = v > max ? 14 : plotH;
-        ctx.fillText(`${label} ${v > max ? '▲' : '▼'} ${price(chartData.symbol, v)}`, 4, yy);
-      }
+    for (const t of levelTags) {
+      ctx.strokeStyle = t.color;
+      if (t.inRange) { ctx.beginPath(); ctx.moveTo(0, y(t.v)); ctx.lineTo(plotW, y(t.v)); ctx.stroke(); }
     }
     ctx.setLineDash([]);
+    ctx.font = 'bold 10px system-ui, sans-serif';
+    for (const t of levelTags) {
+      const text = t.inRange ? t.label : `${t.label} ${t.v > max ? '▲' : '▼'} ${price(chartData.symbol, t.v)}`;
+      const tw = ctx.measureText(text).width + 10;
+      ctx.fillStyle = 'rgba(4,18,10,.88)';
+      ctx.beginPath(); ctx.roundRect?.(3, t.ty - 1, tw, 15, 4); ctx.fill();
+      ctx.strokeStyle = t.color; ctx.stroke();
+      ctx.fillStyle = t.color;
+      ctx.fillText(text, 8, t.ty + 10);
+    }
+    ctx.font = '11px system-ui, sans-serif';
     // Crosshair on the selected candle.
     if (chartView.cross !== null && chartView.cross >= start && chartView.cross < end) {
       const c = all[chartView.cross];
@@ -323,16 +380,27 @@
       ctx.fillStyle = '#e2e8f0';
       ctx.beginPath(); ctx.arc(x, y(c.close), 3, 0, Math.PI * 2); ctx.fill();
     }
-    // Time axis: up to 4 ticks across the visible window.
+    // Time axis: as many ticks as fit without overlapping (measured
+    // label width + gap), short labels, day shown on first/date change.
     ctx.fillStyle = '#94a3b8';
-    const ticks = Math.min(4, candles.length);
-    for (let i = 0; i < ticks; i++) {
-      const idx = ticks === 1 ? 0 : Math.round(i * (candles.length - 1) / (ticks - 1));
-      const label = fmtChartTime(candles[idx].openTime, true) + (i === ticks - 1 ? ' CAT' : '');
+    const fmtTick = (t, withDay) => new Date(t).toLocaleString('en-GB', { timeZone: 'Africa/Kigali',
+      ...(withDay ? { day: '2-digit', month: 'short' } : {}), hour: '2-digit', minute: '2-digit' });
+    const sampleW = ctx.measureText('31 Dec, 23:59').width + 14;
+    const maxTicks = Math.max(2, Math.min(6, Math.floor(plotW / sampleW)));
+    const tickIdx = [];
+    for (let i = 0; i < maxTicks; i++) tickIdx.push(Math.round(i * (candles.length - 1) / (maxTicks - 1)));
+    let lastRight = -Infinity, prevDay = '';
+    tickIdx.forEach((idx, i) => {
+      const t = candles[idx].openTime;
+      const day = new Date(t).toLocaleDateString('en-GB', { timeZone: 'Africa/Kigali', day: '2-digit', month: 'short' });
+      const label = fmtTick(t, i === 0 || day !== prevDay) + (i === tickIdx.length - 1 ? ' CAT' : '');
+      prevDay = day;
       const tw = ctx.measureText(label).width;
       const tx = Math.max(0, Math.min(plotW - tw, xAt(idx) - tw / 2));
+      if (tx < lastRight + 8 && i !== tickIdx.length - 1) return; // skip, never overlap
       ctx.fillText(label, tx, h - 6);
-    }
+      lastRight = tx + tw;
+    });
     updateChartReadout();
   }
   function chartIndexAt(clientX) {
@@ -481,10 +549,35 @@
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') setChartFullscreen(false);
   });
-  async function loadChart() {
+  function stopChartLive() {
+    if (chartRefreshTimer) { clearInterval(chartRefreshTimer); chartRefreshTimer = null; }
+    if (chartCountdownTimer) { clearInterval(chartCountdownTimer); chartCountdownTimer = null; }
+    const live = $('chartLive'); if (live) live.hidden = true;
+  }
+  function startChartLive() {
+    stopChartLive();
+    if (!chartData || !chartData.live || !chartData.refreshMs) return;
+    const live = $('chartLive'); if (live) live.hidden = false;
+    const tickCountdown = () => {
+      const el = $('chartCountdown'); if (!el || !chartData) return;
+      const left = chartData.candleCloseAt ? Math.max(0, chartData.candleCloseAt - Date.now()) : 0;
+      const sec = Math.ceil(left / 1000);
+      el.textContent = '· closes ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+    };
+    tickCountdown();
+    chartCountdownTimer = setInterval(tickCountdown, 1000);
+    chartRefreshTimer = setInterval(() => {
+      if (document.hidden || chartLoading) return; // no quota burn in background
+      loadChart(true);
+    }, chartData.refreshMs);
+  }
+  async function loadChart(silent) {
     const meta = $('chartMeta');
     document.querySelectorAll('.tfBtn').forEach(b => b.classList.toggle('active', b.dataset.tf === chartTf));
-    if (meta) meta.textContent = 'Loading chart…';
+    const emaBtn = $('chartEma');
+    if (emaBtn) { emaBtn.classList.toggle('active', chartEmaOn); emaBtn.setAttribute('aria-pressed', String(chartEmaOn)); }
+    if (meta && !silent) meta.textContent = 'Loading chart…';
+    chartLoading = true;
     try {
       const r = await fetch('/api/chart?symbol=' + encodeURIComponent(chartPair) + '&timeframe=' + chartTf);
       const d = await r.json().catch(() => null);
@@ -493,7 +586,7 @@
           `<button type="button" class="pairChip${p === chartPair ? ' active' : ''}" data-pair="${esc(p)}">${flagsOf(p)} ${esc(p)}</button>`).join('');
       }
       if (!r.ok || !d || !d.available || !d.candles || !d.candles.length) {
-        chartData = null;
+        chartData = null; stopChartLive();
         const canvas = $('chartCanvas');
         if (canvas) { const ctx = canvas.getContext('2d'); ctx && ctx.clearRect(0, 0, canvas.width, canvas.height); }
         $('chartPair').textContent = chartPair + ' · ' + chartTf;
@@ -501,8 +594,16 @@
         if (meta) meta.textContent = 'Chart unavailable right now — no data is invented. Try another pair or later.';
         return;
       }
+      const prevLen = chartData && chartData.candles ? chartData.candles.length : 0;
+      const prevView = { ...chartView };
       chartData = d;
-      chartResetView();
+      if (silent && prevLen) {
+        // Keep the user's zoom/pan; shift offset if a new candle landed
+        // so a panned-back window stays on the same history.
+        chartView = prevView;
+        if (chartView.offset > 0) chartView.offset += Math.max(0, d.candles.length - prevLen);
+        clampChartView();
+      } else chartResetView();
       $('chartPair').textContent = d.symbol + ' · ' + d.timeframe;
       $('chartPrice').textContent = price(d.symbol, d.lastPrice);
       const ch = d.changePct;
@@ -510,20 +611,28 @@
       $('chartChange').style.color = ch >= 0 ? 'var(--green)' : 'var(--red, #f87171)';
       const last = d.candles[d.candles.length - 1];
       const when = new Date(last.closeTime).toLocaleString('en-GB', { timeZone: 'Africa/Kigali', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' CAT';
-      const stale = !d.marketOpen
+      const stale = d.live
+        ? '🟢 LIVE — forming candle updates ' + (d.refreshMs <= 10000 ? 'every ~10s' : 'every ~60s') + '.'
+        : !d.marketOpen
         ? ((d.marketState && d.marketState.label) || 'Market closed')
           + ' — last real candle ' + when + ' (before the close; holiday ticks are not shown).'
           + (d.marketState && d.marketState.nextOpenAt ? ' Next open ' + kigali(d.marketState.nextOpenAt) + '.' : '')
         : d.freshness && d.freshness.stale ? 'Stale — last completed candle ' + when + '.' : 'Last completed candle ' + when + '.';
       const sig = d.activeSignal ? ` Active ${d.activeSignal.direction} levels shown.` : '';
-      if (meta) meta.textContent = stale + sig + ' Completed candles only. Signals use H1/H4 — chart timeframe does not change them.';
+      if (meta) meta.textContent = stale + sig + ' Signals use H1/H4 (completed candles) — chart timeframe/live candle does not change them.';
       bindChartGestures();
       drawChart();
+      startChartLive();
     } catch {
-      if (meta) meta.textContent = 'Chart unavailable right now — no data is invented.';
-    }
+      if (meta && !silent) meta.textContent = 'Chart unavailable right now — no data is invented.';
+    } finally { chartLoading = false; }
   }
   document.addEventListener('click', e => {
+    if (e.target.closest('#chartEma')) {
+      chartEmaOn = !chartEmaOn; prefs.chartEma = chartEmaOn; savePrefs();
+      const b = $('chartEma'); if (b) { b.classList.toggle('active', chartEmaOn); b.setAttribute('aria-pressed', String(chartEmaOn)); }
+      scheduleDrawChart(); return;
+    }
     if (e.target.closest('#chartZoomIn')) { zoomChart(1 / 1.4); return; }
     if (e.target.closest('#chartZoomOut')) { zoomChart(1.4); return; }
     if (e.target.closest('#chartReset')) { chartResetView(); scheduleDrawChart(); return; }
@@ -550,7 +659,7 @@
   });
   document.addEventListener('signals:login', loadChart);
   document.addEventListener('signals:logout', () => {
-    chartData = null;
+    chartData = null; stopChartLive();
     setChartFullscreen(false);
     const chips = $('pairChips'); if (chips) chips.innerHTML = '';
     const meta = $('chartMeta'); if (meta) meta.textContent = '';

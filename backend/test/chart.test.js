@@ -78,13 +78,13 @@ test('chart endpoint: auth-gated, real candles, active levels, honest errors', a
   } finally { app.server.close(); }
 });
 
-test('chart data: completed only, H4 derived, same-hour cache, weekend reuse', async () => {
+test('chart data: live forming chart-only, H4 derived, 60s live cache, weekend reuse', async () => {
   const registry = loadInstruments({});
   const gbp = findInstrument(registry, 'GBP/USD');
   let tdCalls = 0;
   const endOpen = Date.UTC(2026, 11, 30, 11);
   const values = [...hourly(100, endOpen),
-    // still-forming 12:00 candle must be excluded
+    // still-forming 12:00 candle: chart-only live candle, never a signal input
     { openTime: Date.UTC(2026, 11, 30, 12), open: 9, high: 9, low: 9, close: 9, volume: 1 }]
     .reverse()
     .map(c => ({
@@ -97,14 +97,16 @@ test('chart data: completed only, H4 derived, same-hour cache, weekend reuse', a
   });
   const h1 = await market.getChartCandles(gbp, { now: NOW, timeframe: 'H1' });
   assert.ok(h1.candles.length > 72 && h1.candles.length <= 240, 'history kept for pan/zoom');
-  assert.ok(h1.candles.every(c => c.closeTime <= NOW), 'forming candle excluded');
+  assert.equal(h1.live, true);
+  assert.ok(h1.candles.slice(0,-1).every(c => c.closeTime <= NOW), 'all but last completed');
+  assert.equal(h1.candles[h1.candles.length-1].forming, true);
   assert.equal(h1.lastPrice, h1.candles[h1.candles.length - 1].close);
   assert.equal(tdCalls, 1);
   const h4 = await market.getChartCandles(gbp, { now: NOW, timeframe: 'H4' });
   assert.ok(h4.candles.length > 10 && h4.candles.length <= 240);
   assert.equal(tdCalls, 1, 'H4 derived from cached H1 — no extra credit');
-  await market.getChartCandles(gbp, { now: NOW + 10 * 60000, timeframe: 'H1' });
-  assert.equal(tdCalls, 1, 'same-hour cache reused');
+  await market.getChartCandles(gbp, { now: NOW + 30000, timeframe: 'H1' });
+  assert.equal(tdCalls, 1, '60s live cache reused inside the minute');
 
   // Weekend: market closed, cached candles reused hours later, labelled.
   const sat = Date.UTC(2027, 0, 2, 12, 30); // Saturday
@@ -139,7 +141,7 @@ test('home chart UI: chips, canvas, levels, unavailable state, above Latest Sign
   assert.match(css, /\.pairChips\{display:flex;gap:8px;overflow-x:auto/);
 });
 
-test('chart timeframes M5-D1: forex derived/cached, crypto native, completed only', async () => {
+test('chart timeframes M5-D1: forex derived/cached, crypto native, live forming last', async () => {
   const registry = loadInstruments({});
   const gbp = findInstrument(registry, 'GBP/USD');
   const btc = findInstrument(registry, 'BTC/USD');
@@ -166,13 +168,13 @@ test('chart timeframes M5-D1: forex derived/cached, crypto native, completed onl
   for (const tf of ['M5','M15','M30','H1','H4','D1']) {
     const c = await market.getChartCandles(gbp,{now:NOW,timeframe:tf});
     assert.equal(c.timeframe,tf); assert.ok(c.candles.length>10,tf);
-    assert.ok(c.candles.every(x=>x.closeTime<=NOW),tf+' completed only');
+    assert.ok(c.candles.slice(0,-1).every(x=>x.closeTime<=NOW),tf+' completed except live forming');
     assert.equal(c.strategyTimeframe,'H1/H4');
   }
   const td5 = urls.filter(u=>u.includes('interval=5min')).length;
   assert.equal(td5,1,'M15/M30 derived from one cached 5min fetch');
-  await market.getChartCandles(gbp,{now:NOW+60000,timeframe:'M15'});
-  assert.equal(urls.filter(u=>u.includes('interval=5min')).length,1,'5min bucket cache');
+  await market.getChartCandles(gbp,{now:NOW+30000,timeframe:'M15'});
+  assert.equal(urls.filter(u=>u.includes('interval=5min')).length,1,'60s live cache');
   for (const tf of ['M5','M15','M30','H1','H4','D1']) {
     const c = await market.getChartCandles(btc,{now:NOW,timeframe:tf});
     assert.ok(c.candles.length>10,'crypto '+tf);

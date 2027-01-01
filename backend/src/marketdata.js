@@ -25,7 +25,7 @@ const { MarketDataError, fetchWithTimeout } = require('./fetchutil');
 
 const HOUR_MS = 3600000;
 
-function normalizeCandles(raw, { now = Date.now(), intervalMs = HOUR_MS } = {}) {
+function normalizeCandles(raw, { now = Date.now(), intervalMs = HOUR_MS, includeForming = false } = {}) {
   if (!Array.isArray(raw)) return [];
   const byTime = new Map();
   for (const c of raw) {
@@ -34,11 +34,12 @@ function normalizeCandles(raw, { now = Date.now(), intervalMs = HOUR_MS } = {}) 
     if (![open, high, low, close].every(v => Number.isFinite(v) && v > 0)) continue;
     if (high < Math.max(open, close) || low > Math.min(open, close) || high < low) continue;
     const closeTime = Number.isFinite(c.closeTime) ? c.closeTime : c.openTime + intervalMs - 1;
-    if (closeTime > now) continue; // still forming — never signal on it
+    if (closeTime > now && !includeForming) continue; // forming: chart-only, never signal on it
     byTime.set(c.openTime, {
       openTime: c.openTime, open, high, low, close,
       volume: Number.isFinite(Number(c.volume)) ? Number(c.volume) : 0,
       closeTime,
+      ...(closeTime > now ? { forming: true } : {}),
     });
   }
   return [...byTime.values()].sort((a, b) => a.openTime - b.openTime);
@@ -95,6 +96,43 @@ function deriveCandles(candles, bucketMs, baseMs, { now = Date.now() } = {}) {
     out.push({openTime:start,open:sorted[0].open,high:Math.max(...sorted.map(c=>c.high)),low:Math.min(...sorted.map(c=>c.low)),close:sorted[sorted.length-1].close,volume:sorted.reduce((a,c)=>a+(c.volume||0),0),closeTime});
   }
   return out;
+}
+
+/** Forming (still-open) bucket derived from partial base candles, chart-only. */
+function deriveForming(candles, bucketMs, baseMs, { now = Date.now() } = {}) {
+  const start = Math.floor(now / bucketMs) * bucketMs;
+  const cs = (candles || []).filter(c => c.openTime >= start && c.openTime < start + bucketMs)
+    .sort((a,b)=>a.openTime-b.openTime);
+  if (!cs.length) return null;
+  return { openTime:start, open:cs[0].open, high:Math.max(...cs.map(c=>c.high)),
+    low:Math.min(...cs.map(c=>c.low)), close:cs[cs.length-1].close,
+    volume:cs.reduce((a,c)=>a+(c.volume||0),0), closeTime:start+bucketMs-1, forming:true };
+}
+function medianOf(xs){ if(!xs.length) return 0; const a=[...xs].sort((x,y)=>x-y); return a[Math.floor(a.length/2)]; }
+/**
+ * Feed-spike wicks: a wick many times the neighbouring median range whose
+ * close snaps back near neighbours is a bad tick, not a real move — it
+ * must not crush the price scale (2027-01-01 USD/JPY M15 screenshot).
+ * Original OHLC is kept; displayHigh/displayLow clamp the wick for
+ * drawing/scale and spike:true lets the UI mark it honestly.
+ */
+function markSpikes(candles) {
+  const ranges = candles.map(c => c.high - c.low);
+  return candles.map((c, i) => {
+    const neigh = ranges.slice(Math.max(0,i-10), i).concat(ranges.slice(i+1, i+11)).filter(r=>r>0);
+    const med = medianOf(neigh);
+    const bodyTop = Math.max(c.open,c.close), bodyBot = Math.min(c.open,c.close);
+    let displayHigh = c.high, displayLow = c.low, spike = false;
+    if (med > 0) {
+      if (c.high - bodyTop > 6*med && c.high - bodyTop > 3*(bodyTop-bodyBot+med)) {
+        displayHigh = bodyTop + 2*med; spike = true;
+      }
+      if (bodyBot - c.low > 6*med && bodyBot - c.low > 3*(bodyTop-bodyBot+med)) {
+        displayLow = bodyBot - 2*med; spike = true;
+      }
+    }
+    return { ...c, displayHigh, displayLow, ...(spike ? { spike:true } : {}) };
+  });
 }
 const CHART_TIMEFRAMES = {
   M5:{ms:5*60000,binance:'5m',td:'5min',slice:240},
@@ -219,6 +257,12 @@ class CandleCache {
   set(key, candles, now = Date.now()) {
     this.sets += 1;
     this.entries.set(key, { candles, fetchedAt: now });
+  }
+  /** Entry younger than maxAgeMs (live chart refresh throttle). */
+  getFresh(key, now = Date.now(), maxAgeMs = 8000) {
+    const entry = this.entries.get(key);
+    if (!entry || now - entry.fetchedAt > maxAgeMs) { this.misses += 1; return null; }
+    this.hits += 1; return entry.candles;
   }
   /** Any cached entry regardless of hour (market-closed chart reuse). */
   peek(key) {
@@ -353,74 +397,103 @@ function createMarketData({
     const state = marketState(instrument, now);
     const marketOpen = state.open;
     const closed = !marketOpen;
-    let all, provider;
-    if (providerFor(instrument) === 'binance') {
+    const crypto = providerFor(instrument) === 'binance';
+    let completed, forming = null, provider;
+    // Live forming candle (chart only — signals still use completed
+    // candles). Crypto refreshes ~10s (Binance public, 8s server cache);
+    // forex/gold ~60s through a shared 60s-bucket cache + budget, with
+    // stale-cache fallback when the daily budget is exhausted, so one
+    // viewer costs at most 1 credit/min and never starves the scanner
+    // beyond the shared cap. Closed market: no live candle, no refresh.
+    const tdOpts = { now, reuseStaleCache: closed, fallbackStaleCache: true,
+      cacheBucketMs: closed ? spec.ms : 60000 };
+    if (crypto) {
       provider = 'binance';
       const symbol = instrument.providers.binance;
       const key = `binance-chart:${symbol}:${spec.binance}`;
-      let raw = legacyFetchCandles ? null : cache.get(key, now, spec.ms);
+      let raw = legacyFetchCandles ? null : cache.getFresh(key, now, 8000);
       if (!raw) {
         raw = legacyFetchCandles
           ? await legacyFetchCandles(symbol, spec.binance, 300)
           : await binance.fetchCandles(symbol, spec.binance, 300, fetchImpl, timeoutMs);
         if (!legacyFetchCandles) cache.set(key, raw, now);
       }
-      all = normalizeCandles(raw, { now, intervalMs: spec.ms });
+      const all = normalizeCandles(raw, { now, intervalMs: spec.ms, includeForming: marketOpen });
+      forming = all.length && all[all.length-1].forming ? all[all.length-1] : null;
+      completed = forming ? all.slice(0,-1) : all;
     } else if (tf === 'M5' || tf === 'M15' || tf === 'M30') {
       provider = 'twelvedata';
-      // One 5min fetch (cached per 5-min bucket, shared budget/pacing)
-      // derives M15/M30 locally — tapping TFs costs no extra credits.
       const raw = await twelvedata.fetchCandles(instrument, {
-        interval: '5min', intervalMs: 5*60000, limit: 900, now,
-        reuseStaleCache: closed, cacheBucketMs: 5*60000,
+        interval: '5min', intervalMs: 5*60000, limit: 900, ...tdOpts,
+        cacheBucketMs: 5*60000, cacheMaxAgeMs: closed ? null : 55000,
       });
-      const base = normalizeCandles(raw, { now, intervalMs: 5*60000 });
-      all = tf === 'M5' ? base : deriveCandles(base, spec.ms, 5*60000, { now });
+      const baseAll = normalizeCandles(raw, { now, intervalMs: 5*60000, includeForming: marketOpen });
+      const base = baseAll.filter(c => !c.forming);
+      completed = tf === 'M5' ? base : deriveCandles(base, spec.ms, 5*60000, { now });
+      if (marketOpen) forming = tf === 'M5'
+        ? (baseAll.length && baseAll[baseAll.length-1].forming ? baseAll[baseAll.length-1] : null)
+        : deriveForming(baseAll, spec.ms, 5*60000, { now });
     } else if (tf === 'D1') {
       provider = 'twelvedata';
       const raw = await twelvedata.fetchCandles(instrument, {
-        interval: '1day', intervalMs: 24*HOUR_MS, limit: 240, now,
-        reuseStaleCache: closed, cacheBucketMs: 24*HOUR_MS,
+        interval: '1day', intervalMs: 24*HOUR_MS, limit: 240, ...tdOpts,
+        cacheBucketMs: 24*HOUR_MS, cacheMaxAgeMs: closed ? null : 55000,
       });
-      all = normalizeCandles(raw, { now, intervalMs: 24*HOUR_MS });
+      const all = normalizeCandles(raw, { now, intervalMs: 24*HOUR_MS, includeForming: marketOpen });
+      forming = all.length && all[all.length-1].forming ? all[all.length-1] : null;
+      completed = forming ? all.slice(0,-1) : all;
     } else {
-      const data = await getCandles(instrument, { now, limit: 300, allowClosed: true });
-      provider = data.provider;
-      all = tf === 'H4' ? data.higherCandles : data.candles;
+      provider = 'twelvedata';
+      const raw = await twelvedata.fetchCandles(instrument, {
+        interval: '1h', intervalMs: HOUR_MS, limit: 300, ...tdOpts,
+        cacheBucketMs: HOUR_MS, cacheMaxAgeMs: closed ? null : 55000,
+      });
+      const hourlyAll = normalizeCandles(raw, { now, includeForming: marketOpen });
+      const hourly = hourlyAll.filter(c => !c.forming);
+      completed = tf === 'H4' ? deriveH4(hourly, { now }) : hourly;
+      if (marketOpen) forming = tf === 'H4'
+        ? deriveForming(hourlyAll, 4*HOUR_MS, HOUR_MS, { now })
+        : (hourlyAll.length && hourlyAll[hourlyAll.length-1].forming ? hourlyAll[hourlyAll.length-1] : null);
     }
-    // Closed forex/gold: trim any candle that closed at/after the
-    // closure started. Feeds keep printing indicative holiday ticks;
-    // showing them beside a "Market closed" label reads as live data
-    // (2027-01-01 screenshot: M15 candle closing 08:29 CAT on New
-    // Year's Day). Last shown candle = last real completed candle
-    // before the close. Crypto (24/7) is never trimmed.
+    // Closed forex/gold: trim candles closing at/after closure start
+    // (holiday indicative ticks must not read as live data).
     let trimmedClosedCandles = 0;
     if (closed && instrument.tradingHours !== '24_7') {
       const since = closedSinceAt(now);
       if (since !== null) {
-        const before = all.length;
-        all = all.filter(c => c.closeTime < since);
-        trimmedClosedCandles = before - all.length;
+        const before = completed.length;
+        completed = completed.filter(c => c.closeTime < since);
+        trimmedClosedCandles = before - completed.length;
       }
+      forming = null;
     }
-    const candles = all.slice(-spec.slice);
+    if (forming && completed.length && forming.openTime <= completed[completed.length-1].openTime) forming = null;
+    const sliced = completed.slice(-(spec.slice - (forming ? 1 : 0)));
+    const candles = markSpikes(forming ? [...sliced, forming] : sliced);
     if (!candles.length) throw new MarketDataError(`${instrument.symbol}: no completed ${tf} candles returned`, 'no_data');
+    const formingCandle = forming ? candles[candles.length-1] : null;
+    const lastCompleted = sliced[sliced.length-1] || null;
     const last = candles[candles.length - 1];
-    const prev = candles.length > 1 ? candles[candles.length - 2] : null;
+    const prev = lastCompleted && forming ? lastCompleted
+      : (candles.length > 1 ? candles[candles.length - 2] : null);
     const pct = (a,b) => (a && b ? Math.round(((a-b)/b)*10000)/100 : null);
-    const ageMs = now - last.closeTime;
-    const stale = !marketOpen || ageMs > 2 * spec.ms;
+    const ageMs = lastCompleted ? now - lastCompleted.closeTime : null;
+    const stale = !marketOpen || (ageMs !== null && ageMs > 2 * spec.ms);
     return {
       symbol: instrument.symbol, timeframe: tf, provider, candles,
+      formingCandle, live: Boolean(marketOpen && formingCandle),
+      refreshMs: marketOpen ? (crypto ? 10000 : 60000) : null,
+      serverNow: now,
+      candleCloseAt: formingCandle ? formingCandle.closeTime + 1 : null,
       lastPrice: last.close, changePct: pct(last.close, prev && prev.close),
       windowChangePct: pct(last.close, candles[0].open),
       marketOpen, marketState: state, trimmedClosedCandles,
-      freshness: { stale, lastCloseTime: last.closeTime, ageMs,
-        ageMinutes: Math.round(ageMs/60000),
+      freshness: { stale, lastCloseTime: lastCompleted ? lastCompleted.closeTime : null, ageMs,
+        ageMinutes: ageMs === null ? null : Math.round(ageMs/60000),
         reason: !marketOpen ? `${state.label.charAt(0).toLowerCase()}${state.label.slice(1)} — last completed candles`
           : stale ? `last completed ${tf} candle is old` : null },
       strategyTimeframe: 'H1/H4',
-      note: 'Completed candles only (forming candle excluded). Chart timeframe does not change signals — strategy stays H1/H4. Forex M15/M30 derived from 5min, H4 from H1 (no extra provider request).',
+      note: 'Live forming candle shown for the chart only; signals use completed H1/H4 candles. Spike wicks are clamped for display and marked.',
     };
   }
 
@@ -487,6 +560,6 @@ function createMarketData({
 }
 
 module.exports = {
-  normalizeCandles, deriveH4, deriveCandles, CHART_TIMEFRAMES, assessFreshness, RequestBudget, CandleCache,
+  normalizeCandles, deriveH4, deriveCandles, deriveForming, markSpikes, CHART_TIMEFRAMES, assessFreshness, RequestBudget, CandleCache,
   fetchWithTimeout, createMarketData, MarketDataError, HOUR_MS,
 };
