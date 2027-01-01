@@ -90,7 +90,7 @@ function createTwelveDataProvider({
 } = {}) {
   const configured = Boolean(apiKey && String(apiKey).trim());
 
-  async function fetchCandles(instrument, { interval='1h', intervalMs=HOUR_MS, limit = 300, now = nowFn(), reuseStaleCache = false, cacheBucketMs = HOUR_MS } = {}) {
+  async function fetchCandles(instrument, { interval='1h', intervalMs=HOUR_MS, limit = 300, now = nowFn(), reuseStaleCache = false, fallbackStaleCache = false, cacheBucketMs = HOUR_MS, cacheMaxAgeMs = null } = {}) {
     const symbol = instrument.providers.twelvedata;
     if (!configured) {
       throw new MarketDataError(
@@ -99,7 +99,7 @@ function createTwelveDataProvider({
     }
     const cacheKey = `twelvedata:${symbol}:${interval}:${limit}`;
     if (cache) {
-      const cached = cache.get(cacheKey, now, cacheBucketMs);
+      const cached = cacheMaxAgeMs && cache.getFresh ? cache.getFresh(cacheKey, now, cacheMaxAgeMs) : cache.get(cacheKey, now, cacheBucketMs);
       if (cached) return cached;
       // Market closed (weekend): last completed candles cannot change,
       // so reuse any cached copy instead of spending a credit per hour.
@@ -108,7 +108,13 @@ function createTwelveDataProvider({
         if (stale) return stale;
       }
     }
-    if (budget) await budget.acquire(); // daily cap + per-minute pacing + cooldown
+    try { if (budget) await budget.acquire(); } catch (e) {
+      // Live-chart fallback: budget/cooldown must not blank the chart
+      // when a cached copy exists (scanner keeps priority on credits).
+      const stale = fallbackStaleCache && cache && cache.peek ? cache.peek(cacheKey) : null;
+      if (stale) return stale;
+      throw e;
+    }
     const params = new URLSearchParams({
       symbol, interval, outputsize: String(limit),
       timezone: 'UTC', apikey: String(apiKey),
