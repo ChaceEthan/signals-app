@@ -4,7 +4,7 @@
 // api.binance.com is restricted). Override with BINANCE_BASE_URL.
 const BASE = (process.env.BINANCE_BASE_URL || 'https://data-api.binance.vision').replace(/\/$/, '');
 const { fetchWithTimeout } = require('./fetchutil');
-const INTERVAL_MS = { '5m': 300000, '15m': 900000, '1h': 3600000, '4h': 14400000, '1d': 86400000 };
+const INTERVAL_MS = { '5m': 300000, '15m': 900000, '30m': 1800000, '1h': 3600000, '4h': 14400000, '1d': 86400000 };
 
 async function fetchJson(path, fetchImpl = fetch, timeoutMs = 10000) {
   const res = await fetchWithTimeout(fetchImpl, BASE + path, { headers: { accept: 'application/json' } }, timeoutMs);

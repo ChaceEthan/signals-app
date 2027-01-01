@@ -69,7 +69,7 @@ test('chart endpoint: auth-gated, real candles, active levels, honest errors', a
     assert.equal(h4.activeSignal, null);
 
     assert.equal((await fetch(base + '/api/chart?symbol=EUR%2FGBP', { headers: { cookie } })).status, 404);
-    assert.equal((await fetch(base + '/api/chart?symbol=GBP%2FUSD&timeframe=M5', { headers: { cookie } })).status, 400);
+    assert.equal((await fetch(base + '/api/chart?symbol=GBP%2FUSD&timeframe=M1', { headers: { cookie } })).status, 400);
     const down = await fetch(base + '/api/chart?symbol=EUR%2FUSD', { headers: { cookie } });
     assert.equal(down.status, 503);
     const downBody = await down.json();
@@ -123,8 +123,9 @@ test('home chart UI: chips, canvas, levels, unavailable state, above Latest Sign
   assert.ok(redesign.indexOf('id="homeChart"') < redesign.indexOf('Latest Signals'),
     'chart sits above Latest Signals on Home');
   assert.match(redesign, /id="pairChips"/);
-  assert.match(redesign, /data-tf="H1"/);
-  assert.match(redesign, /data-tf="H4"/);
+  for (const tf of ['M5','M15','M30','H1','H4','D1']) assert.match(redesign, new RegExp('data-tf="'+tf+'"'));
+  assert.match(redesign, /Signals use H1\/H4/);
+  assert.match(css, /\.tfToggle\{[^}]*overflow-x:auto/);
   assert.match(redesign, /<canvas id="chartCanvas"/);
   assert.match(redesign, /\/api\/chart\?symbol=/);
   assert.match(redesign, /activeSignal/);
@@ -136,4 +137,49 @@ test('home chart UI: chips, canvas, levels, unavailable state, above Latest Sign
   assert.match(redesign, /signals:login', loadChart/);
   assert.match(css, /#chartCanvas\{display:block;width:100%/);
   assert.match(css, /\.pairChips\{display:flex;gap:8px;overflow-x:auto/);
+});
+
+test('chart timeframes M5-D1: forex derived/cached, crypto native, completed only', async () => {
+  const registry = loadInstruments({});
+  const gbp = findInstrument(registry, 'GBP/USD');
+  const btc = findInstrument(registry, 'BTC/USD');
+  const urls = [];
+  const mk = (step, n, endOpen) => Array.from({length:n},(_,i)=>{
+    const openTime=endOpen-(n-1-i)*step, open=1.27+i*0.00001;
+    return {openTime,open,high:open+0.001,low:open-0.001,close:open+0.0005,volume:1,closeTime:openTime+step-1};
+  });
+  const market = createMarketData({ env:{}, twelvedataApiKey:'k', nowFn:()=>NOW,
+    fetchImpl: async (url) => { urls.push(String(url));
+      const u=new URL(url); const interval=u.searchParams.get('interval');
+      const step = interval==='5min'?300000:interval==='1day'?86400000:HOUR;
+      const end = Math.floor(NOW/step)*step-step;
+      const values = mk(step, interval==='5min'?900:100, end).reverse().map(c=>({
+        datetime:new Date(c.openTime).toISOString().slice(0,19).replace('T',' '),
+        open:String(c.open),high:String(c.high),low:String(c.low),close:String(c.close),volume:'1'}));
+      return {ok:true,status:200,headers:{get:()=>null},json:async()=>({values})};
+    },
+    legacyFetchCandles: async (symbol, interval) => {
+      urls.push('binance:'+interval);
+      const step={'5m':300000,'15m':900000,'30m':1800000,'1h':HOUR,'4h':4*HOUR,'1d':86400000}[interval];
+      return mk(step,100,Math.floor(NOW/step)*step-step);
+    }});
+  for (const tf of ['M5','M15','M30','H1','H4','D1']) {
+    const c = await market.getChartCandles(gbp,{now:NOW,timeframe:tf});
+    assert.equal(c.timeframe,tf); assert.ok(c.candles.length>10,tf);
+    assert.ok(c.candles.every(x=>x.closeTime<=NOW),tf+' completed only');
+    assert.equal(c.strategyTimeframe,'H1/H4');
+  }
+  const td5 = urls.filter(u=>u.includes('interval=5min')).length;
+  assert.equal(td5,1,'M15/M30 derived from one cached 5min fetch');
+  await market.getChartCandles(gbp,{now:NOW+60000,timeframe:'M15'});
+  assert.equal(urls.filter(u=>u.includes('interval=5min')).length,1,'5min bucket cache');
+  for (const tf of ['M5','M15','M30','H1','H4','D1']) {
+    const c = await market.getChartCandles(btc,{now:NOW,timeframe:tf});
+    assert.ok(c.candles.length>10,'crypto '+tf);
+  }
+  assert.ok(urls.includes('binance:30m') && urls.includes('binance:1d'));
+  await assert.rejects(()=>market.getChartCandles(gbp,{now:NOW,timeframe:'M1'}),/Unsupported/);
+  const sat = Date.UTC(2027,0,2,12,30);
+  const closed = await market.getChartCandles(gbp,{now:sat,timeframe:'M5'});
+  assert.equal(closed.marketOpen,false); assert.match(closed.freshness.reason,/market closed/);
 });

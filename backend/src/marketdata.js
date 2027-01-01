@@ -78,6 +78,32 @@ function deriveH4(hourly, { now = Date.now() } = {}) {
   return out;
 }
 
+function deriveCandles(candles, bucketMs, baseMs, { now = Date.now() } = {}) {
+  const buckets = new Map();
+  for (const c of candles || []) {
+    const start = Math.floor(c.openTime / bucketMs) * bucketMs;
+    if (!buckets.has(start)) buckets.set(start, []);
+    buckets.get(start).push(c);
+  }
+  const need = Math.round(bucketMs / baseMs); const out = [];
+  for (const [start, cs] of [...buckets.entries()].sort((a,b)=>a[0]-b[0])) {
+    const slots = new Set(cs.map(c=>c.openTime));
+    if (!Array.from({length:need},(_,i)=>slots.has(start+i*baseMs)).every(Boolean)) continue;
+    const closeTime = start + bucketMs - 1;
+    if (closeTime > now) continue;
+    const sorted=[...cs].sort((a,b)=>a.openTime-b.openTime);
+    out.push({openTime:start,open:sorted[0].open,high:Math.max(...sorted.map(c=>c.high)),low:Math.min(...sorted.map(c=>c.low)),close:sorted[sorted.length-1].close,volume:sorted.reduce((a,c)=>a+(c.volume||0),0),closeTime});
+  }
+  return out;
+}
+const CHART_TIMEFRAMES = {
+  M5:{ms:5*60000,binance:'5m',td:'5min',slice:72},
+  M15:{ms:15*60000,binance:'15m',td:'5min',slice:72},
+  M30:{ms:30*60000,binance:'30m',td:'5min',slice:72},
+  H1:{ms:HOUR_MS,binance:'1h',td:'1h',slice:72},
+  H4:{ms:4*HOUR_MS,binance:'4h',td:'1h',slice:60},
+  D1:{ms:24*HOUR_MS,binance:'1d',td:'1day',slice:60},
+};
 /**
  * Freshness of the last completed candle. Stale = the newest completed 1h
  * candle closed more than `maxAgeMs` ago while the market has been open long
@@ -183,10 +209,10 @@ class RequestBudget {
  */
 class CandleCache {
   constructor() { this.entries = new Map(); this.hits = 0; this.misses = 0; this.sets = 0; }
-  get(key, now = Date.now()) {
+  get(key, now = Date.now(), bucketMs = HOUR_MS) {
     const entry = this.entries.get(key);
     if (!entry) { this.misses += 1; return null; }
-    if (Math.floor(entry.fetchedAt / HOUR_MS) !== Math.floor(now / HOUR_MS)) { this.misses += 1; return null; }
+    if (Math.floor(entry.fetchedAt / bucketMs) !== Math.floor(now / bucketMs)) { this.misses += 1; return null; }
     this.hits += 1;
     return entry.candles;
   }
@@ -322,37 +348,64 @@ function createMarketData({
    */
   async function getChartCandles(instrument, { now = nowFn(), timeframe = 'H1' } = {}) {
     const tf = String(timeframe || 'H1').toUpperCase();
-    if (!['H1', 'H4'].includes(tf)) {
-      throw new MarketDataError(`Unsupported chart timeframe ${timeframe} (H1 or H4)`, 'bad_timeframe');
-    }
+    const spec = CHART_TIMEFRAMES[tf];
+    if (!spec) throw new MarketDataError(`Unsupported chart timeframe ${timeframe} (M5, M15, M30, H1, H4 or D1)`, 'bad_timeframe');
     const state = marketState(instrument, now);
     const marketOpen = state.open;
-    // limit 300 matches the scan fetch, so the chart normally hits the
-    // same-hour cache the scanner already paid for.
-    const data = await getCandles(instrument, { now, limit: 300, allowClosed: true });
-    const all = tf === 'H4' ? data.higherCandles : data.candles;
-    const candles = all.slice(tf === 'H4' ? -60 : -72);
-    if (!candles.length) {
-      throw new MarketDataError(`${instrument.symbol}: no completed ${tf} candles returned`, 'no_data');
+    const closed = !marketOpen;
+    let all, provider;
+    if (providerFor(instrument) === 'binance') {
+      provider = 'binance';
+      const symbol = instrument.providers.binance;
+      const key = `binance-chart:${symbol}:${spec.binance}`;
+      let raw = legacyFetchCandles ? null : cache.get(key, now, spec.ms);
+      if (!raw) {
+        raw = legacyFetchCandles
+          ? await legacyFetchCandles(symbol, spec.binance, 100)
+          : await binance.fetchCandles(symbol, spec.binance, 100, fetchImpl, timeoutMs);
+        if (!legacyFetchCandles) cache.set(key, raw, now);
+      }
+      all = normalizeCandles(raw, { now, intervalMs: spec.ms });
+    } else if (tf === 'M5' || tf === 'M15' || tf === 'M30') {
+      provider = 'twelvedata';
+      // One 5min fetch (cached per 5-min bucket, shared budget/pacing)
+      // derives M15/M30 locally — tapping TFs costs no extra credits.
+      const raw = await twelvedata.fetchCandles(instrument, {
+        interval: '5min', intervalMs: 5*60000, limit: 900, now,
+        reuseStaleCache: closed, cacheBucketMs: 5*60000,
+      });
+      const base = normalizeCandles(raw, { now, intervalMs: 5*60000 });
+      all = tf === 'M5' ? base : deriveCandles(base, spec.ms, 5*60000, { now });
+    } else if (tf === 'D1') {
+      provider = 'twelvedata';
+      const raw = await twelvedata.fetchCandles(instrument, {
+        interval: '1day', intervalMs: 24*HOUR_MS, limit: 90, now,
+        reuseStaleCache: closed, cacheBucketMs: 24*HOUR_MS,
+      });
+      all = normalizeCandles(raw, { now, intervalMs: 24*HOUR_MS });
+    } else {
+      const data = await getCandles(instrument, { now, limit: 300, allowClosed: true });
+      provider = data.provider;
+      all = tf === 'H4' ? data.higherCandles : data.candles;
     }
+    const candles = all.slice(-spec.slice);
+    if (!candles.length) throw new MarketDataError(`${instrument.symbol}: no completed ${tf} candles returned`, 'no_data');
     const last = candles[candles.length - 1];
     const prev = candles.length > 1 ? candles[candles.length - 2] : null;
-    const first = candles[0];
-    const pct = (a, b) => (a && b ? Math.round(((a - b) / b) * 10000) / 100 : null);
+    const pct = (a,b) => (a && b ? Math.round(((a-b)/b)*10000)/100 : null);
+    const ageMs = now - last.closeTime;
+    const stale = !marketOpen || ageMs > 2 * spec.ms;
     return {
-      symbol: instrument.symbol, timeframe: tf, provider: data.provider,
-      candles, lastPrice: last.close,
-      changePct: pct(last.close, prev && prev.close),
-      windowChangePct: pct(last.close, first.open),
-      marketOpen,
-      marketState: state,
-      freshness: {
-        ...data.freshness,
-        stale: data.freshness.stale || !marketOpen,
-        reason: !marketOpen ? `${state.label.charAt(0).toLowerCase()}${state.label.slice(1)} — last completed candles` : data.freshness.reason,
-        ageMinutes: data.freshness.ageMs === null ? null : Math.round(data.freshness.ageMs / 60000),
-      },
-      note: 'Completed candles only (forming candle excluded). H4 is derived from the same H1 data — no extra provider request.',
+      symbol: instrument.symbol, timeframe: tf, provider, candles,
+      lastPrice: last.close, changePct: pct(last.close, prev && prev.close),
+      windowChangePct: pct(last.close, candles[0].open),
+      marketOpen, marketState: state,
+      freshness: { stale, lastCloseTime: last.closeTime, ageMs,
+        ageMinutes: Math.round(ageMs/60000),
+        reason: !marketOpen ? `${state.label.charAt(0).toLowerCase()}${state.label.slice(1)} — last completed candles`
+          : stale ? `last completed ${tf} candle is old` : null },
+      strategyTimeframe: 'H1/H4',
+      note: 'Completed candles only (forming candle excluded). Chart timeframe does not change signals — strategy stays H1/H4. Forex M15/M30 derived from 5min, H4 from H1 (no extra provider request).',
     };
   }
 
@@ -419,6 +472,6 @@ function createMarketData({
 }
 
 module.exports = {
-  normalizeCandles, deriveH4, assessFreshness, RequestBudget, CandleCache,
+  normalizeCandles, deriveH4, deriveCandles, CHART_TIMEFRAMES, assessFreshness, RequestBudget, CandleCache,
   fetchWithTimeout, createMarketData, MarketDataError, HOUR_MS,
 };
