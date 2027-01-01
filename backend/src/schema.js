@@ -268,6 +268,24 @@ CREATE TABLE IF NOT EXISTS broadcast_log (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- In-app notification inbox (additive): per-user entries so an
+-- announcement/signal is visible in the app even when the phone push
+-- is not displayed. dedupe_key makes backfill/retries idempotent.
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'announcement',
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  link TEXT NOT NULL DEFAULT '/',
+  dedupe_key TEXT,
+  read_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS notifications_user_idx ON notifications(user_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS notifications_dedupe_idx
+  ON notifications(user_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+
 CREATE OR REPLACE FUNCTION signals_reject_creation_update() RETURNS trigger AS $$
 BEGIN
   IF NEW.creation IS DISTINCT FROM OLD.creation
@@ -317,7 +335,7 @@ const TABLES = [
   'users', 'sessions', 'signals', 'signal_events', 'scan_runs',
   'telegram_outbox', 'instrument_overrides', 'latest_results', 'backtest_jobs',
   'candle_cache', 'backtest_checkpoints', 'journal_trades', 'user_preferences',
-  'scheduler_heartbeats', 'push_subscriptions', 'password_reset_tokens', 'broadcast_log',
+  'scheduler_heartbeats', 'push_subscriptions', 'password_reset_tokens', 'broadcast_log', 'notifications',
 ];
 
 module.exports = { MIGRATION_SQL, TABLES };

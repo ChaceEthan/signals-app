@@ -53,7 +53,7 @@ test('settings toggles, English only, loaded and cached by service worker v17', 
   assert.match(telegram, /Past performance does not guarantee/);
   assert.match(html, /redesign\.css/);
   assert.match(html, /redesign\.js/);
-  assert.match(sw, /signals-app-v42/);
+  assert.match(sw, /signals-app-v43/);
   assert.match(sw, /redesign\.js/);
 });
 
@@ -64,7 +64,7 @@ test('auth respected everywhere with exact return destination', () => {
   assert.match(appJs, /signals:pending-intent/);
   assert.match(appJs, /pendingIntent \|\| lastDestination/); // session expiry
   assert.match(js, /gated\(\{ tab: 'more', tool: name \}\)/);
-  assert.match(js, /gated\(\{ tab: 'more', section: 'settingsSection' \}\)/);
+  assert.match(js, /gated\(\{ tab: 'markets', screen: 'notifications' \}\)/); // bell -> inbox, not Settings
   assert.match(js, /gated\(\{ tab: 'signals' \}\)/);
   assert.match(js, /signals:pending-intent/);
   assert.match(js, /openTool\(intent\.tool\)/);
@@ -97,7 +97,7 @@ test('clean header/cards: no duplicate PAPER, round profile/bell icons, short wo
   assert.match(appJs, /profileSettingsBtn/);
   assert.match(js, /roundIcon/);
   assert.match(js, /aria-label', 'Notifications'/);
-  assert.match(js, /gated\(\{ tab: 'more', section: 'settingsSection' \}\)/);
+  assert.match(js, /gated\(\{ tab: 'markets', screen: 'notifications' \}\)/); // bell -> inbox, not Settings
   assert.match(css, /\.roundIcon\{width:44px;height:44px/);
   assert.match(js, /'Win rate \(losses incl\.\)'/);
 });

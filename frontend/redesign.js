@@ -63,7 +63,7 @@
   const burger = document.createElement('button');
   burger.type = 'button'; burger.className = 'secondary iconBtn'; burger.innerHTML = window.FWIcon('menu'); burger.setAttribute('aria-label', 'Open menu');
   const bell = document.createElement('button');
-  bell.type = 'button'; bell.className = 'secondary iconBtn'; bell.innerHTML = window.FWIcon('bell'); bell.classList.add('roundIcon'); bell.setAttribute('aria-label', 'Notifications'); bell.title = 'Notifications';
+  bell.type = 'button'; bell.className = 'secondary iconBtn bellBtn'; bell.innerHTML = window.FWIcon('bell') + '<span id="bellBadge" class="bellBadge hidden">0</span>'; bell.classList.add('roundIcon'); bell.setAttribute('aria-label', 'Notifications'); bell.title = 'Notifications';
   if (top) { top.prepend(burger); top.appendChild(bell); }
   const toggleDrawer = open => { $('drawer').classList.toggle('hidden', !open); $('drawerOverlay').classList.toggle('hidden', !open); };
   burger.onclick = () => toggleDrawer(true);
@@ -84,7 +84,7 @@
     if (btn) btn.click();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
-  bell.onclick = () => { if (gated({ tab: 'more', section: 'settingsSection' })) openScreenLater('settings'); };
+  bell.onclick = () => { if (gated({ tab: 'markets', screen: 'notifications' })) { openScreenLater('notifications'); if (window.FWNotifications) window.FWNotifications.load(); } };
   function gotoSection(tab, section) {
     // Sections live on their own screens now — never scroll-hunt a
     // long mixed page to find one.
@@ -1143,6 +1143,59 @@
     toolsPanel.appendChild(privacy);
   }
 
+  // ---- Notifications inbox: bell opens this, not Settings ----
+  const notifSection = document.createElement('section');
+  notifSection.className = 'card'; notifSection.id = 'notificationsSection';
+  notifSection.innerHTML = `<div class="notifHead"><h2>${window.FWIcon('bell')} Notifications</h2>
+    <button type="button" class="secondary" id="notifMarkAll">Mark all read</button></div>
+    <div id="notifList"><p class="muted">Loading…</p></div>`;
+  document.body.appendChild(notifSection);
+  const setBellBadge = n => {
+    const badge = $('bellBadge'); if (!badge) return;
+    badge.textContent = n > 99 ? '99+' : String(n);
+    badge.classList.toggle('hidden', !n);
+    bell.setAttribute('aria-label', n ? `Notifications, ${n} unread` : 'Notifications');
+  };
+  async function loadNotifications() {
+    const list = $('notifList');
+    try {
+      const res = await fetch('/api/notifications');
+      if (!res.ok) { setBellBadge(0); if (list) list.innerHTML = '<p class="muted">Log in to see notifications.</p>'; return; }
+      const data = await res.json();
+      setBellBadge(data.unread || 0);
+      if (!list) return;
+      list.innerHTML = data.notifications.length ? data.notifications.map(n =>
+        `<button type="button" class="notifItem${n.readAt ? '' : ' unread'}" data-notif-id="${esc(n.id)}" data-notif-link="${esc(n.link || '/')}">
+          <strong>${esc(n.title)}</strong><span>${esc(n.body)}</span>
+          <small class="muted">${kigali(n.createdAt)}${n.readAt ? '' : ' · New'}</small></button>`).join('')
+        : '<p class="muted">No notifications yet. Announcements and signal updates will appear here.</p>';
+    } catch { if (list) list.innerHTML = '<p class="muted">Could not load notifications. Check connection and reopen.</p>'; }
+  }
+  async function refreshBellBadge() {
+    try {
+      const res = await fetch('/api/notifications/unread-count');
+      if (res.ok) setBellBadge((await res.json()).unread || 0); else setBellBadge(0);
+    } catch {}
+  }
+  notifSection.addEventListener('click', async e => {
+    if (e.target.closest('#notifMarkAll')) {
+      await fetch('/api/notifications/read-all', { method: 'POST' }).catch(() => null);
+      loadNotifications(); return;
+    }
+    const item = e.target.closest('[data-notif-id]'); if (!item) return;
+    await fetch(`/api/notifications/${encodeURIComponent(item.dataset.notifId)}/read`, { method: 'POST' }).catch(() => null);
+    const link = item.dataset.notifLink || '/';
+    if (link && link !== '/') { location.href = link; return; }
+    if (window.SignalsScreens) window.SignalsScreens.closeAll();
+    const btn = document.querySelector('.tabBtn[data-tab="markets"]'); if (btn) btn.click();
+    refreshBellBadge();
+  });
+  window.FWNotifications = { load: loadNotifications, refreshBadge: refreshBellBadge };
+  refreshBellBadge();
+  setInterval(refreshBellBadge, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshBellBadge(); });
+  document.addEventListener('signals:logout', () => setBellBadge(0));
+
   // ---- Screen restructure: one thing per screen, Back to return ----
   // Isaac: everything was dumped in one long scroll (Tools grid +
   // Insights/Premium + calculators + guard + portfolio + scanner +
@@ -1192,6 +1245,7 @@
       nodes: [byHeading('panel-more', 'How it works'), document.querySelector('#panel-markets .hero')] },
     admin: { title: 'Admin (owner only)', tab: 'more', nodes: [$('adminSection')] },
     settings: { title: 'Settings', tab: 'more', nodes: [$('settingsSection')] },
+    notifications: { title: 'Notifications', tab: 'markets', nodes: [$('notificationsSection')] },
     about: { title: 'About / Manual / Support', tab: 'more', nodes: [$('aboutSection')] },
     privacy: { title: 'Privacy & Policies', tab: 'more', nodes: [$('privacySection')] },
     // Home extras

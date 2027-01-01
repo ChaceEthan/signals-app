@@ -17,7 +17,7 @@ test('broadcast payload: unique tag per send, kind/id marked', () => {
 
 test('SW push: always shows, renotify+vibrate, PNG icon/badge, dedupe by tag', () => {
   const sw = read('frontend/sw.js');
-  assert.match(sw, /signals-app-v42/);
+  assert.match(sw, /signals-app-v43/);
   assert.match(sw, /showNotification/);
   assert.match(sw, /renotify: true/);
   assert.match(sw, /silent: false/);
@@ -53,7 +53,7 @@ test('frontend: honest accepted wording + admin copy with same tag', () => {
 test('backend: broadcast includes sender, ignores category prefs, returns tag', () => {
   const app = read('backend/src/app.js');
   const at = app.indexOf("p === '/api/admin/broadcast' && req.method === 'POST'");
-  const block = app.slice(at, at + 4000);
+  const block = app.slice(at, at + 6000);
   assert.match(block, /senderDevices/);
   assert.match(block, /senderIncluded/);
   assert.match(block, /broadcastId: payloadObj\.id, tag: payloadObj\.tag/);
