@@ -329,8 +329,8 @@ function detailStatus(sig) {
 }
 function detailSubNav(symbol) {
   return `<div class="row detailNav">
-    <button type="button" class="secondary" data-detail-view="analysis">📊 Analysis</button>
-    <button type="button" class="secondary" data-detail-view="history">🗂️ History</button></div>
+    <button type="button" class="secondary" data-detail-view="analysis">${window.FWIcon('chart')} Analysis</button>
+    <button type="button" class="secondary" data-detail-view="history">${window.FWIcon('folder')} History</button></div>
     <p class="muted">Market analysis for education. Trading involves risk; past performance does not guarantee future results.</p>`;
 }
 function wireDetailViews() {
@@ -366,7 +366,7 @@ function openMarketDetail(symbol) {
   const sig = active || (approved ? s : null);
   $('marketDetail').innerHTML = `
     <div id="detailMain">
-    <button type="button" class="secondary backBtn" id="closeDetail">← Back</button>
+    <button type="button" class="secondary backBtn" id="closeDetail">${window.FWIcon('back')}<span>Back</span></button>
     <div class="sectionHead"><h2 tabindex="-1" id="detailTitle">${esc(symbol)}</h2></div>
     <p>${sig ? badge(sig.direction) + ' ' + badge(detailStatus(sig)) : badge(decisionLabel(s))}</p>
     ${active && active.staleWarning ? `<p class="warn">${esc(active.staleWarning)}</p>` : ''}
@@ -386,7 +386,7 @@ function openMarketDetail(symbol) {
     ${detailSubNav(symbol)}
     </div>
     <div id="detailAnalysis" class="hidden">
-    <button type="button" class="secondary backBtn" data-detail-back>← Back</button>
+    <button type="button" class="secondary backBtn" data-detail-back>${window.FWIcon('back')}<span>Back</span></button>
     <h2>${esc(symbol)} Analysis</h2>
     ${active ? `<p class="warn">${active.marketPaused ? '⏸️ PAUSED — market closed. Active '+esc(active.direction)+' resumes when the market reopens.' : '✅ Active '+esc(active.direction)+' stays open — this signal is still running.'}</p>
     <h3>Latest scan: no NEW signal</h3>
@@ -408,7 +408,7 @@ function openMarketDetail(symbol) {
     <p class="muted">No chart: no authorized candle-history endpoint yet.</p>
     </div>
     <div id="detailHistory" class="hidden">
-    <button type="button" class="secondary backBtn" data-detail-back>← Back</button>
+    <button type="button" class="secondary backBtn" data-detail-back>${window.FWIcon('back')}<span>Back</span></button>
     <h2>${esc(symbol)} History</h2>
     ${hist.length ? hist.map(x => `<div class="muted">${esc(x.direction)} ${lifecycleBanner(x)} · ${fmtWhen(x.createdAt)}</div>`).join('') : '<p class="muted">No signals recorded yet.</p>'}
     </div>`;
@@ -447,7 +447,7 @@ function openSignalBySymbol(symbol, returnTab) {
   const hist = historySignals.filter(x => x.symbol === symbol).slice(0, 5);
   $('marketDetail').innerHTML = `
     <div id="detailMain">
-    <button type="button" class="secondary backBtn" id="closeDetail">← Back</button>
+    <button type="button" class="secondary backBtn" id="closeDetail">${window.FWIcon('back')}<span>Back</span></button>
     <div class="sectionHead"><h2 tabindex="-1" id="detailTitle">${esc(symbol)}</h2></div>
     ${sig ? `<p>${badge(sig.direction)} ${badge(detailStatus(sig))}</p>
     ${kvTiles([
@@ -464,7 +464,7 @@ function openSignalBySymbol(symbol, returnTab) {
     ${detailSubNav(symbol)}` : '<p class="muted">No detail recorded yet.</p>'}
     </div>
     <div id="detailAnalysis" class="hidden">
-    <button type="button" class="secondary backBtn" data-detail-back>← Back</button>
+    <button type="button" class="secondary backBtn" data-detail-back>${window.FWIcon('back')}<span>Back</span></button>
     <h2>${esc(symbol)} Analysis</h2>
     ${sig ? kvTiles([
       ['Signal ID', idValue(sig.id)],
@@ -474,7 +474,7 @@ function openSignalBySymbol(symbol, returnTab) {
     ]) : '<p class="muted">No analysis recorded.</p>'}
     </div>
     <div id="detailHistory" class="hidden">
-    <button type="button" class="secondary backBtn" data-detail-back>← Back</button>
+    <button type="button" class="secondary backBtn" data-detail-back>${window.FWIcon('back')}<span>Back</span></button>
     <h2>${esc(symbol)} History</h2>
     ${hist.length ? hist.map(x => `<div class="muted">${esc(x.direction)} ${lifecycleBanner(x)} · ${fmtWhen(x.createdAt)}</div>`).join('') : '<p class="muted">No signals recorded yet.</p>'}
     </div>`;
@@ -539,7 +539,7 @@ async function refreshAuth() {
   if (user) {
     document.body.classList.remove('auth-locked');
     document.body.classList.add('authed');
-    $('authArea').innerHTML = `<div class="profileWrap"><button type="button" id="profileBtn" class="secondary roundIcon avatarBtn" aria-haspopup="true" aria-expanded="false" aria-label="Profile" title="Profile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg></button>
+    $('authArea').innerHTML = `<div class="profileWrap"><button type="button" id="profileBtn" class="secondary roundIcon avatarBtn" aria-haspopup="true" aria-expanded="false" aria-label="Profile" title="Profile">${window.FWIcon('profile')}</button>
       <div id="profileMenu" class="profileMenu hidden" role="menu"><div class="muted">${esc(user.email)}</div>
       <button type="button" id="profileSettingsBtn" class="secondary">Settings</button>
       <button type="button" id="logoutBtn" class="secondary">Logout</button></div></div>`;

@@ -14,7 +14,7 @@ const telegram = fs.readFileSync(path.join(root, 'backend', 'src', 'telegram.js'
 test('bottom nav Home/Signals/News/Tools, journal reachable via drawer', () => {
   for (const label of ['Home', 'Signals', 'News', 'Tools']) assert.ok(js.includes(label), label);
   assert.match(js, /data-drawer="\$\{k\}"/);
-  assert.ok(js.includes("'journal', '📓 Journal'"));
+  assert.ok(js.includes("'journal', 'journal', 'Journal'"));
   assert.match(css, /\.tabNav\.nav4\{grid-template-columns:repeat\(4/);
 });
 
@@ -53,7 +53,7 @@ test('settings toggles, English only, loaded and cached by service worker v17', 
   assert.match(telegram, /Past performance does not guarantee/);
   assert.match(html, /redesign\.css/);
   assert.match(html, /redesign\.js/);
-  assert.match(sw, /signals-app-v33/);
+  assert.match(sw, /signals-app-v34/);
   assert.match(sw, /redesign\.js/);
 });
 
@@ -74,7 +74,7 @@ test('each tool opens own full-screen view or sheet, Back returns to Tools', () 
   assert.match(js, /toolView/);
   assert.match(js, /aria-modal/);
   assert.match(js, /name === 'sessionsTool' \|\| name === 'strengthTool'/);
-  assert.match(js, /← Back/);
+  assert.match(js, /FWIcon\('back'\)/);
   assert.match(js, /closeTool/);
   assert.doesNotMatch(js, /id="toolBody"><\/div>`;\s*toolsPanel/);
   assert.doesNotMatch(js, /scrollIntoView\(\{ behavior: 'smooth', block: 'nearest' \}\)/);
@@ -106,7 +106,7 @@ test('one screen per section: Tools grid only, drawer screens, Back, no mixed sc
   // Generic full-screen view + hidden stash; sections move, not copy.
   assert.match(js, /screenStash/);
   assert.match(js, /id = 'screenView'/);
-  assert.match(js, /← Back/);
+  assert.match(js, /FWIcon\('back'\)/);
   assert.match(js, /screenStack/);
   assert.match(css, /#screenStash\{display:none/);
   assert.match(css, /body\.auth-locked #screenView/);
@@ -117,8 +117,8 @@ test('one screen per section: Tools grid only, drawer screens, Back, no mixed sc
     'markets', 'overview', 'performance', 'history'])
     assert.ok(js.includes(name + ': {'), name);
   // Drawer reaches Insights/Research/Admin(owner)/Settings/About screens.
-  for (const item of ["'insights', '💡 Insights & Education'", "'research', '🔬 Research'",
-    "'admin', '🔐 Admin (owner only)'", "'settings', '⚙️ Settings'", "'about', 'ℹ️ About'"])
+  for (const item of ["'insights', 'bulb', 'Insights & Education'", "'research', 'flask', 'Research'",
+    "'admin', 'shield', 'Admin (owner only)'", "'settings', 'gear', 'Settings'", "'about', 'info', 'About'"])
     assert.ok(js.includes(item), item);
   // Tools grid gains the former below-the-grid sections as cards;
   // panel titles of the old mixed page are removed.
@@ -127,7 +127,7 @@ test('one screen per section: Tools grid only, drawer screens, Back, no mixed sc
   assert.match(js, /#panel-more > \.panelTitle/);
   // News/Home/Signals tabs: menu entries, content on own screens.
   assert.match(js, /data-open-screen="\$\{screen\}"/);
-  for (const entry of ["['calendar', '📅', 'Economic Calendar'", "['daily', '🌅', 'Daily Market Summary'",
+  for (const entry of ["['calendar', 'calendar', 'Economic Calendar'", "['daily', 'sunrise', 'Daily Market Summary'",
     'data-open-screen="markets"', 'data-open-screen="performance"', 'data-open-screen="history"'])
     assert.ok(js.includes(entry), entry);
   // Auth + exact return: screen intent remembered, logout closes screen.
@@ -143,7 +143,7 @@ test('signal detail essentials only; Analysis/History separate; Privacy & Polici
   // Main detail: essentials + checklist slot + Analysis/History buttons.
   for (const t of ['detailMain', 'detailAnalysis', 'detailHistory', 'detailChecklistSlot',
     'data-detail-view="analysis"', 'data-detail-view="history"', 'data-detail-back',
-    '📊 Analysis', '🗂️ History', 'past performance does not guarantee future results.'])
+    'Analysis', 'History', 'past performance does not guarantee future results.'])
     assert.ok(appJs.includes(t), t);
   // Verbose sections live in Analysis/History, not the main detail.
   const main = appJs.slice(appJs.indexOf('id="detailMain"'), appJs.indexOf('id="detailAnalysis"'));
@@ -166,7 +166,7 @@ test('signal detail essentials only; Analysis/History separate; Privacy & Polici
   assert.match(js, /detailChecklistSlot/);
   assert.doesNotMatch(js, /Result: \$\{s\.resultR/);
   // Privacy & Policies: drawer item + own screen, concise English.
-  assert.ok(js.includes("'privacy', '🔒 Privacy & Policies'"));
+  assert.ok(js.includes("'privacy', 'lock', 'Privacy & Policies'"));
   assert.ok(js.includes("privacy: { title: 'Privacy & Policies'"));
   assert.ok(js.includes("privacySection: 'privacy'"));
   for (const t of ['<h3>Privacy</h3>', '<h3>Data & keys</h3>', '<h3>Risk policy</h3>',

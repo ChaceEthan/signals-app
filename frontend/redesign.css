@@ -102,6 +102,22 @@ body.chart-fullscreen-open{overflow:hidden}
 .toolView{padding-top:84px}
 
 .chartLive{display:inline-flex;align-items:center;gap:5px;font-weight:800;font-size:12px;color:var(--green)}
+.chartLive[hidden]{display:none!important}
+.marketPill{padding:5px 10px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
+.marketPill.isLive{color:#34d399;background:rgba(16,201,141,.14);border-color:rgba(16,201,141,.45)}
+.marketPill.isClosed{color:#fca5a5;background:rgba(248,113,113,.10);border-color:rgba(248,113,113,.40)}
+.marketPill.isStale{color:#fbbf24;background:rgba(251,191,36,.10);border-color:rgba(251,191,36,.40)}
+.fwIcon{flex:none;vertical-align:-4px}
+.tabBtn .fwIcon{width:23px;height:23px}
+.tabBtn span{font-size:12px!important;line-height:1.2}
+.drawerItem{display:flex;align-items:center;gap:12px;width:100%}
+.drawerVip{display:flex;align-items:center;gap:10px}
+.toolIcon{color:var(--green)}
+.chartToolBtn{display:inline-flex;align-items:center;justify-content:center;gap:5px}
+.backBtn{display:inline-flex;align-items:center;gap:4px}
+.iconShare,.favBtn{display:inline-flex;align-items:center;justify-content:center}
+h2 .fwIcon{vertical-align:-3px;color:var(--green)}
+#detailShare,#detailFav{display:inline-flex;align-items:center;gap:7px}
 .liveDot{width:9px;height:9px;border-radius:50%;background:#10c98d;box-shadow:0 0 0 0 rgba(16,201,141,.6);animation:livePulse 1.6s infinite}
 @keyframes livePulse{0%{box-shadow:0 0 0 0 rgba(16,201,141,.55)}70%{box-shadow:0 0 0 7px rgba(16,201,141,0)}100%{box-shadow:0 0 0 0 rgba(16,201,141,0)}}
 .chartEmaBtn{width:auto;padding:0 12px;font-size:13px}
