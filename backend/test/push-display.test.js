@@ -17,7 +17,7 @@ test('broadcast payload: unique tag per send, kind/id marked', () => {
 
 test('SW push: always shows, renotify+vibrate, PNG icon/badge, dedupe by tag', () => {
   const sw = read('frontend/sw.js');
-  assert.match(sw, /signals-app-v52/);
+  assert.match(sw, /signals-app-v53/);
   assert.match(sw, /showNotification/);
   assert.match(sw, /renotify: true/);
   assert.match(sw, /silent: false/);

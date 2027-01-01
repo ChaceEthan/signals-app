@@ -724,7 +724,9 @@ async function refreshAuth() {
     $('authArea').innerHTML = `<div class="profileWrap"><button type="button" id="profileBtn" class="secondary roundIcon avatarBtn" aria-haspopup="true" aria-expanded="false" aria-label="Profile" title="Profile">${window.FWIcon('profile')}</button>
       <div id="profileMenu" class="profileMenu hidden" role="menu"><div class="muted">${esc(user.email)}</div>
       <button type="button" id="profileSettingsBtn" class="secondary">Settings</button>
+      <button type="button" id="profileInstallBtn" class="secondary">Install app</button>
       <button type="button" id="logoutBtn" class="secondary">Logout</button></div></div>`;
+    $('profileInstallBtn').onclick = () => { $('profileMenu').classList.add('hidden'); if (window.FWInstallApp) window.FWInstallApp(); };
     $('profileSettingsBtn').onclick = () => { $('profileMenu').classList.add('hidden'); const b=document.querySelector('.tabBtn[data-tab="more"]'); if(b) b.click(); setTimeout(()=>{const el=$('settingsSection'); if(el) el.scrollIntoView({behavior:'smooth'});},80); };
     $('profileBtn').onclick = () => {
       const menu = $('profileMenu');
@@ -744,10 +746,23 @@ async function refreshAuth() {
     loadProtectedData();
     loadJournal().catch(() => {});
     if (pendingIntent) setTimeout(runPendingIntent, 60);
+    else {
+      // Notification tap deep link (/?signal=EUR%2FUSD&id=...): open
+      // that signal's detail once data is loaded, then clean the URL
+      // so a refresh does not reopen it.
+      const q = new URLSearchParams(location.search);
+      const sym = q.get('signal');
+      if (sym) {
+        history.replaceState(null, '', location.pathname + location.hash);
+        setTimeout(() => openSignalBySymbol(sym, 'signals'), 80);
+      }
+    }
     api('/api/tools/preferences').then(({ preferences }) => {
       if (preferences) $('notifyInApp').checked = Boolean(preferences.notifyInApp);
     }).catch(() => {});
   } else {
+    const sym = new URLSearchParams(location.search).get('signal');
+    if (sym && !pendingIntent) pendingIntent = { symbol: sym, tab: 'signals' };
     clearRenderedData();
     showAuthWall();
   }

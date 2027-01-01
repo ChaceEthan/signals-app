@@ -123,7 +123,7 @@ test('frontend: broadcast form, preview, instant send no dialog, SW v47', () => 
   assert.match(read('frontend/index.html'), /sends immediately, no confirmation step/);
   assert.match(read('frontend/index.html'), /Max 10 per hour/);
   assert.match(js, /timeZone: 'Africa\/Kigali'/); // recent log in CAT, not UTC
-  assert.match(read('frontend/sw.js'), /signals-app-v52/);
+  assert.match(read('frontend/sw.js'), /signals-app-v53/);
 });
 
 test('frontend regression: broadcast wired at top level, result area, plain errors', () => {

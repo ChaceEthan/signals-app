@@ -159,17 +159,31 @@ function fmtPrice(symbol, v) {
  * who opted in on their own device — app-only instruments (gold/majors)
  * are fine here, unlike public Telegram. Risk line kept, no profit claim.
  */
-function formatPushNotification(kind, signal) {
+function formatPushNotification(kind, signal, now = Date.now()) {
   const sym = signal.symbol;
   const dir = signal.direction;
-  const url = '/?signal=' + encodeURIComponent(sym);
+  const url = '/?signal=' + encodeURIComponent(sym)
+    + (signal.id ? '&id=' + encodeURIComponent(signal.id) : '');
   const tag = `forexwise-${signal.id}-${kind}`;
   const risk = 'Trading involves risk; past performance does not guarantee future results.';
+  const conf = Number.isFinite(Number(signal.score))
+    ? ` · Confluence ${Math.min(7, Math.abs(Number(signal.score)))}/7 indicators (not a win probability)` : '';
   if (kind === 'signal') {
+    // A signal first noticed long after creation (host asleep/recovered)
+    // is never announced as brand new: say when it opened and to check
+    // the current price against entry before acting.
+    const createdMs = new Date(signal.createdAt || 0).getTime();
+    const ageMin = Number.isFinite(createdMs) && createdMs > 0
+      ? Math.round((now - createdMs) / 60000) : 0;
+    const stale = ageMin > 30;
     return {
-      title: `📈 ForexWise: ${sym} ${dir}`,
-      body: `Entry ${fmtPrice(sym, signal.entry)} · SL ${fmtPrice(sym, signal.stopLoss)} · TP1 ${fmtPrice(sym, signal.takeProfit1)} · TP2 ${fmtPrice(sym, signal.takeProfit2)}. ${risk}`,
-      url, tag,
+      title: stale
+        ? `📈 ForexWise: ${sym} ${dir} (opened ${ageMin}m ago)`
+        : `📈 ForexWise: New ${sym} ${dir} signal`,
+      body: `Entry ${fmtPrice(sym, signal.entry)} · SL ${fmtPrice(sym, signal.stopLoss)} · TP1 ${fmtPrice(sym, signal.takeProfit1)} · TP2 ${fmtPrice(sym, signal.takeProfit2)}${conf}.`
+        + (stale ? ' Check the current price against entry — it may have moved.' : '')
+        + ` ${risk}`,
+      url, tag, stale,
     };
   }
   if (kind === 'tp1' || kind === 'tp2') {
@@ -187,11 +201,20 @@ function formatPushNotification(kind, signal) {
       url, tag,
     };
   }
-  // sl / resolution (trailing-stop close)
+  // trailing = closed by the trailing stop after it ratcheted (often
+  // after a target); sl = initial stop hit. Different lessons, so the
+  // wording stays distinct — never a plain SL label for a trailing exit.
   const r = Number.isFinite(signal.resultR) ? ` Final ${signal.resultR.toFixed(2)}R.` : '';
+  if (kind === 'trailing') {
+    return {
+      title: `🔒 ForexWise: ${sym} closed (trailing stop)`,
+      body: `${dir} closed by trailing stop.${r} History stays in the app, losses included. ${risk}`,
+      url, tag,
+    };
+  }
   return {
-    title: `❌ ForexWise: ${sym} closed (stop)`,
-    body: `${dir} closed by stop/trailing stop.${r} History stays in the app, losses included. ${risk}`,
+    title: `❌ ForexWise: ${sym} SL hit`,
+    body: `${dir} closed by initial stop loss.${r} History stays in the app, losses included. ${risk}`,
     url, tag,
   };
 }

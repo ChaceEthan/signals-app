@@ -128,7 +128,7 @@ test('frontend: feedback screen in drawer, admin dashboard, privacy copy, SW v51
   assert.match(app, /\/api\/feedback/);
   assert.match(app, /\/api\/client-errors/);
   assert.match(read('frontend/index.html'), /analyticsBtn/);
-  assert.match(read('frontend/sw.js'), /signals-app-v52/);
+  assert.match(read('frontend/sw.js'), /signals-app-v53/);
   assert.match(read('backend/src/public-pages.js'), /daily-rotating hash/);
   assert.match(read('backend/src/schema.js'), /CREATE TABLE IF NOT EXISTS feedback/);
   assert.match(read('backend/src/schema.js'), /analytics_events/);
@@ -159,7 +159,7 @@ test('feedback notifies admin only (inbox), sender gets none, admin own feedback
     // Unread badge count reflects it via API.
     res = await fetch(base + '/api/notifications/unread-count', { headers: { cookie: admin } });
     assert.equal((await res.json()).unread, 2);
-    assert.match(read('frontend/sw.js'), /signals-app-v52/);
+    assert.match(read('frontend/sw.js'), /signals-app-v53/);
     assert.match(read('frontend/redesign.js'), /#admin/);
   });
 });
