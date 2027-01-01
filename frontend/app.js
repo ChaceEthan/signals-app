@@ -323,8 +323,12 @@ function renderMarkets() {
   }).join('') : '<div class="emptyState">No instruments match this filter. <button type="button" class="secondary" id="clearMarketFilter">Clear filter</button></div>';
   const clear = $('clearMarketFilter');
   if (clear) clear.onclick = () => { marketCategory = 'all'; marketQuery = ''; $('marketSearch').value = '';
-    
+    document.querySelectorAll('[data-category]').forEach(b => b.classList.toggle('active', b.dataset.category === 'all')); renderMarkets(); };
+}
+
 // Admin broadcast: preview + subscriber count + confirm before send.
+// Wired once at top level on load (regression: this block was nested
+// inside the clear-filter onclick, so the buttons did nothing at all).
 function broadcastPreviewUpdate() {
   const box = $('broadcastPreview'); if (!box) return;
   const title = $('broadcastTitle').value.trim();
@@ -336,32 +340,66 @@ function broadcastPreviewUpdate() {
 ['broadcastTitle', 'broadcastMessage', 'broadcastLink'].forEach(id => {
   const el = $(id); if (el) el.addEventListener('input', broadcastPreviewUpdate);
 });
+function broadcastShow(text, kind) {
+  const msg = $('broadcastMsg'); if (!msg) return;
+  msg.textContent = text;
+  msg.className = 'broadcastResult' + (kind ? ' ' + kind : '');
+  msg.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+function broadcastPlainError(e) {
+  const m = String((e && e.message) || e || 'Something went wrong.');
+  if (/invalid admin token/i.test(m)) return '❌ Wrong admin token. Check the token at the top of the Admin screen and try again.';
+  if (/not available/i.test(m)) return '❌ This account is not the admin account. Log in with the owner email.';
+  if (/rate|limit reached|3 per hour/i.test(m)) return '❌ Broadcast limit reached (3 per hour). Wait, then try again.';
+  if (/push.*not configured/i.test(m)) return '❌ Push notifications are not configured on the server yet (push keys in server settings).';
+  if (/admin is not configured/i.test(m)) return '❌ Admin token is not set on the server (in server settings).';
+  if (/looks like a trading signal/i.test(m)) return '❌ ' + m;
+  return '❌ ' + m;
+}
+function broadcastNeedToken() {
+  if ($('adminToken').value.trim()) return false;
+  broadcastShow('❌ Enter your admin token first — it is at the very top of this Admin screen (scroll up). It is never stored.', 'error');
+  const t = $('adminToken');
+  t.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  setTimeout(() => t.focus(), 400);
+  return true;
+}
+function broadcastBusy(busy, label) {
+  [['broadcastCountBtn', 'Check subscribers'], ['broadcastSendBtn', 'Send broadcast']].forEach(([id, text]) => {
+    const b = $(id); if (!b) return;
+    b.disabled = busy;
+    b.textContent = busy && label && id === label[0] ? label[1] : text;
+  });
+}
 const broadcastCountBtn = $('broadcastCountBtn');
 if (broadcastCountBtn) broadcastCountBtn.onclick = async () => {
-  const msg = $('broadcastMsg');
-  if (!$('adminToken').value) { msg.textContent = 'Enter your admin token in the Admin card first.'; return; }
-  msg.textContent = 'Checking subscribers…';
+  if (broadcastNeedToken()) return;
+  broadcastBusy(true, ['broadcastCountBtn', 'Checking…']);
+  broadcastShow('Checking subscribers…');
   try {
     const { data } = await adminApi('/api/admin/broadcast');
-    msg.textContent = data.pushConfigured
-      ? `${data.subscribers} subscriber(s), ${data.devices} device(s) will receive it.`
-      : 'Push is not configured on the server yet.';
+    if (!data.pushConfigured) broadcastShow('❌ Push notifications are not configured on the server yet (push keys in server settings).', 'error');
+    else if (!data.devices) broadcastShow('⚠️ 0 subscribers — nobody has turned Push ON yet. Open Settings → Push ON on a phone first, then check again.', 'error');
+    else broadcastShow(`✅ ${data.subscribers} subscriber(s), ${data.devices} device(s) will receive it.`, 'ok');
     const hist = $('broadcastHistory');
     if (hist) hist.textContent = (data.history || []).length
       ? 'Recent: ' + data.history.map(h => `${String(h.at).slice(0, 16).replace('T', ' ')} “${h.title}” sent ${h.sent}/${h.devices}`).join(' · ')
       : 'No broadcasts sent yet.';
-  } catch (e) { msg.textContent = e.message; }
+  } catch (e) { broadcastShow(broadcastPlainError(e), 'error'); }
+  finally { broadcastBusy(false); }
 };
 const broadcastSendBtn = $('broadcastSendBtn');
 if (broadcastSendBtn) broadcastSendBtn.onclick = async () => {
-  const msg = $('broadcastMsg');
-  if (!$('adminToken').value) { msg.textContent = 'Enter your admin token in the Admin card first.'; return; }
+  if (broadcastNeedToken()) return;
   const title = $('broadcastTitle').value.trim();
   const message = $('broadcastMessage').value.trim();
   const link = $('broadcastLink').value.trim();
-  if (!title || !message) { msg.textContent = 'Title and message are required.'; return; }
-  if (!window.confirm(`Send this announcement to all subscribers?\n\nForexWise Signals — ${title}\n${message}`)) return;
-  msg.textContent = 'Sending broadcast…';
+  if (!title || !message) { broadcastShow('❌ Title and message are required.', 'error'); return; }
+  if (!window.confirm(`Send this announcement to all subscribers?\n\nForexWise Signals — ${title}\n${message}`)) {
+    broadcastShow('Not sent — you cancelled the confirmation.'); return;
+  }
+  broadcastBusy(true, ['broadcastSendBtn', 'Sending…']);
+  broadcastShow('Sending broadcast…');
   const send = ack => adminApi('/api/admin/broadcast', {
     method: 'POST',
     body: JSON.stringify({ title, message, link, confirm: true, acknowledgeSignalLike: ack }),
@@ -372,16 +410,15 @@ if (broadcastSendBtn) broadcastSendBtn.onclick = async () => {
     catch (e) {
       if (!/looks like a trading signal/i.test(e.message)) throw e;
       if (!window.confirm('⚠️ This looks like a trading signal. Broadcasts are announcements only. Send anyway?')) {
-        msg.textContent = 'Not sent. Reword it as an announcement.'; return;
+        broadcastShow('Not sent. Reword it as an announcement.', 'error'); return;
       }
       ({ data } = await send(true));
     }
-    msg.textContent = `Broadcast sent: ${data.sent} delivered, ${data.failed} failed, ${data.pruned} dead device(s) removed (${data.devices} total).`;
-  } catch (e) { msg.textContent = e.message; }
+    if (!data.devices) broadcastShow('⚠️ Sent to 0 devices — nobody has turned Push ON yet. Settings → Push ON first.', 'error');
+    else broadcastShow(`✅ Broadcast sent: ${data.sent} delivered, ${data.failed} failed, ${data.pruned} dead device(s) removed (${data.devices} total).`, data.failed && !data.sent ? 'error' : 'ok');
+  } catch (e) { broadcastShow(broadcastPlainError(e), 'error'); }
+  finally { broadcastBusy(false); }
 };
-
-document.querySelectorAll('[data-category]').forEach(b => b.classList.toggle('active', b.dataset.category === 'all')); renderMarkets(); };
-}
 function filterChecks(s) {
   const codes = (s.scanDecision && s.scanDecision.rejectionCodes)
     || (s.diagnostics && s.diagnostics.rejectionCodes) || [];
@@ -783,7 +820,11 @@ async function adminApi(path, opts = {}) {
       : e.message);
   } finally { clearTimeout(timer); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok && !data.job) throw new Error(data.error || ('HTTP ' + res.status));
+  if (!res.ok && !data.job) {
+    const err = new Error(data.error || ('HTTP ' + res.status));
+    err.status = res.status; err.code = data.code || '';
+    throw err;
+  }
   return { status: res.status, data };
 }
 function showBacktestJob(job) {

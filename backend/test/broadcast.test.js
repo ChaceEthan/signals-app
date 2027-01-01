@@ -102,12 +102,33 @@ test('broadcast: admin gate, confirm, counts, send+prune+audit, rate limit', asy
   });
 });
 
-test('frontend: broadcast form, preview, confirm, SW v36', () => {
+test('frontend: broadcast form, preview, confirm, SW v40', () => {
   const html = read('frontend/index.html');
   const js = read('frontend/app.js');
   assert.match(html, /Broadcast notification \(owner only\)/);
   assert.match(html, /id="broadcastTitle"/);
   assert.match(js, /broadcastPreviewUpdate/);
   assert.match(js, /confirm: true/);
-  assert.match(read('frontend/sw.js'), /signals-app-v39/);
+  assert.match(read('frontend/sw.js'), /signals-app-v40/);
+});
+
+test('frontend regression: broadcast wired at top level, result area, plain errors', () => {
+  const html = read('frontend/index.html');
+  const js = read('frontend/app.js');
+  // Wiring must not be nested inside the clear-filter onclick again:
+  // that handler closes before the broadcast block starts.
+  const clearAt = js.indexOf("clearMarketFilter");
+  const broadcastAt = js.indexOf("Admin broadcast: preview");
+  assert.ok(clearAt > -1 && broadcastAt > clearAt);
+  assert.match(js.slice(clearAt, broadcastAt), /renderMarkets\(\); \};\n\}/);
+  assert.doesNotMatch(js.slice(broadcastAt), /renderMarkets\(\); \};\n\}/);
+  assert.match(html, /id="broadcastMsg" class="broadcastResult"/);
+  assert.match(html, /First enter your admin token at the very top/);
+  assert.match(js, /Enter your admin token first/);
+  assert.match(js, /Wrong admin token/);
+  assert.match(js, /0 subscribers/);
+  assert.match(js, /Broadcast limit reached \(3 per hour\)/);
+  assert.match(js, /Sending broadcast…/);
+  assert.match(js, /Broadcast sent:/);
+  assert.match(read('frontend/styles.css'), /\.broadcastResult\.ok/);
 });
