@@ -85,6 +85,13 @@
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
   bell.onclick = () => { if (gated({ tab: 'markets', screen: 'notifications' })) { openScreenLater('notifications'); if (window.FWNotifications) window.FWNotifications.load(); } };
+  // Feedback notification deep link (/#admin): after login, admin lands
+  // on the Admin screen where Load feedback shows the message.
+  document.addEventListener('signals:login', () => {
+    if (location.hash === '#admin' && window.SignalsAuth && window.SignalsAuth.isAdmin && window.SignalsAuth.isAdmin()) {
+      setTimeout(() => openScreenLater('admin'), 50);
+    }
+  });
   function gotoSection(tab, section) {
     // Sections live on their own screens now — never scroll-hunt a
     // long mixed page to find one.

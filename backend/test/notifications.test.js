@@ -99,7 +99,7 @@ test('frontend: bell opens Notifications screen with badge, SW v47', () => {
   assert.doesNotMatch(js, /bell\.onclick.*settings/);
   assert.match(js, /Mark all read/);
   assert.match(js, /\/api\/notifications/);
-  assert.match(read('frontend/sw.js'), /signals-app-v51/);
+  assert.match(read('frontend/sw.js'), /signals-app-v52/);
   assert.match(read('backend/src/schema.js'), /CREATE TABLE IF NOT EXISTS notifications/);
 });
 
@@ -113,7 +113,7 @@ test('frontend: notification opens own detail screen, preview clamped, SW v47', 
   assert.doesNotMatch(js, /data-notif-link[^]*location\.href = link; return/);
   assert.match(css, /notifPreviewBody\{-webkit-line-clamp:3\}/);
   assert.match(css, /notifDetailBody\{white-space:pre-wrap/);
-  assert.match(read('frontend/sw.js'), /signals-app-v51/);
+  assert.match(read('frontend/sw.js'), /signals-app-v52/);
 });
 
 test('delete notifications: own only, badge count, delete-all, backfill no resurrection', async () => {
@@ -159,6 +159,6 @@ test('delete UI: three-dot menus, delete all, detail delete, SW v50', () => {
   assert.match(js, /Delete all notifications/);
   assert.match(js, /notifDetailDelete/);
   assert.match(js, /method: 'DELETE'/);
-  assert.match(read('frontend/sw.js'), /signals-app-v51/);
+  assert.match(read('frontend/sw.js'), /signals-app-v52/);
   assert.match(read('backend/src/schema.js'), /deleted_at/);
 });
