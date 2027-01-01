@@ -122,5 +122,5 @@ test('UI: home banner, chart closed label with date, paused badge, SW v29', () =
   assert.match(redesign, /PAUSED — market closed/);
   assert.match(redesign, /last completed candle/);
   const sw = fs.readFileSync(path.join(__dirname, '../../frontend/sw.js'), 'utf8');
-  assert.match(sw, /signals-app-v34/);
+  assert.match(sw, /signals-app-v35/);
 });

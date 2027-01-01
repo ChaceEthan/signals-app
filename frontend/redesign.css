@@ -122,3 +122,5 @@ h2 .fwIcon{vertical-align:-3px;color:var(--green)}
 @keyframes livePulse{0%{box-shadow:0 0 0 0 rgba(16,201,141,.55)}70%{box-shadow:0 0 0 7px rgba(16,201,141,0)}100%{box-shadow:0 0 0 0 rgba(16,201,141,0)}}
 .chartEmaBtn{width:auto;padding:0 12px;font-size:13px}
 .chartEmaBtn.active{background:var(--green);color:#04120a;border-color:var(--green)}
+
+.acctSizer{margin-top:12px}.acctBtns{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.acctBtns input{width:110px;margin:0}.acctOut{margin-top:10px;line-height:1.5}

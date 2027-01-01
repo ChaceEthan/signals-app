@@ -131,13 +131,24 @@ function createApp({
   // Active signals inside a news window are flagged, never auto-closed:
   // the pause stops NEW signals; it does not protect open positions.
   function withNewsRisk(signal, now = nowFn()) {
-    if (!signal || signal.status !== 'active') return { ...publicSignal(signal), newsRisk: false, marketPaused: false };
+    if (!signal || signal.status !== 'active') {
+      const inst0 = findInstrument(registry, signal.instrument || signal.symbol);
+      return { ...publicSignal(signal), newsRisk: false, marketPaused: false,
+        levelDistances: inst0 ? tools.signalLevelDistances({ instrument: inst0,
+          entry: signal.entry, stopLoss: signal.initialStopLoss ?? signal.stopLoss,
+          takeProfit1: signal.takeProfit1, takeProfit2: signal.takeProfit2 }) : null };
+    }
     const instrument = findInstrument(registry, signal.instrument || signal.symbol);
     const protection = protectionFor(calendarProvider, instrument, now, newsCfg);
     // Market-hours realism: an active forex/gold signal over a weekend/
     // holiday is PAUSED, not live — no fresh quote exists, so it must not
     // present a live-updating R. Crypto is 24/7 and never pauses.
     const state = instrument ? marketState(instrument, now) : null;
+    const levelDistances = instrument ? tools.signalLevelDistances({
+      instrument, entry: signal.entry,
+      stopLoss: signal.initialStopLoss ?? signal.stopLoss,
+      takeProfit1: signal.takeProfit1, takeProfit2: signal.takeProfit2,
+    }) : null;
     const paused = Boolean(state && !state.open);
     return {
       ...publicSignal(signal),
@@ -145,7 +156,7 @@ function createApp({
       newsRiskReason: protection.blocked ? protection.reason : null,
       marketPaused: paused,
       lifecycle: lifecycleOf(signal, { marketPaused: paused }),
-      marketState: state,
+      marketState: state, levelDistances,
       marketPausedLabel: paused
         ? `${state.label} — signal paused, resumes at next open${state.nextOpenAt ? ` (${state.nextOpenAt})` : ''}.`
         : null,
@@ -193,7 +204,7 @@ function createApp({
       newsRiskReason: base.newsRiskReason,
       marketPaused: base.marketPaused,
       lifecycle: base.lifecycle,
-      marketState: base.marketState,
+      marketState: base.marketState, levelDistances: base.levelDistances,
       marketPausedLabel: base.marketPausedLabel,
       ...(base.marketPaused ? {
         unrealizedR: null,
@@ -1367,6 +1378,10 @@ function createApp({
               stopLoss: active.initialStopLoss ?? active.stopLoss,
               trailingStop: active.trailingStop ?? active.stopLoss,
               takeProfit1: active.takeProfit1, takeProfit2: active.takeProfit2,
+              levelDistances: tools.signalLevelDistances({ instrument,
+                entry: active.entry,
+                stopLoss: active.initialStopLoss ?? active.stopLoss,
+                takeProfit1: active.takeProfit1, takeProfit2: active.takeProfit2 }),
             } : null,
             disclaimer: 'Paper/unvalidated. Completed candles only; not financial advice.',
           });
@@ -1395,8 +1410,11 @@ function createApp({
         if (!user) return sendJson(res, 401, { error: 'Login required for personal tools.' });
         const body = await readBody(req).catch(() => null);
         if (!body) return sendJson(res, 400, { error: 'Invalid JSON body.' });
+        const one = body.signalId
+          ? db.data.signals.filter(x => x.id === body.signalId)
+          : (body.signal && body.signal.symbol ? [body.signal] : null);
         const result = tools.smallAccountGuard({ ...body,
-          signals: db.data.signals.filter(x => x.status === 'active'), registry });
+          signals: one || db.data.signals.filter(x => x.status === 'active'), registry });
         return sendJson(res, result.ok ? 200 : 400, result);
       }
       if (p === '/api/tools/research' && req.method === 'GET') {
