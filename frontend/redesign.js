@@ -1329,6 +1329,7 @@
   }
   function openScreen(name) {
     if ((name==='admin'||name==='research'||name==='researchLab') && !(window.SignalsAuth && window.SignalsAuth.isAdmin && window.SignalsAuth.isAdmin())) return;
+    if (name==='admin' && window.FWRestoreAdminToken) window.FWRestoreAdminToken();
     const def = SCREENS[name];
     if (!def || !def.nodes.length) return false;
     if (!gated({ tab: def.tab, screen: name })) return true;
